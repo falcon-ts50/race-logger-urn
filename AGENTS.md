@@ -1,11 +1,12 @@
 # Development instructions
 
-- Java 25, Maven; use the standard Foreign Function & Memory API for native interop.
-- Keep simulator-specific binary layouts and Windows API calls outside the domain and future web layer.
-- Do not copy or translate restricted third-party source code. Independently implement public interface descriptions; document provenance and validate layouts on real game versions.
-- Treat unknown units, offsets and packet semantics as hypotheses until verified.
-- Keep native mappings read-only. Never create a game mapping or inject code into a game process.
-- Avoid Spring, persistence frameworks, and frontend dependencies in the initial PoC. Add them only after the collector has been validated.
-- Prefer small reviewable commits and tests for parsing, lifecycle, clock behavior and packet accounting.
-- Never commit recordings, credentials, personal metadata or machine-specific paths.
-- Do not claim a native integration works until it has been tested with the actual game on Windows.
+- Java 25, Maven, Spring Boot 4.x, Spring MVC and embedded Tomcat.
+- Keep simulator-specific binary layouts and Windows API calls outside domain and web layers.
+- Native mappings are read-only and owned by the collector platform thread, including open/close.
+- Do not copy or translate restricted third-party source code. Independently implement public interface descriptions; document provenance.
+- Unknown units, offsets and packet semantics are hypotheses until validated against actual game versions.
+- Keep the server on loopback; reject unsafe Host headers and cross-site mutations. Do not expose the server to the network.
+- Prefer small reviewable commits and tests for parsing, lifecycle, clock behavior, packet accounting and HTTP behavior.
+- Do not commit credentials, recordings or machine-specific paths.
+- Do not claim native integration works until tested with the actual game on Windows.
+- Preserve the SHA-1/SHA-256 compatible Git checkout in CI.

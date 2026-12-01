@@ -1,0 +1,76 @@
+package io.github.falconts50.racelogger.web;
+
+import io.github.falconts50.racelogger.application.RecordingService;
+import io.github.falconts50.racelogger.application.RecordingStatus;
+import io.github.falconts50.racelogger.domain.TelemetryFrame;
+import io.github.falconts50.racelogger.infrastructure.persistence.CsvRecordingStore;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api")
+public final class RecordingController {
+    private final RecordingService service;
+    private final CsvRecordingStore store;
+
+    public RecordingController(RecordingService service, CsvRecordingStore store) {
+        this.service = service;
+        this.store = store;
+    }
+
+    @GetMapping("/status")
+    public Map<String, Object> status() {
+        return Map.of("captureSupported", service.supported(), "simulator", "Assetto Corsa Rally",
+                "recording", service.status());
+    }
+
+    @GetMapping("/telemetry/live")
+    public ResponseEntity<TelemetryFrame> live() {
+        var current = service.status();
+        return current.state() == RecordingStatus.State.RECORDING && current.latest() != null
+                ? ResponseEntity.ok(current.latest()) : ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/recording/start")
+    public ResponseEntity<RecordingStatus> start() {
+        try {
+            return ResponseEntity.accepted().body(service.start());
+        } catch (IllegalStateException failure) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, failure.getMessage());
+        } catch (UnsupportedOperationException failure) {
+            throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, failure.getMessage());
+        }
+    }
+
+    @PostMapping("/recording/stop")
+    public ResponseEntity<RecordingStatus> stop() {
+        return ResponseEntity.accepted().body(service.stop());
+    }
+
+    @GetMapping("/sessions")
+    public List<UUID> sessions() throws IOException {
+        return store.list().stream().filter(id -> !service.active(id)).toList();
+    }
+
+    @GetMapping("/sessions/{id}/export")
+    public ResponseEntity<FileSystemResource> export(@PathVariable UUID id) {
+        if (service.active(id)) throw new ResponseStatusException(HttpStatus.CONFLICT, "Recording is still active");
+        var path = store.path(id);
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/csv"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + id + ".csv\"")
+                .body(new FileSystemResource(path));
+    }
+}
