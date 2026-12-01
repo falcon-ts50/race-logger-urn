@@ -17,21 +17,30 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # Resolve a named ref instead of fetching the event SHA directly.
-          ref: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/head', github.event.pull_request.number)) || github.ref }}
-          persist-credentials: false
-      - name: Verify checked-out revision
+      - name: Checkout repository with matching Git object format
         shell: bash
         env:
+          CHECKOUT_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          set -euo pipefail
+          case "${#EXPECTED_SHA}" in
+            40) object_format=sha1 ;;
+            64) object_format=sha256 ;;
+            *) echo "Unexpected commit ID length" >&2; exit 1 ;;
+          esac
+          git init --object-format="$object_format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          if ! git fetch --no-tags --depth=1 origin "$EXPECTED_SHA"; then
+            git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
+          fi
+          git checkout --detach FETCH_HEAD
           actual=$(git rev-parse HEAD)
           if [ "$actual" != "$EXPECTED_SHA" ]; then
             echo "Checked out $actual, expected $EXPECTED_SHA" >&2
             exit 1
           fi
+          git rev-parse --show-object-format
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
