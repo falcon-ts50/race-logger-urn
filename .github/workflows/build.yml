@@ -1,4 +1,4 @@
-name: Build PoC
+name: Build Race Logger
 
 on:
   pull_request:
@@ -53,7 +53,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force target/package | Out-Null
           Copy-Item target/race-logger-0.1.0-SNAPSHOT.jar target/package/
-          jpackage --type app-image --name RaceLogger --input target/package --main-jar race-logger-0.1.0-SNAPSHOT.jar --java-options "--enable-native-access=ALL-UNNAMED" --win-console --dest dist
+          jpackage --type app-image --name RaceLogger --input target/package --main-jar race-logger-0.1.0-SNAPSHOT.jar --main-class org.springframework.boot.loader.launch.JarLauncher --java-options "--enable-native-access=ALL-UNNAMED" --java-options "-Drace-logger.open-browser=true" --win-console --dest dist
       - name: Upload Windows portable artifact
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4

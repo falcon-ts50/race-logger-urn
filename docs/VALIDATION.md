@@ -1,13 +1,13 @@
-# Windows validation
+# Validation
 
-1. Build on JDK 25: mvn clean package.
-2. Enter an active Assetto Corsa Rally driving session.
-3. Run: java --enable-native-access=ALL-UNNAMED -jar target/race-logger-0.1.0-SNAPSHOT.jar telemetry.csv 60
-4. While stationary, separately press accelerator, brake, turn the steering wheel and change gears. Then drive normally.
-5. Confirm the CSV fields match the observed game values, and record game version, car, and operating system. Raw steering/gear units are not yet established.
-6. Review console counters: samples, approximate forward packet gaps, ID discontinuities, unstable reads. Gaps assume IDs increment by one; verify that assumption. Double-read detection is best effort.
-7. Repeat with the game not running, and with an existing CSV path; the app must fail without modifying the existing file.
-8. Check behavior if the session ends or the game exits: recording should stop after stale timeout. The mapping can remain alive while the reader holds its handle.
-9. Send the CSV and console summary for analysis. Do not publish private telemetry unless intended.
+1. Build on JDK 25: mvn clean verify. On either platform, start the JAR and verify that the UI and GET /api/status work.
+2. On Windows, extract the portable artifact and run RaceLogger.exe. Browser should open at http://127.0.0.1:8080/ (otherwise open manually).
+3. Without the game, start a recording and verify FAILED status without creating a CSV.
+4. Enter an active AC Rally session and click Start recording. While stationary, separately move the accelerator, brake, steering and gears. Then drive normally and stop recording.
+5. Download CSV, verify values against the game, note the game version/car/OS and diagnostic counts. Raw steering/gear/fuel conventions require verification.
+6. Check a second recording and that Stop flushes and closes the file; verify that active CSV files cannot be exported.
+7. Exit the game during recording: the stale timeout should end capture after 5 seconds without a changed packet.
+8. Stop the application during recording and check graceful termination. In a hard kill, a partial CSV may remain.
+9. Send CSV plus diagnostic counts for analysis. Do not publish private recordings unintentionally.
 
-The initial synchronous CSV writer and sleep-based poll loop are deliberately simple. No throughput guarantee until profiling on the gaming machine.
+Rate is observed samples / elapsed time, not an assurance of 333 Hz. Gap estimate assumes sequential packet IDs; confirm this with real data. The double-read consistency check is best effort.
