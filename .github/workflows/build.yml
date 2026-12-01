@@ -1,0 +1,63 @@
+name: Build PoC
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'feature/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository with matching Git object format
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          case "${#EXPECTED_SHA}" in
+            40) object_format=sha1 ;;
+            64) object_format=sha256 ;;
+            *) echo "Unexpected commit ID length" >&2; exit 1 ;;
+          esac
+          git init --object-format="$object_format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          if ! git fetch --no-tags --depth=1 origin "$EXPECTED_SHA"; then
+            git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
+          fi
+          git checkout --detach FETCH_HEAD
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "Checked out $actual, expected $EXPECTED_SHA" >&2
+            exit 1
+          fi
+          git rev-parse --show-object-format
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - run: mvn --batch-mode --no-transfer-progress clean verify
+      - name: Package portable Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force target/package | Out-Null
+          Copy-Item target/race-logger-0.1.0-SNAPSHOT.jar target/package/
+          jpackage --type app-image --name RaceLogger --input target/package --main-jar race-logger-0.1.0-SNAPSHOT.jar --java-options "--enable-native-access=ALL-UNNAMED" --win-console --dest dist
+      - name: Upload Windows portable artifact
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: RaceLogger-Windows-x64
+          path: dist/RaceLogger/
+          if-no-files-found: error
