@@ -1,9 +1,9 @@
 # Roadmap
 
-1. Java 25 FFM reader and CI (initial implementation merged; native integration unvalidated).
+1. Java 25 FFM reader and CI (initial implementation merged; first real capture successful).
 2. Spring Boot server, local recording controls, CSV history/export, basic HTML dashboard, packaged launcher.
-3. Real-game validation of native ABI, units, packet behavior, actual rate and CPU impact.
-4. Versioned simulator schemas, graphics coordinates, static session metadata, automatic connect/session detection, replay adapter and bounded collector queue.
+3. Improve polling with native high-resolution timer, asynchronous CSV pipeline and detailed diagnostics; repeat real-game validation of rate, packet loss, field units and CPU impact.
+4. Versioned simulator schemas, graphics coordinates, static session metadata, authoritative automatic connect/session detection and replay adapter.
 5. SQLite metadata, binary recordings, WebSocket, React/TypeScript and ECharts.
 6. Distance alignment, track map, comparison, time delta, braking analysis.
 7. Installer, tray integration and release automation.

@@ -1,5 +1,7 @@
 package io.github.falconts50.racelogger.application;
 
+import io.github.falconts50.racelogger.configuration.CaptureSettings;
+import io.github.falconts50.racelogger.infrastructure.timing.JavaPollingTimer;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
@@ -41,7 +43,7 @@ class RecordingServiceTest {
             }
         };
         var store = new CsvRecordingStore(temp.toString());
-        var service = new RecordingService(factory, store);
+        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings());
         try {
             var start = service.start();
             UUID id = UUID.fromString(start.recordingId());
@@ -58,6 +60,13 @@ class RecordingServiceTest {
             assertThat(lines.get(0)).startsWith("elapsed_ns,packet_id");
             assertThat(lines.get(1)).endsWith(",0.5,0.25,20.0,3,5000,0.1,100.0");
             assertThat(service.status().estimatedGaps()).isZero();
+            var diagnostics = service.status().diagnostics();
+            assertThat(diagnostics.timerMode()).isEqualTo("JAVA_PARK");
+            assertThat(diagnostics.queueDrops()).isZero();
+            assertThat(diagnostics.capturedSamples()).isEqualTo(service.status().samples());
+            assertThat(diagnostics.readTiming().count()).isGreaterThanOrEqualTo(diagnostics.capturedSamples());
+            assertThat(diagnostics.writeTiming().count()).isEqualTo(service.status().samples());
+            assertThat(diagnostics.sampleIntervalTiming().count()).isEqualTo(diagnostics.capturedSamples() - 1);
         } finally {
             service.shutdown();
         }
@@ -69,7 +78,7 @@ class RecordingServiceTest {
         var service = new RecordingService(new TelemetrySourceFactory() {
             @Override public boolean supported() { return true; }
             @Override public TelemetrySource open() throws IOException { throw new IOException("Game not running"); }
-        }, store);
+        }, store, () -> new JavaPollingTimer(500_000), settings());
         try {
             service.start();
             await(() -> service.status().state() == RecordingStatus.State.FAILED);
@@ -78,6 +87,10 @@ class RecordingServiceTest {
         } finally {
             service.shutdown();
         }
+    }
+
+    private static CaptureSettings settings() {
+        return new CaptureSettings(CaptureSettings.TimerMode.JAVA_PARK, 500, 8192, 0);
     }
 
     private static void await(BooleanSupplier condition) throws InterruptedException {

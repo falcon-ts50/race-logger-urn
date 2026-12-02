@@ -11,3 +11,4 @@
 - Do not commit credentials, recordings or machine-specific paths.
 - Do not claim native integration works until tested with the actual game on Windows.
 - Preserve the SHA-1/SHA-256 compatible Git checkout in CI.
+- Keep the collector nonblocking with respect to CSV writes. Count source packet gaps and queue overflow separately; retain timer mode and latency diagnostics for repeatable experiments. Treat all-zero-frame session detection as a configurable heuristic until authoritative session status is decoded.

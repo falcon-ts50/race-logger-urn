@@ -15,9 +15,13 @@ a{color:#9ed5ff} #notice{min-height:1.5em;color:#f6c797} ul{overflow-wrap:anywhe
 <section class="panel"><h2>Recording</h2><p id="message" aria-live="polite">Contacting the local server.</p>
 <button id="start" disabled>Start recording</button><button id="stop" disabled>Stop recording</button>
 <p id="notice" role="alert"></p><div class="grid" id="diagnostics">
-<div class="metric">Samples<strong id="samples">0</strong></div><div class="metric">Rate (Hz)<strong id="rate">0</strong></div>
+<div class="metric">CSV samples<strong id="samples">0</strong></div><div class="metric">CSV rate (Hz)<strong id="rate">0</strong></div>
 <div class="metric">Est. gaps<strong id="gaps">0</strong></div><div class="metric">Unstable reads<strong id="unstable">0</strong></div>
 <div class="metric">ID resets<strong id="resets">0</strong></div></div></section>
+<section class="panel"><h2>Capture diagnostics</h2><p id="timer" class="muted">Timer: not started</p><div class="grid">
+<div class="metric">Capture (Hz)<strong id="captureRate">—</strong></div><div class="metric">Polling (Hz)<strong id="pollRate">—</strong></div><div class="metric">Estimated source loss (%)<strong id="loss">—</strong></div>
+<div class="metric">Queue drops<strong id="drops">0</strong></div><div class="metric">Queue peak / capacity<strong id="queuePeak">—</strong></div><div class="metric">Sample p50 (ms)<strong id="interval">—</strong></div>
+<div class="metric">Wait p95 (ms)<strong id="wait">—</strong></div><div class="metric">Read mean (µs)<strong id="readTime">—</strong></div><div class="metric">Write mean (µs)<strong id="writeTime">—</strong></div></div><p class="muted">Source loss assumes sequential packet IDs; resets are counted separately. Percentiles use 0.1 ms bins. CSV counts are buffered until recording stops.</p><button id="downloadDiagnostics" disabled>Download diagnostics JSON</button></section>
 <section class="panel"><h2>Live vehicle data</h2><p class="muted">Available during a recording. Candidate binary layout, not yet validated in Rally.</p><div class="grid">
 <div class="metric">Speed (km/h)<strong id="speed">—</strong></div><div class="metric">Gas (%)<strong id="gas">—</strong></div>
 <div class="metric">Brake (%)<strong id="brake">—</strong></div><div class="metric">RPM<strong id="rpm">—</strong></div>
@@ -26,18 +30,30 @@ a{color:#9ed5ff} #notice{min-height:1.5em;color:#f6c797} ul{overflow-wrap:anywhe
 <section class="panel"><h2>Saved CSV recordings</h2><p class="muted">A recording may be incomplete if capture failed. Files stay on this computer.</p><ul id="sessions"></ul></section>
 <script>
 const el=id=>document.getElementById(id);
-let busy=false, state='IDLE', supported=false, sessionRefresh=0;
+let busy=false, state='IDLE', supported=false, sessionRefresh=0, lastStatus=null;
 function buttons(){const active=['STARTING','RECORDING','STOPPING'].includes(state);el('start').disabled=busy||active||!supported;el('stop').disabled=busy||!active||state==='STOPPING';}
 function number(v, digits=1){return typeof v==='number'&&Number.isFinite(v)?v.toFixed(digits):'—';}
 async function request(path,method='GET'){const res=await fetch(path,{method,headers:method==='POST'?{'X-Race-Logger':'1'}:{},cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);return res.json();}
 async function sessions(){const ids=await request('/api/sessions');el('sessions').replaceChildren();for(const id of ids){const li=document.createElement('li'),a=document.createElement('a');a.textContent=id+'.csv';a.href='/api/sessions/'+encodeURIComponent(id)+'/export';li.append(a);el('sessions').append(li);}if(!ids.length)el('sessions').textContent='No saved recordings';}
-async function refresh(){try{const data=await request('/api/status');const r=data.recording;state=r.state;supported=data.captureSupported;el('state').textContent=state;
+async function refresh(){try{const data=await request('/api/status');const r=data.recording;lastStatus=data;state=r.state;supported=data.captureSupported;el('state').textContent=state;
 el('message').textContent=supported?r.message:'Capture requires Windows x64; existing CSV files can still be exported.';
 el('samples').textContent=r.samples;el('gaps').textContent=r.estimatedGaps;el('unstable').textContent=r.unstableReads;el('resets').textContent=r.discontinuities;
 el('rate').textContent=number(r.elapsedSeconds>0?r.samples/r.elapsedSeconds:0);
+const d=r.diagnostics;
+el('timer').textContent='Timer: '+d.timerMode+(d.requestedWaitNanos?' / requested wait '+number(d.requestedWaitNanos/1000,0)+' µs':'');
+el('captureRate').textContent=number(r.elapsedSeconds>0?d.capturedSamples/r.elapsedSeconds:0);
+el('pollRate').textContent=number(r.elapsedSeconds>0?d.readTiming.count/r.elapsedSeconds:0);
+el('loss').textContent=number(d.capturedSamples+r.estimatedGaps>0?100*r.estimatedGaps/(d.capturedSamples+r.estimatedGaps):0,2);
+el('drops').textContent=d.queueDrops;el('queuePeak').textContent=d.queueHighWater+' / '+d.queueCapacity;
+el('interval').textContent=number(d.sampleIntervalTiming.count?d.sampleIntervalTiming.p50Nanos/1e6:undefined,3);
+el('wait').textContent=number(d.waitTiming.count?d.waitTiming.p95Nanos/1e6:undefined,3);
+el('readTime').textContent=number(d.readTiming.count?d.readTiming.meanNanos/1000:undefined,3);
+el('writeTime').textContent=number(d.writeTiming.count?d.writeTiming.meanNanos/1000:undefined,3);
+el('downloadDiagnostics').disabled=!['COMPLETED','FAILED'].includes(state);
 const f=state==='RECORDING'?r.latest:null;el('speed').textContent=number(f?.speedKmh);el('gas').textContent=number(f?.gas*100,0);el('brake').textContent=number(f?.brake*100,0);el('rpm').textContent=number(f?.rpm,0);el('gear').textContent=number(f?.gearRaw,0);el('steering').textContent=number(f?.steeringRaw,3);el('fuel').textContent=number(f?.fuel);
 if(Date.now()-sessionRefresh>2000){sessionRefresh=Date.now();await sessions();}buttons();
 }catch(e){supported=false;state='OFFLINE';el('state').textContent=state;el('message').textContent=e.message;buttons();}finally{setTimeout(refresh,200);}}
 async function command(action){busy=true;buttons();el('notice').textContent='';try{const r=await request('/api/recording/'+action,'POST');state=r.state;sessionRefresh=0;}catch(e){el('notice').textContent=e.message;}finally{busy=false;buttons();}}
+el('downloadDiagnostics').onclick=()=>{if(!lastStatus||!['COMPLETED','FAILED'].includes(lastStatus.recording.state))return;const blob=new Blob([JSON.stringify(lastStatus,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=(lastStatus.recording.recordingId||'failed-recording')+'-diagnostics.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 el('start').onclick=()=>command('start');el('stop').onclick=()=>command('stop');refresh();
 </script></body></html>
