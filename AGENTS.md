@@ -1,6 +1,7 @@
 # Development instructions
 
 - Java 25, Maven, Spring Boot 4.x, Spring MVC and embedded Tomcat.
+- Use Lombok `@RequiredArgsConstructor` for constructor injection and `@Slf4j` for logging. Prefer Java records for immutable value types; keep constructors with validation, transformation or resource ownership explicit. Avoid blanket `@Data`, `@SneakyThrows` and generated accessors for internal mutable state. Keep Lombok compile-time only; use the Spring Boot-managed version and explicit annotation processor configuration.
 - Keep simulator-specific binary layouts and Windows API calls outside domain and web layers.
 - Native mappings are read-only and owned by the collector platform thread, including open/close.
 - Do not copy or translate restricted third-party source code. Independently implement public interface descriptions; document provenance.
