@@ -19,21 +19,19 @@ Open http://127.0.0.1:8080/. Linux can start the server and inspect/export files
 
 On Windows the default AUTO mode uses a native high-resolution one-shot waitable timer via FFM. The requested relative delay is 500 microseconds; actual polling rate depends on overhead and scheduling. CSV writes run on a separate platform thread with an 8192-slot SPSC queue. A full queue drops the newest sample and counts it separately from source packet gaps. Stop drains the queue and closes the file.
 
-Compare timer modes by restarting the app with PowerShell environment variables:
+Compare timer modes by restarting the app from PowerShell with Spring Boot command-line properties:
 
 ```powershell
-$env:RACE_LOGGER_CAPTURE_TIMER = "JAVA_PARK"
-.\RaceLogger.exe
+.\RaceLogger.exe --race-logger.capture.timer=JAVA_PARK
 ```
 
 For the high-resolution run, close the previous server, then:
 
 ```powershell
-$env:RACE_LOGGER_CAPTURE_TIMER = "WINDOWS_HIGH_RES"
-.\RaceLogger.exe
+.\RaceLogger.exe --race-logger.capture.timer=WINDOWS_HIGH_RES
 ```
 
-Other settings: `RACE_LOGGER_CAPTURE_POLL_INTERVAL_MICROS` (100..10000, default 500), `RACE_LOGGER_CAPTURE_QUEUE_CAPACITY` (power of two, 2..65536, default 8192), `RACE_LOGGER_CAPTURE_ZERO_FRAME_TIMEOUT_SECONDS` (0..60, default 5; 0 disables the experimental end detection). AUTO on Windows fails visibly if the native timer cannot be opened, rather than silently changing the timing experiment. On Linux, AUTO chooses JAVA_PARK.
+Other settings: `--race-logger.capture.poll-interval-micros` (100..10000, default 500), `--race-logger.capture.queue-capacity` (power of two, 2..65536, default 8192), `--race-logger.capture.zero-frame-timeout-seconds` (0..60, default 5; 0 disables the experimental end detection). AUTO on Windows fails visibly if the native timer cannot be opened, rather than silently changing the timing experiment. On Linux, AUTO chooses JAVA_PARK.
 
 The UI and diagnostics JSON expose requested delay, actual wait/read/sample interval/write timings, observed capture rate, estimated source gaps, writer count, queue drops and peak occupancy. Compare the same game settings and similar driving duration. See [validation](docs/VALIDATION.md).
 
