@@ -4,6 +4,7 @@ import io.github.falconts50.racelogger.application.RecordingService;
 import io.github.falconts50.racelogger.application.RecordingStatus;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import io.github.falconts50.racelogger.infrastructure.persistence.CsvRecordingStore;
+import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -20,15 +21,11 @@ import java.util.Map;
 import java.util.UUID;
 
 @RestController
+@RequiredArgsConstructor
 @RequestMapping("/api")
 public final class RecordingController {
     private final RecordingService service;
     private final CsvRecordingStore store;
-
-    public RecordingController(RecordingService service, CsvRecordingStore store) {
-        this.service = service;
-        this.store = store;
-    }
 
     @GetMapping("/status")
     public Map<String, Object> status() {

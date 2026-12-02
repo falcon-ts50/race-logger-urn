@@ -5,6 +5,7 @@ import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
 import io.github.falconts50.racelogger.infrastructure.persistence.CsvRecordingStore;
 import jakarta.annotation.PreDestroy;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -15,6 +16,7 @@ import java.util.concurrent.locks.LockSupport;
 import static io.github.falconts50.racelogger.application.RecordingStatus.State.*;
 
 @Service
+@RequiredArgsConstructor
 public final class RecordingService {
     private static final long STALE_NANOS = Duration.ofSeconds(5).toNanos();
     private static final long MAX_NANOS = Duration.ofHours(1).toNanos();
@@ -24,11 +26,6 @@ public final class RecordingService {
     private volatile boolean stopRequested;
     private Thread worker;
     private boolean closing;
-
-    public RecordingService(TelemetrySourceFactory factory, CsvRecordingStore store) {
-        this.factory = factory;
-        this.store = store;
-    }
 
     public boolean supported() { return factory.supported(); }
     public RecordingStatus status() { return status; }
