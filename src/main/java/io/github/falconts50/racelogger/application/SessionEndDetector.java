@@ -5,7 +5,7 @@ import io.github.falconts50.racelogger.domain.TelemetryFrame;
 /** Experimental fallback until the simulator's graphics/session status is decoded. */
 final class SessionEndDetector {
     private final long timeoutNanos;
-    private boolean hasDriven;
+    private boolean hasBeenActive;
     private boolean zeroRun;
     private long zeroSince;
 
@@ -15,8 +15,8 @@ final class SessionEndDetector {
 
     boolean ended(TelemetryFrame frame, long now) {
         if (timeoutNanos == 0) return false;
-        if (frame.speedKmh() > 5) hasDriven = true;
-        if (!hasDriven || !allZero(frame)) {
+        if (SessionActivity.isActive(frame)) hasBeenActive = true;
+        if (!hasBeenActive || !allZero(frame)) {
             zeroRun = false;
             return false;
         }

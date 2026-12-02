@@ -13,7 +13,7 @@ import java.net.http.HttpResponse;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "race-logger.open-browser=false")
+        properties = {"race-logger.open-browser=false", "race-logger.auto-record.enabled=false"})
 class ServerSmokeTest {
     @Autowired Environment environment;
 
@@ -28,10 +28,18 @@ class ServerSmokeTest {
             var status = client.send(HttpRequest.newBuilder(URI.create(base + "/api/status")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(status.statusCode()).isEqualTo(200);
-            assertThat(status.body()).contains("IDLE", "captureSupported");
+            assertThat(status.body()).contains("IDLE", "captureSupported", "autoRecording", "\"enabled\":false");
             var blocked = client.send(HttpRequest.newBuilder(URI.create(base + "/api/recording/start"))
                     .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
             assertThat(blocked.statusCode()).isEqualTo(403);
+            var autoBlocked = client.send(HttpRequest.newBuilder(URI.create(base + "/api/recording/auto/true"))
+                    .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(autoBlocked.statusCode()).isEqualTo(403);
+            var autoDisabled = client.send(HttpRequest.newBuilder(URI.create(base + "/api/recording/auto/false"))
+                    .header("X-Race-Logger", "1").POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(autoDisabled.statusCode()).isEqualTo(200);
+            assertThat(autoDisabled.body()).contains("\"enabled\":false", "DISABLED");
         }
     }
 }

@@ -34,9 +34,16 @@ public final class RecordingService {
     private volatile boolean stopRequested;
     private Thread worker;
     private boolean closing;
+    private Completion completion = Completion.STOPPED;
+
+    private enum Completion { STOPPED, SESSION_ENDED, STALE_SOURCE, TIME_LIMIT, FAILED }
 
     public boolean supported() { return factory.supported(); }
     public RecordingStatus status() { return status; }
+    synchronized boolean busy() { return worker != null; }
+    synchronized boolean mayAutomaticallyRestart() {
+        return worker == null && (completion == Completion.SESSION_ENDED || completion == Completion.STALE_SOURCE);
+    }
     public synchronized boolean active(UUID id) {
         return worker != null && id.toString().equals(status.recordingId());
     }
@@ -45,11 +52,16 @@ public final class RecordingService {
         if (closing || worker != null) throw new IllegalStateException("Recorder is busy or shutting down");
         if (!supported()) throw new UnsupportedOperationException("AC Rally capture requires Windows x64");
         UUID id = UUID.randomUUID();
+        completion = Completion.STOPPED;
         stopRequested = false;
         status = new RecordingStatus(STARTING, id.toString(), 0, 0, 0, 0, 0,
                 "Opening simulator mapping and timer", null, CaptureDiagnostics.empty());
         worker = Thread.ofPlatform().name("acr-collector").unstarted(() -> capture(id));
-        worker.start();
+        try { worker.start(); }
+        catch (RuntimeException | Error failure) {
+            worker = null;
+            throw failure;
+        }
         return status;
     }
 
@@ -72,6 +84,7 @@ public final class RecordingService {
         var run = new CaptureRun(settings);
         AsyncCsvWriter output = null;
         RecordingStatus.State result = COMPLETED;
+        Completion outcome = Completion.STOPPED;
         String message = "Recording stopped";
         try (TelemetrySource source = factory.open(); var timer = timerFactory.open()) {
             run.timer(timer);
@@ -86,10 +99,18 @@ public final class RecordingService {
                         while (!stopRequested) {
                             writer.checkFailure();
                             long now = System.nanoTime();
-                            if (run.elapsed(now) >= MAX_NANOS) { message = "One-hour limit reached"; break; }
+                            if (run.elapsed(now) >= MAX_NANOS) {
+                                message = "One-hour limit reached";
+                                outcome = Completion.TIME_LIMIT;
+                                break;
+                            }
                             if (run.sinceUpdate(now) >= STALE_NANOS) {
                                 message = "No new simulator packets for 5 seconds";
-                                if (run.captured() == 0) result = FAILED;
+                                outcome = Completion.STALE_SOURCE;
+                                if (run.captured() == 0) {
+                                    result = FAILED;
+                                    outcome = Completion.FAILED;
+                                }
                                 break;
                             }
                             long readStart = System.nanoTime();
@@ -100,6 +121,7 @@ public final class RecordingService {
                                 writer.offer(run.sampleTime(now), frame);
                                 if (run.sessionEnded(frame, now)) {
                                     message = "Session ended (experimental all-zero-frame heuristic)";
+                                    outcome = Completion.SESSION_ENDED;
                                     break;
                                 }
                             }
@@ -124,16 +146,19 @@ public final class RecordingService {
             }
         } catch (IOException | RuntimeException | LinkageError failure) {
             result = FAILED;
+            outcome = Completion.FAILED;
             message = failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
             log.warn("Recording {} failed", id, failure);
         } catch (Error failure) {
             result = FAILED;
+            outcome = Completion.FAILED;
             message = failure.toString();
             throw failure;
         } finally {
             RecordingStatus finalStatus = run.snapshot(result, output == null ? null : id, message, output, System.nanoTime());
             synchronized (this) {
                 status = finalStatus;
+                completion = outcome;
                 worker = null;
             }
             log.info("Recording {} finished: {}", id, finalStatus);

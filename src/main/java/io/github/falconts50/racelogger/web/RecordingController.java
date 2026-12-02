@@ -2,6 +2,8 @@ package io.github.falconts50.racelogger.web;
 
 import io.github.falconts50.racelogger.application.RecordingService;
 import io.github.falconts50.racelogger.application.RecordingStatus;
+import io.github.falconts50.racelogger.application.AutoRecordingService;
+import io.github.falconts50.racelogger.application.AutoRecordingStatus;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import io.github.falconts50.racelogger.infrastructure.persistence.CsvRecordingStore;
 import lombok.RequiredArgsConstructor;
@@ -26,11 +28,12 @@ import java.util.UUID;
 public final class RecordingController {
     private final RecordingService service;
     private final CsvRecordingStore store;
+    private final AutoRecordingService automatic;
 
     @GetMapping("/status")
     public Map<String, Object> status() {
         return Map.of("captureSupported", service.supported(), "simulator", "Assetto Corsa Rally",
-                "recording", service.status());
+                "recording", service.status(), "autoRecording", automatic.status());
     }
 
     @GetMapping("/telemetry/live")
@@ -43,7 +46,7 @@ public final class RecordingController {
     @PostMapping("/recording/start")
     public ResponseEntity<RecordingStatus> start() {
         try {
-            return ResponseEntity.accepted().body(service.start());
+            return ResponseEntity.accepted().body(automatic.startManually());
         } catch (IllegalStateException failure) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, failure.getMessage());
         } catch (UnsupportedOperationException failure) {
@@ -53,7 +56,18 @@ public final class RecordingController {
 
     @PostMapping("/recording/stop")
     public ResponseEntity<RecordingStatus> stop() {
-        return ResponseEntity.accepted().body(service.stop());
+        return ResponseEntity.accepted().body(automatic.stopManually());
+    }
+
+    @PostMapping("/recording/auto/{enabled}")
+    public AutoRecordingStatus automatic(@PathVariable boolean enabled) {
+        try {
+            return automatic.setEnabled(enabled);
+        } catch (IllegalStateException failure) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, failure.getMessage());
+        } catch (UnsupportedOperationException failure) {
+            throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, failure.getMessage());
+        }
     }
 
     @GetMapping("/sessions")
