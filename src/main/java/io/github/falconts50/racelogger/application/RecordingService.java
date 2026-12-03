@@ -6,6 +6,7 @@ import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostic
 import io.github.falconts50.racelogger.application.timing.PollingTimerFactory;
 import io.github.falconts50.racelogger.configuration.CaptureSettings;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
+import io.github.falconts50.racelogger.domain.SessionMetadata;
 import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
 import io.github.falconts50.racelogger.domain.TelemetryUnavailableException;
@@ -34,6 +35,7 @@ public final class RecordingService {
     private final CsvRecordingStore store;
     private final PollingTimerFactory timerFactory;
     private final CaptureSettings settings;
+    private final RecordingLabelsService labels;
     private volatile RecordingStatus status = RecordingStatus.idle();
     private volatile boolean stopRequested;
     private volatile TerminationReason requestedStopReason = TerminationReason.MANUAL_STOP;
@@ -72,7 +74,8 @@ public final class RecordingService {
         status = new RecordingStatus(STARTING, id.toString(), 0, 0, 0, 0, 0,
                 "Opening simulator mapping and timer", null, CaptureDiagnostics.empty());
         Instant requestedAt = Instant.now();
-        worker = Thread.ofPlatform().name("acr-collector").unstarted(() -> capture(id, automatic, requestedAt));
+        var namingLabels = labels.current();
+        worker = Thread.ofPlatform().name("acr-collector").unstarted(() -> capture(id, automatic, requestedAt, namingLabels));
         try { worker.start(); }
         catch (RuntimeException | Error failure) {
             worker = null;
@@ -97,7 +100,7 @@ public final class RecordingService {
         if (!stopRequested) status = next;
     }
 
-    private void capture(UUID id, boolean automatic, Instant requestedAt) {
+    private void capture(UUID id, boolean automatic, Instant requestedAt, RecordingLabelsService.Labels namingLabels) {
         var run = new CaptureRun(settings, automatic);
         AsyncCsvWriter output = null;
         Instant startedAt = null;
@@ -117,7 +120,8 @@ public final class RecordingService {
             try (TelemetrySource source = acquired; var timer = timerFactory.open()) {
                 run.timer(timer);
                 if (!stopRequested) {
-                    output = AsyncCsvWriter.open(store, id, settings.queueCapacity());
+                    var metadata = metadata(source).withOverrides(namingLabels.track(), namingLabels.car());
+                    output = AsyncCsvWriter.open(store, id, settings.queueCapacity(), requestedAt, metadata);
                     try (var writer = output) {
                         startedAt = Instant.now();
                         long start = System.nanoTime();
@@ -194,10 +198,11 @@ public final class RecordingService {
                     synchronized (this) {
                         status = run.snapshot(STOPPING, id, "Saving session diagnostics", output, System.nanoTime());
                     }
-                    var diagnostics = new SessionDiagnostics(1, id.toString(), automatic
-                            ? SessionDiagnostics.Trigger.AUTOMATIC : SessionDiagnostics.Trigger.MANUAL,
-                            requestedAt, startedAt, Instant.now(), terminationReason(outcome), settings, finalStatus);
                     try {
+                        var diagnostics = new SessionDiagnostics(2, id.toString(), automatic
+                                ? SessionDiagnostics.Trigger.AUTOMATIC : SessionDiagnostics.Trigger.MANUAL,
+                                requestedAt, startedAt, Instant.now(), terminationReason(outcome), settings,
+                                finalStatus, store.descriptor(id));
                         store.saveDiagnostics(id, diagnostics);
                     } catch (IOException | RuntimeException | LinkageError failure) {
                         outcome = Completion.FAILED;
@@ -220,6 +225,16 @@ public final class RecordingService {
                 }
             }
             log.info("Recording {} finished: {}", id, finalStatus);
+        }
+    }
+
+    private SessionMetadata metadata(TelemetrySource source) {
+        try {
+            var value = source.metadata();
+            return value == null ? SessionMetadata.unknown() : value;
+        } catch (RuntimeException | LinkageError failure) {
+            log.debug("Optional session labels unavailable: {}", failure.toString());
+            return SessionMetadata.unknown();
         }
     }
 

@@ -3,9 +3,11 @@ package io.github.falconts50.racelogger.infrastructure.persistence;
 import io.github.falconts50.racelogger.application.diagnostics.TimingAccumulator;
 import io.github.falconts50.racelogger.application.diagnostics.TimingSummary;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
+import io.github.falconts50.racelogger.domain.SessionMetadata;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
@@ -36,6 +38,16 @@ public final class AsyncCsvWriter implements AutoCloseable {
 
     public static AsyncCsvWriter open(CsvRecordingStore store, UUID id, int capacity) throws IOException {
         BufferedWriter output = store.create(id);
+        return start(store, output, capacity);
+    }
+
+    public static AsyncCsvWriter open(CsvRecordingStore store, UUID id, int capacity,
+                                      Instant requestedAt, SessionMetadata metadata) throws IOException {
+        BufferedWriter output = store.create(id, requestedAt, metadata);
+        return start(store, output, capacity);
+    }
+
+    private static AsyncCsvWriter start(CsvRecordingStore store, BufferedWriter output, int capacity) throws IOException {
         try {
             var writer = new AsyncCsvWriter(store, output, capacity);
             writer.worker.start();

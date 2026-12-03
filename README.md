@@ -13,7 +13,7 @@ Automatic recording is enabled by default. Launch Race Logger before or during t
 
 When debug controls are enabled, **Stop recording pauses automation**, so it cannot immediately restart the same session. Use **Enable auto recording** to resume detection. **Start recording** starts a manual recording and also pauses automation. Disabling automation by itself leaves any current recording running.
 
-Download CSV and diagnostics JSON from the saved recordings list. Each new CSV gets a persistent `<id>-diagnostics.json` sidecar after capture and file closing, so later recordings do not overwrite its diagnostics. Both files default to `~/RaceLogger/recordings`. Older CSVs remain downloadable without a sidecar. A failed or forcibly interrupted recording may leave a partial CSV; consult the sidecar's final state when one exists.
+Download CSV and diagnostics JSON from the saved recordings list. New files use a readable date/number/track/car name and a matching `-diagnostics.json` sidecar after capture and file closing, so later recordings do not overwrite its diagnostics. Both files default to `~/RaceLogger/recordings`. Older UUID-named CSVs remain downloadable without migration or a required sidecar. A failed or forcibly interrupted recording may leave a partial CSV; consult the sidecar's final state when one exists.
 
 Useful PowerShell overrides:
 
@@ -44,6 +44,24 @@ The dashboard keeps one same-origin WebSocket connection per page. The final con
 | `race-logger.debug-controls` | `false`; `true` in RaceLoggerDebug.exe | Show and authorize manual Start/Stop |
 
 The debug switch is a local development mode, not a separate administrator account. Manual recording endpoints return 404 when it is off. To keep the server running without any browser page, use `--race-logger.desktop.enabled=false`. To enable manual controls without a console, use `--race-logger.debug-controls=true` with RaceLogger.exe.
+
+## Recording file names
+
+New recordings use `YYYY-MM-DD_NNN_track_car.csv`, for example:
+
+```text
+2026-12-03_001_Stage-1_Test-Car.csv
+2026-12-03_001_Stage-1_Test-Car-diagnostics.json
+2026-12-03_002_Stage-1_Test-Car.csv
+```
+
+The date is the recording request's date in the computer's local time zone. The daily number has at least three digits, continues after application restarts, and resets for a new date. Numbers may have gaps after failed or interrupted file creation; an already reserved number is not reused. Unicode letters and numbers are retained, separators and Windows-forbidden characters become hyphens, and long components are bounded. Names and downloads use the same basename. The history shows readable names with the newest recordings first.
+
+Track and car labels are read once before capture from the optional AC-compatible static-memory prefix. Rally may leave either label empty, and these fields can contain internal IDs rather than localized display names. Missing, invalid or unstable names become `unknown-track` or `unknown-car`; metadata failure does not stop physics recording. This is a candidate interface, not a verified Rally-version metadata contract. See the [published AC fields](https://labs.assettocorsa.jp/documents/reference/shared_memory).
+
+The dashboard's **Recording names** section accepts optional track/car overrides. **Apply to next recordings** takes effect for recordings requested after that action. A blank field uses simulator metadata. Overrides are explicit user labels, apply only to the current app instance, and reset when the app restarts; they do not rename an active or older recording. Per-field origins (`SIMULATOR`, `USER`, `UNKNOWN`) and raw labels are saved with the recording.
+
+UUIDs remain stable internal/API identities. The storage folder contains an internal `.sessions` directory that reserves daily numbers and maps those identities to readable files before telemetry is written. Keep the whole recording directory when backing it up or moving it. Existing UUID-named files are still listed and exported under their original names.
 
 ## Automatic session detection
 
@@ -97,17 +115,19 @@ The UI and diagnostics JSON expose requested delay, actual wait/read/sample inte
 | `GET /api/status` | Recording and automatic-detection state, live diagnostics |
 | `GET /api/telemetry/live` | Latest frame during capture |
 | `GET /api/sessions` | UUIDs of finished CSVs |
+| `GET /api/sessions/details` | Readable filenames, dates, sequence, labels and origins, newest first |
 | `GET /api/sessions/{id}/export` | CSV download |
 | `GET /api/sessions/{id}/diagnostics` | Persisted JSON download; 404 for older/missing sidecars |
 | `GET /api/application` | Desktop/debug settings, connected page count and shutdown state |
 | `WS /api/application/presence` | Same-origin page lifetime connection and shutdown notification |
 | `POST /api/recording/auto/{true\|false}` | Enable/pause detection; does not stop current capture |
+| `GET /api/recording/labels`, `POST /api/recording/labels` | Read/apply optional track/car overrides for future recordings |
 | `POST /api/recording/start`, `POST /api/recording/stop` | Manual controls; debug mode only |
 | `POST /api/application/shutdown` | Acknowledge graceful application exit with HTTP 202 |
 
 All POST endpoints require `X-Race-Logger: 1`. Recording commands are rejected once shutdown begins. Active CSV/diagnostics exports return 409 until finalization completes. The server binds to loopback by default; keep it local.
 
-Sidecar schema version 1 includes the recording UUID, automatic/manual trigger, requested/start/end UTC timestamps, termination reason, capture settings and final `RecordingStatus` with packet gaps, queue drops and timing summaries. Sidecars are published by a same-directory atomic rename. Failure to save metadata marks the run FAILED and pauses automation; the existing CSV stays available. A missing sidecar after a crash is not evidence that the CSV is complete.
+Sidecar schema version 2 includes the recording UUID, automatic/manual trigger, requested/start/end UTC timestamps, termination reason, capture settings and final `RecordingStatus` with packet gaps, queue drops and timing summaries. Its `recordingFile` descriptor adds readable filenames, date, daily sequence and labels with their origins. Version 1 remains readable without that descriptor. Sidecars are published by a same-directory atomic rename. Failure to save metadata marks the run FAILED and pauses automation; the existing CSV stays available. A missing sidecar after a crash is not evidence that the CSV is complete.
 
 ## Limitations
 Real-game captures have exercised automatic start and capture near 333 Hz. Exact field units, broader game-version compatibility, edge-case session transitions and the new desktop lifetime still need validation on the target setup. Live values exist during recording only. Recording stops after five seconds without changed packets, one hour, debug manual stop, application exit, or the experimental all-zero heuristic after prior active telemetry. The latter is not authoritative session status and can be disabled. The WebSocket currently manages page lifetime only; graphics coordinates and advanced analysis are not implemented. See [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and [validation](docs/VALIDATION.md).

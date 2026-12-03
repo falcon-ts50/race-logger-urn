@@ -359,7 +359,7 @@ class AutoRecordingServiceTest {
         Fixture(FakeSimulator source, Path directory, PollingTimerFactory timers, boolean automaticEnabled) {
             store = new CsvRecordingStore(directory.toString());
             recordings = new RecordingService(source, store, timers,
-                    new CaptureSettings(CaptureSettings.TimerMode.JAVA_PARK, 500, 8192, 1));
+                    new CaptureSettings(CaptureSettings.TimerMode.JAVA_PARK, 500, 8192, 1), new RecordingLabelsService());
             automatic = new AutoRecordingService(recordings, source,
                     new AutoRecordingSettings(automaticEnabled, 20, 100));
         }

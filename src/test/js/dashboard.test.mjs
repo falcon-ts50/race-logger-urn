@@ -22,6 +22,14 @@ function status(state = 'RECORDING', enabled = true, samples = 5) {
                 readTiming: timing, writeTiming: timing, waitTiming: timing, sampleIntervalTiming: timing}}};
 }
 
+function descriptor(id, overrides = {}) {
+    return {id, fileName: '2026-12-03_001_Monte-Carlo_Audi.csv',
+        diagnosticsFileName: '2026-12-03_001_Monte-Carlo_Audi.json',
+        createdAt: '2026-12-03T14:00:00Z', recordingDate: '2026-12-03', sequence: 1,
+        metadata: {track: 'Monte Carlo', car: 'Audi', trackOrigin: 'MANUAL', carOrigin: 'MANUAL'},
+        legacy: false, ...overrides};
+}
+
 function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080'} = {}) {
     const elements = new Map(), requests = [], timers = new Map(), listeners = new Map();
     const sockets = [], downloads = [], blobs = new Map();
@@ -30,6 +38,8 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080'} =
         children = [];
         disabled = false;
         hidden = false;
+        open = false;
+        value = '';
         _text = '';
         get textContent() {return this._text;}
         set textContent(value) {this._text = String(value); this.children = [];}
@@ -75,8 +85,10 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080'} =
         entry.taken = true;
         return entry;
     };
-    const respond = async (entry, data, code = 200) => {
+    const respond = async (entry, data, code = 200, headers = {}) => {
+        const headerValues = new Map(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
         entry.resolve({ok: code >= 200 && code < 300, status: code,
+            headers: {get: name => headerValues.get(name.toLowerCase()) ?? null},
             json: async () => data, blob: async () => new Blob([JSON.stringify(data)], {type: 'application/json'})});
         await settle();
     };
@@ -101,17 +113,19 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080'} =
         get closeCalls() {return closeCalls;},
         event(name) {listeners.get(name)?.({persisted: true});},
         click(id) {assert.equal(el(id).disabled, false, `${id} is enabled`); return el(id).onclick();},
-        async ready({app = application(), recording = status(), ids = []} = {}) {
+        openLabels() {el('recordingNames').open = true; el('recordingNames').ontoggle();},
+        submitLabels() {assert.equal(el('applyLabels').disabled, false); return el('labelsForm').onsubmit({preventDefault() {}});},
+        async ready({app = application(), recording = status(), ids = [], recordings = ids.map(id => descriptor(id))} = {}) {
             await respond(take('/api/application'), app);
             await respond(take('/api/status'), recording);
-            await respond(take('/api/sessions'), ids);
+            await respond(take('/api/sessions/details'), recordings);
             sockets[0].open();
             sockets[0].message(app);
         },
         async fresh(recording) {
             await advance(200);
             await respond(take('/api/status'), recording);
-            const list = requests.find(request => !request.taken && !request.settled && request.url === '/api/sessions');
+            const list = requests.find(request => !request.taken && !request.settled && request.url === '/api/sessions/details');
             if (list) {list.taken = true; await respond(list, []);}
         }};
 }
@@ -290,7 +304,7 @@ test('saved diagnostics download on demand and a legacy 404 remains on the dashb
     const saved = p.el('sessions').children[1].children[1].onclick();
     await p.respond(p.take('/api/sessions/saved-session/diagnostics'), {samples: 123});
     await saved;
-    assert.equal(p.downloads[0].name, 'saved-session-diagnostics.json');
+    assert.equal(p.downloads[0].name, descriptor('saved-session').diagnosticsFileName);
     assert.equal(await p.downloads[0].blob.text(), '{"samples":123}');
     assert.equal(p.requests.filter(request => request.method === 'HEAD').length, 0);
 });
@@ -308,4 +322,170 @@ test('BFCache restoration reconnects and ignores a pre-pagehide response', async
     await p.respond(p.take('/api/application'), application());
     await p.fresh(status('RECORDING', true, 44));
     assert.equal(p.el('samples').textContent, '44');
+});
+
+test('history shows readable file names in server order and retains UUID export routes', async () => {
+    const newest = descriptor('5f1a6ab8-1200-4b54-a70e-9af7eb2bb347', {
+        fileName: '2026-12-03_012_Col-de-Turini_Ауди.csv', sequence: 12,
+        metadata: {track: 'Col de Turini', car: 'Ауди quattro'}});
+    const legacy = descriptor('4f1a6ab8-1200-4b54-a70e-9af7eb2bb347', {
+        fileName: '4f1a6ab8-1200-4b54-a70e-9af7eb2bb347.csv', legacy: true});
+    const p = page();
+    await p.ready({recordings: [newest, legacy]});
+    const rows = p.el('sessions').children;
+    assert.equal(rows[0].children[0].textContent, newest.fileName);
+    assert.equal(rows[1].children[0].textContent, legacy.fileName);
+    assert.equal(rows[0].children[0].href, '/api/sessions/' + newest.id + '/export');
+    assert.equal(rows[0].children[2].textContent, 'Track: Col de Turini · Car: Ауди quattro');
+    assert.equal(rows[1].children[2].textContent, 'Legacy recording');
+    assert.equal(p.requests.some(request => request.url === '/api/sessions'), false);
+});
+
+test('diagnostics prefer a Unicode RFC 5987 response name over the descriptor fallback', async () => {
+    const p = page();
+    await p.ready({recordings: [descriptor('named-recording')]});
+    const fileName = '2026-12-03_012_Снежный перевал_Ауди+quattro.json';
+    const download = p.el('sessions').children[0].children[1].onclick();
+    await p.respond(p.take('/api/sessions/named-recording/diagnostics'), {samples: 123}, 200,
+        {'content-disposition': `attachment; filename="ascii-fallback.json"; filename*=UTF-8''${encodeURIComponent(fileName)}`});
+    await download;
+    assert.equal(p.downloads[0].name, fileName);
+});
+
+test('latest diagnostics use the response name even before their descriptor appears in history', async () => {
+    const p = page();
+    await p.ready({recording: status('COMPLETED', false), recordings: []});
+    p.click('downloadDiagnostics');
+    await p.respond(p.take('/api/sessions/test-recording/diagnostics'), {samples: 456}, 200,
+        {'Content-Disposition': 'attachment; filename="2026-12-03_013_Monte Carlo_Audi.json"'});
+    assert.equal(p.downloads[0].name, '2026-12-03_013_Monte Carlo_Audi.json');
+});
+
+test('labels are loaded only on demand and Apply sends Unicode JSON without changing current capture or old files', async () => {
+    const p = page();
+    const existing = descriptor('existing-recording');
+    await p.ready({recordings: [existing]});
+    assert.equal(p.requests.some(request => request.url === '/api/recording/labels'), false);
+    p.openLabels();
+    assert.equal(p.el('applyLabels').disabled, true);
+    await p.respond(p.take('/api/recording/labels'), {track: '', car: 'Audi'});
+    p.el('trackLabel').value = '  Снежный перевал  ';
+    p.el('trackLabel').oninput();
+    p.el('carLabel').value = '  アウディ  ';
+    p.el('carLabel').oninput();
+    assert.equal(p.requests.filter(request => request.method === 'POST').length, 0, 'typing does not save');
+    const apply = p.submitLabels();
+    const request = p.take('/api/recording/labels', 'POST');
+    assert.equal(request.headers['Content-Type'], 'application/json');
+    assert.equal(request.headers['X-Race-Logger'], '1');
+    assert.deepEqual(JSON.parse(request.body), {track: '  Снежный перевал  ', car: '  アウディ  '});
+    await p.respond(request, {track: 'Снежный перевал', car: 'アウディ'});
+    await apply;
+    assert.equal(p.el('trackLabel').value, 'Снежный перевал');
+    assert.equal(p.el('carLabel').value, 'アウディ');
+    assert.equal(p.el('state').textContent, 'RECORDING');
+    assert.equal(p.el('autoState').textContent, 'Automatic recording: ON');
+    assert.equal(p.el('sessions').children[0].children[0].textContent, existing.fileName);
+    assert.match(p.el('labelsNotice').textContent, /future recordings/);
+    p.el('trackLabel').value = '';
+    p.el('carLabel').value = '';
+    const clear = p.submitLabels();
+    const cleared = p.take('/api/recording/labels', 'POST');
+    assert.deepEqual(JSON.parse(cleared.body), {track: '', car: ''});
+    await p.respond(cleared, {track: '', car: ''});
+    await clear;
+    assert.equal(p.el('state').textContent, 'RECORDING');
+});
+
+test('a late labels GET cannot overwrite edited fields and reopening preserves an unsaved draft', async () => {
+    const p = page();
+    await p.ready();
+    p.openLabels();
+    const old = p.take('/api/recording/labels');
+    p.el('trackLabel').value = 'My draft track';
+    p.el('trackLabel').oninput();
+    await p.respond(old, {track: 'Server track', car: 'Server car'});
+    assert.equal(p.el('trackLabel').value, 'My draft track');
+    assert.equal(p.el('carLabel').value, 'Server car');
+    assert.equal(p.el('applyLabels').disabled, false);
+    p.el('recordingNames').open = false;
+    p.el('recordingNames').ontoggle();
+    p.openLabels();
+    assert.equal(p.requests.filter(request => request.url === '/api/recording/labels').length, 1);
+    assert.equal(p.el('trackLabel').value, 'My draft track');
+});
+
+test('label length checks and server validation preserve the draft and never toggle automatic recording', async () => {
+    const p = page();
+    await p.ready();
+    p.openLabels();
+    await p.respond(p.take('/api/recording/labels'), {track: '', car: ''});
+    p.el('trackLabel').value = 'x'.repeat(129);
+    await p.submitLabels();
+    assert.match(p.el('labelsNotice').textContent, /128/);
+    assert.equal(p.requests.filter(request => request.method === 'POST').length, 0);
+    p.el('trackLabel').value = 'Invalid\u0001name';
+    const apply = p.submitLabels();
+    await p.respond(p.take('/api/recording/labels', 'POST'), {}, 400);
+    await apply;
+    assert.match(p.el('labelsNotice').textContent, /printable/);
+    assert.equal(p.el('trackLabel').value, 'Invalid\u0001name');
+    assert.equal(p.el('applyLabels').disabled, false);
+    assert.equal(p.el('autoState').textContent, 'Automatic recording: ON');
+});
+
+for (const fails of [false, true]) {
+    test(`a late labels GET ${fails ? 'error' : 'success'} cannot undo Exit`, async () => {
+        const p = page({honorAbort: false});
+        await p.ready();
+        p.openLabels();
+        const labels = p.take('/api/recording/labels');
+        const notice = p.el('labelsNotice').textContent;
+        const exit = p.click('exit');
+        await p.respond(p.take('/api/application/shutdown', 'POST'), application({shuttingDown: true}), 202);
+        await exit;
+        await p.respond(labels, {track: 'Late track', car: 'Late car'}, fails ? 500 : 200);
+        assert.equal(p.el('trackLabel').value, '');
+        assert.equal(p.el('labelsNotice').textContent, notice);
+        assert.equal(p.el('applyLabels').disabled, true);
+        assert.equal(p.el('state').textContent, 'CLOSING');
+    });
+
+    test(`a late labels POST ${fails ? 'error' : 'success'} cannot undo shutdown from another tab`, async () => {
+        const p = page();
+        await p.ready();
+        p.openLabels();
+        await p.respond(p.take('/api/recording/labels'), {track: '', car: ''});
+        p.el('trackLabel').value = '  Pending name  ';
+        p.el('trackLabel').oninput();
+        const apply = p.submitLabels();
+        const labels = p.take('/api/recording/labels', 'POST');
+        p.sockets[0].message(application({shuttingDown: true}));
+        await p.respond(labels, {track: 'Pending name', car: ''}, fails ? 400 : 200);
+        await apply;
+        assert.equal(p.el('trackLabel').value, '  Pending name  ');
+        assert.equal(p.el('labelsNotice').textContent, '');
+        assert.equal(p.el('applyLabels').disabled, true);
+        assert.equal(p.el('state').textContent, 'CLOSING');
+    });
+}
+
+test('labels loading can be retried after failure and recovers when restored from BFCache', async () => {
+    const p = page({honorAbort: false});
+    await p.ready();
+    p.openLabels();
+    await p.respond(p.take('/api/recording/labels'), {}, 500);
+    assert.equal(p.el('retryLabels').hidden, false);
+    assert.equal(p.el('applyLabels').disabled, true);
+    const retry = p.click('retryLabels');
+    const old = p.take('/api/recording/labels');
+    p.event('pagehide');
+    p.event('pageshow');
+    await p.respond(old, {track: 'Stale track', car: 'Stale car'});
+    await retry;
+    assert.equal(p.el('trackLabel').value, '');
+    await p.respond(p.take('/api/recording/labels'), {track: 'Fresh track', car: 'Fresh car'});
+    assert.equal(p.el('trackLabel').value, 'Fresh track');
+    assert.equal(p.el('applyLabels').disabled, false);
+    assert.equal(p.el('retryLabels').hidden, true);
 });

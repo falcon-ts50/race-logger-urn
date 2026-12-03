@@ -1,8 +1,10 @@
 package io.github.falconts50.racelogger.infrastructure.simulator.acr;
 
+import io.github.falconts50.racelogger.domain.SessionMetadata;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -11,6 +13,7 @@ import java.lang.invoke.VarHandle;
 import java.util.Locale;
 
 @Component
+@Slf4j
 public final class AcrTelemetrySourceFactory implements TelemetrySourceFactory {
     @Override
     public boolean supported() {
@@ -35,6 +38,21 @@ public final class AcrTelemetrySourceFactory implements TelemetrySourceFactory {
     }
 
     private record AcrSource(WindowsMapping mapping) implements TelemetrySource {
+        @Override public SessionMetadata metadata() {
+            // Optional and owner-thread-only: do not retain this mapping or touch it in read().
+            try (WindowsMapping metadata = WindowsMapping.open("Local\\acpmf_static", StaticMetadataPrefix.SIZE)) {
+                SessionMetadata labels = StaticMetadataPrefix.read(metadata.data());
+                if (labels.track().isEmpty() || labels.car().isEmpty())
+                    log.debug("AC Rally static labels are absent, incomplete or invalid; using configured labels or unknown");
+                return labels;
+            } catch (Throwable failure) {
+                if (failure instanceof VirtualMachineError error) throw error;
+                if (failure instanceof ThreadDeath death) throw death;
+                log.debug("Optional AC Rally static metadata is unavailable; continuing physics capture", failure);
+                return SessionMetadata.unknown();
+            }
+        }
+
         @Override public TelemetryFrame read() {
             MemorySegment memory = mapping.data();
             int id = PhysicsPrefix.packetId(memory);

@@ -10,6 +10,9 @@
     let refreshController, applicationController;
     let presence = null, reconnectDelay = 500;
     let exitPhase = 'none', shutdownConfirmed = false, closedDuringExit = false;
+    let labelsLoaded = false, labelsPending = false, labelsRevision = 0, labelsController;
+    const dirtyLabelFields = new Set();
+    let sessionDescriptors = new Map();
 
     function currentRefresh(revision) {
         return pageAvailable && exitPhase === 'none' && pendingCommand === null && revision === commandRevision;
@@ -29,6 +32,11 @@
             || !['none', 'uncertain'].includes(exitPhase);
         el('exit').textContent = exitPhase === 'uncertain' ? 'Retry exit' : 'Exit application';
         el('downloadDiagnostics').disabled = exitPhase !== 'none' || !['COMPLETED', 'FAILED'].includes(state);
+        const editLabels = available && labelsLoaded && !labelsPending;
+        el('trackLabel').disabled = !editLabels;
+        el('carLabel').disabled = !editLabels;
+        el('applyLabels').disabled = !editLabels;
+        el('retryLabels').disabled = !available || labelsPending;
     }
 
     function automation(value) {
@@ -37,9 +45,11 @@
         el('autoMessage').textContent = value.message;
     }
 
-    async function response(path, method = 'GET', signal) {
+    async function response(path, method = 'GET', signal, body) {
+        const headers = method === 'POST' ? {'X-Race-Logger': '1'} : {};
+        if (body !== undefined) headers['Content-Type'] = 'application/json';
         const result = await fetch(path, {method, signal, cache: 'no-store',
-            headers: method === 'POST' ? {'X-Race-Logger': '1'} : {}});
+            headers, body: body === undefined ? undefined : JSON.stringify(body)});
         if (!result.ok) {
             const error = new Error('HTTP ' + result.status);
             error.status = result.status;
@@ -48,8 +58,8 @@
         return result;
     }
 
-    async function request(path, method = 'GET', signal) {
-        return (await response(path, method, signal)).json();
+    async function request(path, method = 'GET', signal, body) {
+        return (await response(path, method, signal, body)).json();
     }
 
     function applyApplication(value) {
@@ -87,22 +97,74 @@
     }
 
     async function sessions(revision, signal) {
-        const ids = await request('/api/sessions', 'GET', signal);
+        const recordings = await request('/api/sessions/details', 'GET', signal);
         if (!currentRefresh(revision)) return;
+        sessionDescriptors = new Map(recordings.map(recording => [recording.id, recording]));
         el('sessions').replaceChildren();
-        for (const id of ids) {
+        for (const recording of recordings) {
+            const id = recording.id;
             const item = document.createElement('li'), csv = document.createElement('a');
-            csv.textContent = id + '.csv';
+            csv.textContent = recording.fileName;
             csv.href = '/api/sessions/' + encodeURIComponent(id) + '/export';
             const diagnostics = document.createElement('button');
             diagnostics.type = 'button';
             diagnostics.className = 'download-link';
             diagnostics.textContent = 'Diagnostics JSON';
-            diagnostics.onclick = () => downloadSessionDiagnostics(id);
-            item.append(csv, diagnostics);
+            diagnostics.onclick = () => downloadSessionDiagnostics(id, recording.diagnosticsFileName);
+            const metadata = document.createElement('span');
+            metadata.className = 'session-meta';
+            metadata.textContent = recording.legacy ? 'Legacy recording'
+                : 'Track: ' + (recording.metadata?.track || 'Unknown track')
+                    + ' · Car: ' + (recording.metadata?.car || 'Unknown car');
+            item.append(csv, diagnostics, metadata);
             el('sessions').append(item);
         }
-        if (!ids.length) el('sessions').textContent = 'No saved recordings';
+        if (!recordings.length) el('sessions').textContent = 'No saved recordings';
+    }
+
+    async function loadLabels() {
+        if (!pageAvailable || exitPhase !== 'none' || !el('recordingNames').open || labelsPending
+                || (labelsLoaded && dirtyLabelFields.size > 0)) return;
+        const revision = ++labelsRevision;
+        labelsPending = true;
+        labelsController = new AbortController();
+        el('retryLabels').hidden = true;
+        el('labelsNotice').textContent = 'Loading recording names…';
+        buttons();
+        try {
+            const labels = await request('/api/recording/labels', 'GET', labelsController.signal);
+            if (!pageAvailable || exitPhase !== 'none' || revision !== labelsRevision) return;
+            for (const name of ['track', 'car']) {
+                if (!dirtyLabelFields.has(name)) el(name + 'Label').value = labels[name] || '';
+            }
+            labelsLoaded = true;
+            el('labelsNotice').textContent = dirtyLabelFields.size ? 'Changes are not applied yet.' : '';
+        } catch (error) {
+            if (!pageAvailable || exitPhase !== 'none' || revision !== labelsRevision) return;
+            el('labelsNotice').textContent = 'Could not load recording names: ' + error.message;
+            el('retryLabels').hidden = false;
+        } finally {
+            labelsPending = false;
+            buttons();
+            if (pageAvailable && exitPhase === 'none' && revision !== labelsRevision) loadLabels();
+        }
+    }
+
+    function saveLabels() {
+        if (!pageAvailable || exitPhase !== 'none' || pendingCommand !== null || !labelsLoaded || labelsPending) return;
+        const labels = {track: el('trackLabel').value, car: el('carLabel').value};
+        if (labels.track.length > 128 || labels.car.length > 128) {
+            el('labelsNotice').textContent = 'Track and car must each contain at most 128 characters.';
+            return;
+        }
+        return mutate('/api/recording/labels', saved => {
+            el('trackLabel').value = saved.track;
+            el('carLabel').value = saved.car;
+            dirtyLabelFields.clear();
+            el('labelsNotice').textContent = 'Applied to future recordings. Current and saved recordings keep their names.';
+        }, {body: labels, noticeId: 'labelsNotice', errorText: error => error.status === 400
+            ? 'Use at most 128 printable characters for each name, or leave it blank.'
+            : 'Could not apply recording names: ' + error.message});
     }
 
     function renderRecording(data) {
@@ -170,18 +232,18 @@
         }
     }
 
-    async function mutate(path, apply, debug = false) {
+    async function mutate(path, apply, {debug = false, body, noticeId = 'notice', errorText = error => error.message} = {}) {
         if (!pageAvailable || exitPhase !== 'none' || pendingCommand !== null
                 || (debug && application?.debugControls !== true)) return;
         const revision = ++commandRevision;
         pendingCommand = revision;
         buttons();
-        el('notice').textContent = '';
+        el(noticeId).textContent = '';
         try {
-            const result = await request(path, 'POST');
+            const result = await request(path, 'POST', undefined, body);
             if (pageAvailable && exitPhase === 'none' && revision === commandRevision) apply(result);
         } catch (error) {
-            if (pageAvailable && exitPhase === 'none' && revision === commandRevision) el('notice').textContent = error.message;
+            if (pageAvailable && exitPhase === 'none' && revision === commandRevision) el(noticeId).textContent = errorText(error);
         } finally {
             if (pendingCommand === revision) pendingCommand = null;
             buttons();
@@ -196,7 +258,7 @@
             el('message').textContent = recording.message;
             sessionRefresh = 0;
             automation({enabled: false, message: 'Manual control paused automatic recording. Enable it to resume session detection.'});
-        }, true);
+        }, {debug: true});
     }
 
     function stopReadRequests() {
@@ -204,6 +266,8 @@
         clearTimeout(applicationTimer);
         refreshController?.abort();
         applicationController?.abort();
+        labelsRevision++;
+        labelsController?.abort();
     }
 
     function renderShutdown(title, message) {
@@ -318,13 +382,26 @@
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
-    async function downloadSessionDiagnostics(id) {
+    function responseFilename(result, fallback) {
+        const disposition = result.headers.get('Content-Disposition') || '';
+        const extended = /(?:^|;)\s*filename\*\s*=\s*(?:"([^"]*)"|([^;]*))/i.exec(disposition);
+        if (extended) {
+            const encoded = /^(?:UTF-8|US-ASCII)'[^']*'(.*)$/i.exec((extended[1] ?? extended[2]).trim());
+            if (encoded) {
+                try { return decodeURIComponent(encoded[1]) || fallback; } catch (ignored) { /* Use the plain name or descriptor. */ }
+            }
+        }
+        const plain = /(?:^|;)\s*filename\s*=\s*(?:"((?:\\.|[^"])*)"|([^;]*))/i.exec(disposition);
+        return plain ? (plain[1] === undefined ? plain[2].trim() : plain[1].replace(/\\(.)/g, '$1')) || fallback : fallback;
+    }
+
+    async function downloadSessionDiagnostics(id, filename = sessionDescriptors.get(id)?.diagnosticsFileName) {
         if (!pageAvailable || exitPhase !== 'none') return;
         el('downloadsNotice').textContent = '';
         try {
             const result = await response('/api/sessions/' + encodeURIComponent(id) + '/diagnostics');
             const blob = await result.blob();
-            if (pageAvailable && exitPhase === 'none') downloadBlob(blob, id + '-diagnostics.json');
+            if (pageAvailable && exitPhase === 'none') downloadBlob(blob, responseFilename(result, filename || 'recording-diagnostics.json'));
         } catch (error) {
             if (!pageAvailable || exitPhase !== 'none') return;
             el('downloadsNotice').textContent = error.status === 404
@@ -343,6 +420,14 @@
     el('stop').onclick = () => manual('stop');
     el('toggleAuto').onclick = () => mutate('/api/recording/auto/' + !autoEnabled, automation);
     el('exit').onclick = exitApplication;
+    el('recordingNames').ontoggle = () => { if (el('recordingNames').open) loadLabels(); };
+    el('retryLabels').onclick = loadLabels;
+    el('labelsForm').onsubmit = event => { event.preventDefault(); return saveLabels(); };
+    for (const name of ['track', 'car']) el(name + 'Label').oninput = () => {
+        if (!pageAvailable || exitPhase !== 'none') return;
+        dirtyLabelFields.add(name);
+        el('labelsNotice').textContent = 'Changes are not applied yet.';
+    };
     window.addEventListener('pagehide', () => {
         pageAvailable = false;
         commandRevision++;
@@ -358,6 +443,7 @@
         pageAvailable = true;
         connectPresence();
         loadApplication();
+        if (el('recordingNames').open) loadLabels();
         scheduleRefresh(0);
         if (exitPhase === 'draining') shutdownTimer = setTimeout(checkShutdown, 500);
         buttons();

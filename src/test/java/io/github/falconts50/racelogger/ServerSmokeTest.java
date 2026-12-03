@@ -88,4 +88,32 @@ class ServerSmokeTest {
             }
         }
     }
+
+    @Test
+    void acceptsExplicitUnicodeLabelsAndRejectsInvalidOrUnguardedUpdates() throws Exception {
+        String base = "http://127.0.0.1:" + environment.getRequiredProperty("local.server.port");
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            var address = URI.create(base + "/api/recording/labels");
+            var blocked = client.send(HttpRequest.newBuilder(address).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"track\":\"Test\",\"car\":\"Car\"}")).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(blocked.statusCode()).isEqualTo(403);
+            var updated = client.send(HttpRequest.newBuilder(address).header("X-Race-Logger", "1")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"track\":\"  Турини / СУ 1  \",\"car\":\"Test car\"}")).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(updated.statusCode()).isEqualTo(200);
+            assertThat(updated.body()).contains("Турини / СУ 1", "Test car");
+            var invalid = client.send(HttpRequest.newBuilder(address).header("X-Race-Logger", "1")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"track\":\"bad\\nlabel\",\"car\":\"\"}")).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(invalid.statusCode()).isEqualTo(400);
+            var labels = client.send(HttpRequest.newBuilder(address).GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(labels.body()).isEqualTo(updated.body());
+            var history = client.send(HttpRequest.newBuilder(URI.create(base + "/api/sessions/details")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(history.statusCode()).isEqualTo(200);
+        }
+    }
 }
