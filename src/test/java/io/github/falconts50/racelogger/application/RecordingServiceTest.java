@@ -422,7 +422,10 @@ class RecordingServiceTest {
             assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(service.active(id)).isTrue();
             assertThat(service.status().state()).isEqualTo(RecordingStatus.State.STOPPING);
-            assertThat(Files.readAllLines(store.path(id))).hasSize((int) service.status().samples() + 1);
+            // STOPPING snapshots predate the writer drain; captured minus drops is the final row count.
+            var capture = service.status().diagnostics();
+            assertThat(Files.readAllLines(store.path(id)))
+                    .hasSize((int) (capture.capturedSamples() - capture.queueDrops()) + 1);
             assertThat(Files.exists(store.diagnosticsPath(id))).isFalse();
             release.countDown();
             await(() -> !service.busy());
