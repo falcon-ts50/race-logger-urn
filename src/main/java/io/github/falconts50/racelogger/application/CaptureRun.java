@@ -25,8 +25,13 @@ final class CaptureRun {
     private TelemetryFrame latest;
 
     CaptureRun(CaptureSettings settings) {
+        this(settings, false);
+    }
+
+    CaptureRun(CaptureSettings settings, boolean confirmedActivity) {
         this.settings = settings;
-        this.sessionEnd = new SessionEndDetector(settings.zeroFrameTimeoutSeconds() * 1_000_000_000L);
+        this.sessionEnd = new SessionEndDetector(settings.zeroFrameTimeoutSeconds() * 1_000_000_000L,
+                confirmedActivity);
     }
 
     void timer(PollingTimer timer) {

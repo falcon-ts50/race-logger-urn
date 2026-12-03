@@ -7,6 +7,7 @@ import io.github.falconts50.racelogger.configuration.CaptureSettings;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
+import io.github.falconts50.racelogger.domain.TelemetryUnavailableException;
 import io.github.falconts50.racelogger.infrastructure.persistence.CsvRecordingStore;
 import io.github.falconts50.racelogger.infrastructure.timing.JavaPollingTimer;
 import org.junit.jupiter.api.Test;
@@ -88,6 +89,102 @@ class AutoRecordingServiceTest {
             assertRemains(() -> !fixture.recordings.busy() && source.opened.get() == opensAfterStop);
             assertThat(Files.readAllLines(fixture.store.path(second)))
                     .hasSize((int) fixture.recordings.status().samples() + 1);
+        }
+        source.assertReleasedAndConfined();
+    }
+
+    @Test
+    void sessionAbortedDuringHandoffStillFinishesWhenTheCollectorOnlySeesZeros() throws Exception {
+        var source = new FakeSimulator(Mode.ACTIVE_STATIONARY);
+        var gate = new CloseGate();
+        source.firstCloseGate = gate;
+        try (var fixture = fixture(source)) {
+            fixture.automatic.ready();
+            assertThat(gate.entered.await(5, TimeUnit.SECONDS)).isTrue();
+            source.mode.set(Mode.ZERO);
+            gate.release.countDown();
+
+            await(() -> !fixture.recordings.busy()
+                    && fixture.recordings.status().state() == RecordingStatus.State.COMPLETED
+                    && fixture.automatic.status().state() == AutoRecordingStatus.State.WAITING_FOR_SESSION);
+            var completed = fixture.recordings.status();
+            assertThat(completed.message()).contains("Session ended");
+            assertThat(completed.samples()).isPositive();
+            assertThat(completed.latest().rpm()).isZero();
+            assertThat(completed.latest().speedKmh()).isZero();
+            assertThat(fixture.recordings.mayAutomaticallyRestart()).isTrue();
+            assertThat(fixture.automatic.status().enabled()).isTrue();
+            assertThat(fixture.store.list()).containsExactly(UUID.fromString(completed.recordingId()));
+            assertRemains(() -> !fixture.recordings.busy());
+        } finally {
+            gate.release.countDown();
+        }
+        source.assertReleasedAndConfined();
+    }
+
+    @Test
+    void gameDisappearingDuringHandoffReturnsToWaitingAndRecoversAutomatically() throws Exception {
+        var source = new FakeSimulator(Mode.ACTIVE_STATIONARY);
+        var gate = new CloseGate();
+        source.firstCloseGate = gate;
+        try (var fixture = fixture(source)) {
+            fixture.automatic.ready();
+            assertThat(gate.entered.await(5, TimeUnit.SECONDS)).isTrue();
+            source.mode.set(Mode.ABSENT);
+            gate.release.countDown();
+
+            await(() -> !fixture.recordings.busy()
+                    && fixture.recordings.status().state() == RecordingStatus.State.COMPLETED
+                    && fixture.automatic.status().state() == AutoRecordingStatus.State.WAITING_FOR_GAME);
+            assertThat(fixture.recordings.status().recordingId()).isNull();
+            assertThat(fixture.recordings.mayAutomaticallyRestart()).isTrue();
+            assertThat(fixture.automatic.status().enabled()).isTrue();
+            assertThat(fixture.store.list()).isEmpty();
+
+            source.mode.set(Mode.ACTIVE_STATIONARY);
+            await(() -> fixture.recordings.status().samples() >= 5);
+            assertThat(fixture.automatic.status().state()).isEqualTo(AutoRecordingStatus.State.RECORDING);
+            assertThat(fixture.store.list()).hasSize(1);
+        } finally {
+            gate.release.countDown();
+        }
+        source.assertReleasedAndConfined();
+    }
+
+    @Test
+    void unexpectedProbeIoFailurePausesInsteadOfPretendingTheGameIsAbsent() throws Exception {
+        var source = new FakeSimulator(Mode.ACTIVE_STATIONARY);
+        source.openFailure = new IOException("Mapping access denied");
+        try (var fixture = fixture(source)) {
+            fixture.automatic.ready();
+            await(() -> fixture.automatic.status().state() == AutoRecordingStatus.State.PAUSED);
+            assertThat(fixture.automatic.status().message()).contains("Mapping access denied");
+            assertThat(fixture.automatic.status().enabled()).isFalse();
+            assertThat(fixture.store.list()).isEmpty();
+            assertThat(source.opened.get()).isZero();
+            assertRemains(() -> source.attempts.get() == 1);
+        }
+    }
+
+    @Test
+    void unexpectedCaptureOpenFailureDuringHandoffStillPausesAutomation() throws Exception {
+        var source = new FakeSimulator(Mode.ACTIVE_STATIONARY);
+        var gate = new CloseGate();
+        source.firstCloseGate = gate;
+        try (var fixture = fixture(source)) {
+            fixture.automatic.ready();
+            assertThat(gate.entered.await(5, TimeUnit.SECONDS)).isTrue();
+            source.openFailure = new IOException("Mapping access denied");
+            gate.release.countDown();
+
+            await(() -> fixture.automatic.status().state() == AutoRecordingStatus.State.PAUSED);
+            assertThat(fixture.recordings.status().state()).isEqualTo(RecordingStatus.State.FAILED);
+            assertThat(fixture.recordings.status().message()).isEqualTo("Mapping access denied");
+            assertThat(fixture.recordings.mayAutomaticallyRestart()).isFalse();
+            assertThat(fixture.store.list()).isEmpty();
+            assertRemains(() -> source.attempts.get() == 2);
+        } finally {
+            gate.release.countDown();
         }
         source.assertReleasedAndConfined();
     }
@@ -286,6 +383,7 @@ class AutoRecordingServiceTest {
         final AtomicInteger packet = new AtomicInteger();
         final AtomicReference<String> ownershipViolation = new AtomicReference<>();
         volatile CloseGate firstCloseGate;
+        volatile IOException openFailure;
 
         FakeSimulator(Mode mode) { this.mode = new AtomicReference<>(mode); }
 
@@ -293,7 +391,8 @@ class AutoRecordingServiceTest {
 
         @Override public TelemetrySource open() throws IOException {
             attempts.incrementAndGet();
-            if (mode.get() == Mode.ABSENT) throw new IOException("Game not running");
+            if (openFailure != null) throw openFailure;
+            if (mode.get() == Mode.ABSENT) throw new TelemetryUnavailableException("Game not running");
             Thread owner = Thread.currentThread();
             int number = opened.incrementAndGet();
             peakActive.accumulateAndGet(active.incrementAndGet(), Math::max);

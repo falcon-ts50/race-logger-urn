@@ -10,7 +10,12 @@ final class SessionEndDetector {
     private long zeroSince;
 
     SessionEndDetector(long timeoutNanos) {
+        this(timeoutNanos, false);
+    }
+
+    SessionEndDetector(long timeoutNanos, boolean confirmedActivity) {
         this.timeoutNanos = timeoutNanos;
+        this.hasBeenActive = confirmedActivity;
     }
 
     boolean ended(TelemetryFrame frame, long now) {
