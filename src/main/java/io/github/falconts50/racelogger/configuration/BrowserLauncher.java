@@ -4,6 +4,7 @@ import io.github.falconts50.racelogger.infrastructure.browser.BrowserOpener;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
@@ -14,18 +15,21 @@ import java.net.URI;
 @RequiredArgsConstructor
 public final class BrowserLauncher {
     private final BrowserOpener browser;
+    private final BrowserSettings settings;
 
     @EventListener
     public void ready(ApplicationReadyEvent event) {
-        var env = event.getApplicationContext().getEnvironment();
-        String port = env.getProperty("local.server.port", env.getProperty("server.port", "8080"));
-        String url = "http://127.0.0.1:" + port + "/";
+        if (!(event.getApplicationContext() instanceof WebServerApplicationContext webContext)) return;
+        var server = webContext.getWebServer();
+        if (server == null) return;
+
+        // The bound port can differ from server.port when the OS chooses it.
+        URI url = URI.create("http://127.0.0.1:" + server.getPort() + "/");
         log.info("Race Logger UI: {}", url);
-        if (!env.getProperty("race-logger.open-browser", Boolean.class, false)) return;
-        String chromeExecutable = env.getProperty("race-logger.chrome-executable", "");
+        if (!settings.openBrowser()) return;
         Thread.ofPlatform().daemon().name("browser-launcher").start(() -> {
             try {
-                browser.open(URI.create(url), chromeExecutable);
+                browser.open(url, settings.chromeExecutable());
             } catch (Exception failure) {
                 log.warn("Cannot open browser automatically; open {}", url, failure);
             }
