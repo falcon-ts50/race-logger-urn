@@ -4,6 +4,7 @@ import io.github.falconts50.racelogger.application.RecordingService;
 import io.github.falconts50.racelogger.application.RecordingStatus;
 import io.github.falconts50.racelogger.application.AutoRecordingService;
 import io.github.falconts50.racelogger.application.AutoRecordingStatus;
+import io.github.falconts50.racelogger.application.desktop.ApplicationLifecycle;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import io.github.falconts50.racelogger.infrastructure.persistence.CsvRecordingStore;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,7 @@ public final class RecordingController {
     private final RecordingService service;
     private final CsvRecordingStore store;
     private final AutoRecordingService automatic;
+    private final ApplicationLifecycle application;
 
     @GetMapping("/status")
     public Map<String, Object> status() {
@@ -45,6 +47,8 @@ public final class RecordingController {
 
     @PostMapping("/recording/start")
     public ResponseEntity<RecordingStatus> start() {
+        requireDebugControls();
+        requireRunning();
         try {
             return ResponseEntity.accepted().body(automatic.startManually());
         } catch (IllegalStateException failure) {
@@ -56,11 +60,14 @@ public final class RecordingController {
 
     @PostMapping("/recording/stop")
     public ResponseEntity<RecordingStatus> stop() {
+        requireDebugControls();
+        requireRunning();
         return ResponseEntity.accepted().body(automatic.stopManually());
     }
 
     @PostMapping("/recording/auto/{enabled}")
     public AutoRecordingStatus automatic(@PathVariable boolean enabled) {
+        requireRunning();
         try {
             return automatic.setEnabled(enabled);
         } catch (IllegalStateException failure) {
@@ -83,5 +90,25 @@ public final class RecordingController {
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/csv"))
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + id + ".csv\"")
                 .body(new FileSystemResource(path));
+    }
+
+    @GetMapping("/sessions/{id}/diagnostics")
+    public ResponseEntity<FileSystemResource> diagnostics(@PathVariable UUID id) {
+        if (service.active(id)) throw new ResponseStatusException(HttpStatus.CONFLICT, "Recording is still active");
+        var path = store.diagnosticsPath(id);
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + id + "-diagnostics.json\"")
+                .body(new FileSystemResource(path));
+    }
+
+    private void requireDebugControls() {
+        if (!application.debugControls())
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Manual recording controls require debug mode");
+    }
+
+    private void requireRunning() {
+        if (application.status().shuttingDown())
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Application is shutting down");
     }
 }

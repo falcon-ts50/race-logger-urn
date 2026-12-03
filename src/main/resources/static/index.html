@@ -5,62 +5,35 @@
 <title>Race Logger | AC Rally</title>
 <style>
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#111720;color:#e8eef5}
-body{max-width:980px;margin:40px auto;padding:0 20px} header{display:flex;align-items:center;justify-content:space-between;gap:12px}
-h1{font-size:28px;margin:0} h2{font-size:17px} .muted{color:#a7b2c2} .panel{background:#1b2431;border:1px solid #334155;border-radius:12px;padding:20px;margin-top:18px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:12px} .metric{padding:14px;background:#111720;border-radius:8px}.metric strong{display:block;font-size:26px;margin-top:8px;font-variant-numeric:tabular-nums}
+body{max-width:980px;margin:40px auto;padding:0 20px}header{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}
+h1{font-size:28px;margin:0}h2,summary{font-size:17px;font-weight:650}.muted{color:#a7b2c2}.panel{background:#1b2431;border:1px solid #334155;border-radius:12px;padding:20px;margin-top:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:12px}.metric{padding:14px;background:#111720;border-radius:8px}.metric strong{display:block;font-size:26px;margin-top:8px;font-variant-numeric:tabular-nums}
 button{font:inherit;padding:10px 18px;border:0;border-radius:7px;background:#a4e1bc;color:#14251c;cursor:pointer;margin-right:8px}button#stop{background:#f6b6ad;color:#341a16}button:disabled{opacity:.4;cursor:default}
-a{color:#9ed5ff} #notice{min-height:1.5em;color:#f6c797} ul{overflow-wrap:anywhere;padding-left:22px}li{margin:8px 0}
-.automation{padding:14px;background:#111720;border-radius:8px;margin-bottom:18px}.automation p{margin:8px 0 12px}.automation strong{color:#a4e1bc}button#toggleAuto{background:#bdd9f6;color:#17283a}
-</style></head>
-<body><header><div><h1>Race Logger</h1><p class="muted">Assetto Corsa Rally / Local telemetry</p></div><strong id="state">Connecting...</strong></header>
-<section class="panel"><h2>Recording</h2>
-<div class="automation"><strong id="autoState">Automatic recording</strong><p id="autoMessage" aria-live="polite">Checking session detection.</p><button id="toggleAuto" disabled>Enable auto recording</button>
-<p class="muted">Starts when fresh telemetry shows a running engine or a moving car. Stop recording pauses automation; disabling automation leaves the current recording running.</p></div>
-<p id="message" aria-live="polite">Contacting the local server.</p>
-<button id="start" disabled>Start recording</button><button id="stop" disabled>Stop recording</button>
-<p id="notice" role="alert"></p><div class="grid" id="diagnostics">
-<div class="metric">CSV samples<strong id="samples">0</strong></div><div class="metric">CSV rate (Hz)<strong id="rate">0</strong></div>
-<div class="metric">Est. gaps<strong id="gaps">0</strong></div><div class="metric">Unstable reads<strong id="unstable">0</strong></div>
-<div class="metric">ID resets<strong id="resets">0</strong></div></div></section>
-<section class="panel"><h2>Capture diagnostics</h2><p id="timer" class="muted">Timer: not started</p><div class="grid">
-<div class="metric">Capture (Hz)<strong id="captureRate">—</strong></div><div class="metric">Polling (Hz)<strong id="pollRate">—</strong></div><div class="metric">Estimated source loss (%)<strong id="loss">—</strong></div>
-<div class="metric">Queue drops<strong id="drops">0</strong></div><div class="metric">Queue peak / capacity<strong id="queuePeak">—</strong></div><div class="metric">Sample p50 (ms)<strong id="interval">—</strong></div>
-<div class="metric">Wait p95 (ms)<strong id="wait">—</strong></div><div class="metric">Read mean (µs)<strong id="readTime">—</strong></div><div class="metric">Write mean (µs)<strong id="writeTime">—</strong></div></div><p class="muted">Source loss assumes sequential packet IDs; resets are counted separately. Percentiles use 0.1 ms bins. CSV counts are buffered until recording stops.</p><button id="downloadDiagnostics" disabled>Download diagnostics JSON</button></section>
-<section class="panel"><h2>Live vehicle data</h2><p class="muted">Available during a recording. Candidate binary layout, not yet validated in Rally.</p><div class="grid">
-<div class="metric">Speed (km/h)<strong id="speed">—</strong></div><div class="metric">Gas (%)<strong id="gas">—</strong></div>
-<div class="metric">Brake (%)<strong id="brake">—</strong></div><div class="metric">RPM<strong id="rpm">—</strong></div>
-<div class="metric">Gear (raw)<strong id="gear">—</strong></div><div class="metric">Steering (raw)<strong id="steering">—</strong></div>
-<div class="metric">Fuel (raw)<strong id="fuel">—</strong></div></div></section>
-<section class="panel"><h2>Saved CSV recordings</h2><p class="muted">A recording may be incomplete if capture failed. Files stay on this computer.</p><ul id="sessions"></ul></section>
-<script>
-const el=id=>document.getElementById(id);
-let busy=false, state='IDLE', supported=false, autoEnabled=false, sessionRefresh=0, lastStatus=null, commandRevision=0;
-function buttons(){const active=['STARTING','RECORDING','STOPPING'].includes(state);el('start').disabled=busy||active||!supported;el('stop').disabled=busy||!active||state==='STOPPING';el('toggleAuto').disabled=busy||!supported;el('toggleAuto').textContent=autoEnabled?'Disable auto recording':'Enable auto recording';el('toggleAuto').setAttribute('aria-pressed',String(autoEnabled));}
-function automation(value){autoEnabled=value.enabled;el('autoState').textContent='Automatic recording: '+(autoEnabled?'ON':'OFF');el('autoMessage').textContent=value.message;}
-function number(v, digits=1){return typeof v==='number'&&Number.isFinite(v)?v.toFixed(digits):'—';}
-async function request(path,method='GET'){const res=await fetch(path,{method,headers:method==='POST'?{'X-Race-Logger':'1'}:{},cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);return res.json();}
-function currentRefresh(revision){return !busy&&revision===commandRevision;}
-async function sessions(revision){const ids=await request('/api/sessions');if(!currentRefresh(revision))return;el('sessions').replaceChildren();for(const id of ids){const li=document.createElement('li'),a=document.createElement('a');a.textContent=id+'.csv';a.href='/api/sessions/'+encodeURIComponent(id)+'/export';li.append(a);el('sessions').append(li);}if(!ids.length)el('sessions').textContent='No saved recordings';}
-async function refresh(){const revision=commandRevision;try{if(busy)return;const data=await request('/api/status');if(!currentRefresh(revision))return;const r=data.recording;lastStatus=data;state=r.state;supported=data.captureSupported;automation(data.autoRecording);el('state').textContent=state;
-el('message').textContent=supported?r.message:'Capture requires Windows x64; existing CSV files can still be exported.';
-el('samples').textContent=r.samples;el('gaps').textContent=r.estimatedGaps;el('unstable').textContent=r.unstableReads;el('resets').textContent=r.discontinuities;
-el('rate').textContent=number(r.elapsedSeconds>0?r.samples/r.elapsedSeconds:0);
-const d=r.diagnostics;
-el('timer').textContent='Timer: '+d.timerMode+(d.requestedWaitNanos?' / requested wait '+number(d.requestedWaitNanos/1000,0)+' µs':'');
-el('captureRate').textContent=number(r.elapsedSeconds>0?d.capturedSamples/r.elapsedSeconds:0);
-el('pollRate').textContent=number(r.elapsedSeconds>0?d.readTiming.count/r.elapsedSeconds:0);
-el('loss').textContent=number(d.capturedSamples+r.estimatedGaps>0?100*r.estimatedGaps/(d.capturedSamples+r.estimatedGaps):0,2);
-el('drops').textContent=d.queueDrops;el('queuePeak').textContent=d.queueHighWater+' / '+d.queueCapacity;
-el('interval').textContent=number(d.sampleIntervalTiming.count?d.sampleIntervalTiming.p50Nanos/1e6:undefined,3);
-el('wait').textContent=number(d.waitTiming.count?d.waitTiming.p95Nanos/1e6:undefined,3);
-el('readTime').textContent=number(d.readTiming.count?d.readTiming.meanNanos/1000:undefined,3);
-el('writeTime').textContent=number(d.writeTiming.count?d.writeTiming.meanNanos/1000:undefined,3);
-el('downloadDiagnostics').disabled=!['COMPLETED','FAILED'].includes(state);
-const f=state==='RECORDING'?r.latest:null;el('speed').textContent=number(f?.speedKmh);el('gas').textContent=number(f?.gas*100,0);el('brake').textContent=number(f?.brake*100,0);el('rpm').textContent=number(f?.rpm,0);el('gear').textContent=number(f?.gearRaw,0);el('steering').textContent=number(f?.steeringRaw,3);el('fuel').textContent=number(f?.fuel);
-if(Date.now()-sessionRefresh>2000){sessionRefresh=Date.now();await sessions(revision);}if(currentRefresh(revision))buttons();
-}catch(e){if(!currentRefresh(revision))return;supported=false;state='OFFLINE';el('state').textContent=state;el('message').textContent=e.message;el('autoState').textContent='Automatic recording: unavailable';el('autoMessage').textContent='No connection to the local server.';buttons();}finally{setTimeout(refresh,200);}}
-async function command(action){if(busy)return;busy=true;commandRevision++;buttons();el('notice').textContent='';try{const r=await request('/api/recording/'+action,'POST');state=r.state;el('state').textContent=state;el('message').textContent=r.message;sessionRefresh=0;automation({enabled:false,message:'Automatic recording paused by manual control. Enable it to resume session detection.'});el('downloadDiagnostics').disabled=true;}catch(e){el('notice').textContent=e.message;}finally{busy=false;buttons();}}
-async function toggleAutomation(){if(busy)return;busy=true;commandRevision++;buttons();el('notice').textContent='';try{automation(await request('/api/recording/auto/'+!autoEnabled,'POST'));}catch(e){el('notice').textContent=e.message;}finally{busy=false;buttons();}}
-el('downloadDiagnostics').onclick=()=>{if(!lastStatus||!['COMPLETED','FAILED'].includes(lastStatus.recording.state))return;const blob=new Blob([JSON.stringify(lastStatus,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=(lastStatus.recording.recordingId||'failed-recording')+'-diagnostics.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-el('start').onclick=()=>command('start');el('stop').onclick=()=>command('stop');el('toggleAuto').onclick=toggleAutomation;refresh();
-</script></body></html>
+button#exit{background:transparent;color:#e8eef5;border:1px solid #66758a;margin:0}.header-actions{display:flex;gap:18px;align-items:center}.automation strong{color:#a4e1bc}.automation p{margin:8px 0 16px}
+a,.download-link{color:#9ed5ff}.download-link{background:none;border:0;padding:0;margin:0 0 0 14px;text-decoration:underline;font-size:14px}#notice,#downloadsNotice,#presenceMessage{color:#f6c797}#notice:empty,#downloadsNotice:empty,#presenceMessage:empty{display:none}
+ul{overflow-wrap:anywhere;padding-left:22px}li{margin:12px 0}summary{cursor:pointer}details[open]>summary{margin-bottom:20px}#shutdownPanel{border-color:#a4e1bc}[hidden]{display:none!important}
+</style>
+<script src="/dashboard.js" defer></script>
+</head>
+<body>
+<header><div><h1>Race Logger</h1><p class="muted">Assetto Corsa Rally / Local telemetry</p></div><div class="header-actions"><strong id="state">Connecting...</strong><button id="exit" disabled>Exit application</button></div></header>
+<p id="applicationMessage" class="muted">Connecting to the application.</p><p id="presenceMessage" role="status"></p>
+<section id="shutdownPanel" class="panel" hidden aria-live="polite"><h2 id="shutdownTitle">Closing application</h2><p id="shutdownMessage"></p></section>
+<section class="panel"><h2>Automatic recording</h2>
+<div class="automation"><strong id="autoState">Checking session detection</strong><p id="autoMessage" aria-live="polite">Waiting for the local server.</p><button id="toggleAuto" disabled>Enable automatic recording</button>
+<p class="muted">Recording starts when a session becomes active and finishes when the session ends. Pausing automation leaves the current recording running until it finishes.</p></div>
+<p id="message" aria-live="polite">Contacting the local server.</p><p id="notice" role="alert"></p>
+<div class="grid"><div class="metric">CSV samples<strong id="samples">0</strong></div><div class="metric">CSV rate (Hz)<strong id="rate">0</strong></div><div class="metric">Capture (Hz)<strong id="captureRate">—</strong></div></div>
+</section>
+<section id="debugControls" class="panel" hidden><h2>Debug controls</h2><p class="muted">Manual controls pause automatic recording. Enable automation again to resume session detection.</p><button id="start" disabled>Start recording</button><button id="stop" disabled>Stop recording</button></section>
+<section class="panel"><h2>Live vehicle data</h2><p class="muted">Available during a recording. Field units remain subject to simulator validation.</p><div class="grid">
+<div class="metric">Speed (km/h)<strong id="speed">—</strong></div><div class="metric">Gas (%)<strong id="gas">—</strong></div><div class="metric">Brake (%)<strong id="brake">—</strong></div><div class="metric">RPM<strong id="rpm">—</strong></div>
+<div class="metric">Gear (raw)<strong id="gear">—</strong></div><div class="metric">Steering (raw)<strong id="steering">—</strong></div><div class="metric">Fuel (raw)<strong id="fuel">—</strong></div>
+</div></section>
+<details class="panel"><summary>Capture diagnostics</summary><p id="timer" class="muted">Timer: not started</p><div class="grid">
+<div class="metric">Est. gaps<strong id="gaps">0</strong></div><div class="metric">Unstable reads<strong id="unstable">0</strong></div><div class="metric">ID resets<strong id="resets">0</strong></div><div class="metric">Polling (Hz)<strong id="pollRate">—</strong></div><div class="metric">Estimated source loss (%)<strong id="loss">—</strong></div>
+<div class="metric">Queue drops<strong id="drops">0</strong></div><div class="metric">Queue peak / capacity<strong id="queuePeak">—</strong></div><div class="metric">Sample p50 (ms)<strong id="interval">—</strong></div><div class="metric">Wait p95 (ms)<strong id="wait">—</strong></div><div class="metric">Read mean (µs)<strong id="readTime">—</strong></div><div class="metric">Write mean (µs)<strong id="writeTime">—</strong></div>
+</div><p class="muted">Source loss assumes sequential packet IDs; resets are counted separately. Percentiles use 0.1 ms bins. CSV counts are buffered until recording stops.</p><button id="downloadDiagnostics" disabled>Download latest diagnostics JSON</button></details>
+<section class="panel"><h2>Saved recordings</h2><p class="muted">CSV and diagnostics stay on this computer. Older recordings may not have a diagnostics file. Failed or interrupted recordings may be incomplete.</p><p id="downloadsNotice" role="status"></p><ul id="sessions"></ul></section>
+</body>
+</html>

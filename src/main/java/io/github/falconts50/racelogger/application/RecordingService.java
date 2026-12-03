@@ -1,6 +1,8 @@
 package io.github.falconts50.racelogger.application;
 
 import io.github.falconts50.racelogger.application.diagnostics.CaptureDiagnostics;
+import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
+import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics.TerminationReason;
 import io.github.falconts50.racelogger.application.timing.PollingTimerFactory;
 import io.github.falconts50.racelogger.configuration.CaptureSettings;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
@@ -16,6 +18,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
@@ -33,6 +36,7 @@ public final class RecordingService {
     private final CaptureSettings settings;
     private volatile RecordingStatus status = RecordingStatus.idle();
     private volatile boolean stopRequested;
+    private volatile TerminationReason requestedStopReason = TerminationReason.MANUAL_STOP;
     private Thread worker;
     private boolean closing;
     private Completion completion = Completion.STOPPED;
@@ -41,7 +45,7 @@ public final class RecordingService {
 
     public boolean supported() { return factory.supported(); }
     public RecordingStatus status() { return status; }
-    synchronized boolean busy() { return worker != null; }
+    public synchronized boolean busy() { return worker != null; }
     synchronized boolean mayAutomaticallyRestart() {
         return worker == null && (completion == Completion.SESSION_ENDED || completion == Completion.STALE_SOURCE
                 || completion == Completion.SOURCE_UNAVAILABLE);
@@ -64,9 +68,11 @@ public final class RecordingService {
         UUID id = UUID.randomUUID();
         completion = Completion.STOPPED;
         stopRequested = false;
+        requestedStopReason = TerminationReason.MANUAL_STOP;
         status = new RecordingStatus(STARTING, id.toString(), 0, 0, 0, 0, 0,
                 "Opening simulator mapping and timer", null, CaptureDiagnostics.empty());
-        worker = Thread.ofPlatform().name("acr-collector").unstarted(() -> capture(id, automatic));
+        Instant requestedAt = Instant.now();
+        worker = Thread.ofPlatform().name("acr-collector").unstarted(() -> capture(id, automatic, requestedAt));
         try { worker.start(); }
         catch (RuntimeException | Error failure) {
             worker = null;
@@ -77,6 +83,7 @@ public final class RecordingService {
 
     public synchronized RecordingStatus stop() {
         if (worker == null) return status;
+        requestedStopReason = closing ? TerminationReason.APPLICATION_SHUTDOWN : TerminationReason.MANUAL_STOP;
         stopRequested = true;
         status = new RecordingStatus(STOPPING, status.recordingId(), status.samples(),
                 status.estimatedGaps(), status.discontinuities(), status.unstableReads(),
@@ -90,9 +97,10 @@ public final class RecordingService {
         if (!stopRequested) status = next;
     }
 
-    private void capture(UUID id, boolean automatic) {
+    private void capture(UUID id, boolean automatic, Instant requestedAt) {
         var run = new CaptureRun(settings, automatic);
         AsyncCsvWriter output = null;
+        Instant startedAt = null;
         RecordingStatus.State result = COMPLETED;
         Completion outcome = Completion.STOPPED;
         String message = "Recording stopped";
@@ -111,6 +119,7 @@ public final class RecordingService {
                 if (!stopRequested) {
                     output = AsyncCsvWriter.open(store, id, settings.queueCapacity());
                     try (var writer = output) {
+                        startedAt = Instant.now();
                         long start = System.nanoTime();
                         run.begin(start);
                         long lastPublish = start;
@@ -176,14 +185,53 @@ public final class RecordingService {
             message = failure.toString();
             throw failure;
         } finally {
-            RecordingStatus finalStatus = run.snapshot(result, output == null ? null : id, message, output, System.nanoTime());
-            synchronized (this) {
-                status = finalStatus;
-                completion = outcome;
-                worker = null;
+            // All CSV/native resources have closed before this block. Keep the session active
+            // until its final sidecar is published, so exports cannot observe unfinished metadata.
+            boolean hasCsv = output != null || store.exists(id);
+            RecordingStatus finalStatus = run.snapshot(result, hasCsv ? id : null, message, output, System.nanoTime());
+            try {
+                if (hasCsv) {
+                    synchronized (this) {
+                        status = run.snapshot(STOPPING, id, "Saving session diagnostics", output, System.nanoTime());
+                    }
+                    var diagnostics = new SessionDiagnostics(1, id.toString(), automatic
+                            ? SessionDiagnostics.Trigger.AUTOMATIC : SessionDiagnostics.Trigger.MANUAL,
+                            requestedAt, startedAt, Instant.now(), terminationReason(outcome), settings, finalStatus);
+                    try {
+                        store.saveDiagnostics(id, diagnostics);
+                    } catch (IOException | RuntimeException | LinkageError failure) {
+                        outcome = Completion.FAILED;
+                        String detail = failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
+                        finalStatus = run.snapshot(FAILED, id,
+                                message + "; could not save session diagnostics: " + detail, output, System.nanoTime());
+                        log.warn("Cannot save diagnostics for recording {}", id, failure);
+                    } catch (Error failure) {
+                        outcome = Completion.FAILED;
+                        finalStatus = run.snapshot(FAILED, id,
+                                message + "; could not save session diagnostics: " + failure, output, System.nanoTime());
+                        throw failure;
+                    }
+                }
+            } finally {
+                synchronized (this) {
+                    status = finalStatus;
+                    completion = outcome;
+                    worker = null;
+                }
             }
             log.info("Recording {} finished: {}", id, finalStatus);
         }
+    }
+
+    private TerminationReason terminationReason(Completion outcome) {
+        return switch (outcome) {
+            case STOPPED -> requestedStopReason;
+            case SESSION_ENDED -> TerminationReason.SESSION_ENDED;
+            case STALE_SOURCE -> TerminationReason.STALE_SOURCE;
+            case SOURCE_UNAVAILABLE -> TerminationReason.SOURCE_UNAVAILABLE;
+            case TIME_LIMIT -> TerminationReason.TIME_LIMIT;
+            case FAILED -> TerminationReason.CAPTURE_FAILED;
+        };
     }
 
     @PreDestroy

@@ -22,3 +22,6 @@
 - Do not claim native integration works until tested with the actual game on Windows.
 - Preserve the SHA-1/SHA-256 compatible Git checkout in CI.
 - Keep the collector nonblocking with respect to CSV writes. Count source packet gaps and queue overflow separately; retain timer mode and latency diagnostics for repeatable experiments. Treat all-zero-frame session detection as a configurable heuristic until authoritative session status is decoded.
+- Persist each recording's final diagnostics after CSV/resource close; keep it active until atomic sidecar publication finishes. Metadata failures must be visible and must not silently erase the CSV or final counters.
+- Desktop lifetime follows same-origin page WebSockets with a last-page grace period. Do not equate hidden tabs or delayed JavaScript timers/pongs with a closed page. Stop automation and finish recording files before closing the server.
+- Manual Start/Stop require the server-side debug setting; hiding buttons is not sufficient. Keep the normal Windows launcher console-free and preserve the separate debug launcher.

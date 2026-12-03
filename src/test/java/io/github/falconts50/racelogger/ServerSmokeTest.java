@@ -9,8 +9,13 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.net.http.WebSocketHandshakeException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"race-logger.open-browser=false", "race-logger.auto-record.enabled=false"})
@@ -24,7 +29,12 @@ class ServerSmokeTest {
             var ui = client.send(HttpRequest.newBuilder(URI.create(base + "/")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(ui.statusCode()).isEqualTo(200);
-            assertThat(ui.body()).contains("Race Logger", "Start recording");
+            assertThat(ui.body()).contains("Race Logger", "Automatic recording");
+            assertThat(ui.headers().firstValue("X-Frame-Options")).contains("DENY");
+            var script = client.send(HttpRequest.newBuilder(URI.create(base + "/dashboard.js")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(script.statusCode()).isEqualTo(200);
+            assertThat(script.body()).contains("/api/application/presence", "pagehide", "pageshow");
             var status = client.send(HttpRequest.newBuilder(URI.create(base + "/api/status")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(status.statusCode()).isEqualTo(200);
@@ -40,6 +50,42 @@ class ServerSmokeTest {
                     HttpResponse.BodyHandlers.ofString());
             assertThat(autoDisabled.statusCode()).isEqualTo(200);
             assertThat(autoDisabled.body()).contains("\"enabled\":false", "DISABLED");
+            var application = client.send(HttpRequest.newBuilder(URI.create(base + "/api/application")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(application.body()).contains("\"desktopMode\":false", "\"debugControls\":false");
+            for (String action : new String[]{"start", "stop"}) {
+                var manual = client.send(HttpRequest.newBuilder(URI.create(base + "/api/recording/" + action))
+                        .header("X-Race-Logger", "1").POST(HttpRequest.BodyPublishers.noBody()).build(),
+                        HttpResponse.BodyHandlers.ofString());
+                assertThat(manual.statusCode()).isEqualTo(404);
+            }
+            var shutdownBlocked = client.send(HttpRequest.newBuilder(URI.create(base + "/api/application/shutdown"))
+                    .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(shutdownBlocked.statusCode()).isEqualTo(403);
+        }
+    }
+
+    @Test
+    void tracksRealBrowserConnectionsAndRejectsCrossOriginWebSockets() throws Exception {
+        String port = environment.getRequiredProperty("local.server.port");
+        String base = "http://127.0.0.1:" + port;
+        var address = URI.create("ws://127.0.0.1:" + port + "/api/application/presence");
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            assertThatThrownBy(() -> client.newWebSocketBuilder().header("Origin", "https://example.invalid")
+                    .buildAsync(address, new WebSocket.Listener() {}).get(3, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class).cause().isInstanceOf(WebSocketHandshakeException.class)
+                    .satisfies(failure -> assertThat(((WebSocketHandshakeException) failure).getResponse().statusCode()).isEqualTo(403));
+            WebSocket socket = client.newWebSocketBuilder().header("Origin", base)
+                    .buildAsync(address, new WebSocket.Listener() {
+                        @Override public void onOpen(WebSocket webSocket) { webSocket.request(Long.MAX_VALUE); }
+                    }).get(3, TimeUnit.SECONDS);
+            try {
+                var application = client.send(HttpRequest.newBuilder(URI.create(base + "/api/application")).GET().build(),
+                        HttpResponse.BodyHandlers.ofString());
+                assertThat(application.body()).contains("\"openPages\":1", "\"shuttingDown\":false");
+            } finally {
+                socket.sendClose(WebSocket.NORMAL_CLOSURE, "test complete").get(3, TimeUnit.SECONDS);
+            }
         }
     }
 }

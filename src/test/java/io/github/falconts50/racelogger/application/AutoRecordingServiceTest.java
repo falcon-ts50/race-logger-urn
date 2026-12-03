@@ -1,6 +1,7 @@
 package io.github.falconts50.racelogger.application;
 
 import io.github.falconts50.racelogger.application.timing.PollingTimer;
+import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
 import io.github.falconts50.racelogger.application.timing.PollingTimerFactory;
 import io.github.falconts50.racelogger.configuration.AutoRecordingSettings;
 import io.github.falconts50.racelogger.configuration.CaptureSettings;
@@ -74,6 +75,10 @@ class AutoRecordingServiceTest {
             assertThat(fixture.recordings.mayAutomaticallyRestart()).isTrue();
             assertThat(Files.readAllLines(fixture.store.path(first))).hasSize((int) firstSamples + 1);
             assertThat(fixture.store.list()).containsExactly(first);
+            var diagnostics = fixture.store.readDiagnostics(first);
+            assertThat(diagnostics.trigger()).isEqualTo(SessionDiagnostics.Trigger.AUTOMATIC);
+            assertThat(diagnostics.terminationReason()).isEqualTo(SessionDiagnostics.TerminationReason.SESSION_ENDED);
+            assertThat(diagnostics.recording().samples()).isEqualTo(firstSamples);
 
             source.mode.set(Mode.ACTIVE_STATIONARY);
             await(() -> fixture.recordings.status().state() == RecordingStatus.State.RECORDING

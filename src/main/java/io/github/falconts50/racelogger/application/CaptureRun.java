@@ -31,7 +31,7 @@ final class CaptureRun {
     CaptureRun(CaptureSettings settings, boolean confirmedActivity) {
         this.settings = settings;
         this.sessionEnd = new SessionEndDetector(settings.zeroFrameTimeoutSeconds() * 1_000_000_000L,
-                confirmedActivity);
+                settings.resumeConfirmationMillis() * 1_000_000L, confirmedActivity);
     }
 
     void timer(PollingTimer timer) {
