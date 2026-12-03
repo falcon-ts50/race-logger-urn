@@ -1,5 +1,14 @@
 # Development instructions
 
+## Branch names and task order
+
+- Start each new task from the current `main` on a branch named `feature/YYYY-MM-DD-NN-short-description`.
+- Use the task's start date in `Europe/Moscow` and a zero-padded daily sequence (`01`, `02`, ...). Check existing local/remote branches and pull-request head names before selecting the next number; never reuse an identifier from a deleted branch.
+- Keep the shared `feature/` prefix for features, fixes, reviews and maintenance so names sort chronologically together and match the existing CI trigger. Use an ASCII kebab-case description.
+- Keep a task's identifier when work continues on a later day. Put the same identifier at the start of its PR title, for example `[2026-12-03-01] Review capture lifecycle`.
+
+## Code and validation
+
 - Java 25, Maven, Spring Boot 4.x, Spring MVC and embedded Tomcat.
 - Use Lombok `@RequiredArgsConstructor` for constructor injection and `@Slf4j` for logging. Prefer Java records for immutable value types; keep constructors with validation, transformation or resource ownership explicit. Avoid blanket `@Data`, `@SneakyThrows` and generated accessors for internal mutable state. Keep Lombok compile-time only; use the Spring Boot-managed version and explicit annotation processor configuration.
 - Keep simulator-specific binary layouts and Windows API calls outside domain and web layers.

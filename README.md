@@ -30,6 +30,8 @@ The current detector is a physics-based heuristic, not the exact start-line or g
 
 The recorder finishes after five seconds without new packets or five seconds of all-zero frames after prior active telemetry, then resumes waiting. An aborted countdown can therefore finish without the car ever moving. A recording failure or the one-hour recording limit pauses automatic recording until you explicitly enable it again.
 
+If the game disappears between session detection and capture opening, automatic mode returns to waiting without creating a CSV. Confirmed activity also carries across that handoff, so exiting to zero telemetry before the collector's first read still arms the end timeout. An unavailable source is distinguished from unexpected native, timer and storage errors, which pause automation.
+
 There is no validated Rally graphics/session flag yet: replays or other AC-compatible telemetry may also qualify, short restarts without a detectable inactive period may remain in one CSV, and a pause that freezes packets for over five seconds can split a session into multiple files. Please validate these transitions on your game version.
 
 Settings: `--race-logger.auto-record.enabled` (default true), `--race-logger.auto-record.poll-interval-millis` (20..1000, default 100), and `--race-logger.auto-record.start-delay-millis` (100..5000, default 300). The UI switch changes the current app instance only; use the startup property to change the next launch.
@@ -41,6 +43,10 @@ mvn clean verify
 java --enable-native-access=ALL-UNNAMED -jar target/race-logger-0.1.0-SNAPSHOT.jar
 ```
 Open http://127.0.0.1:8080/. Linux can start the server and inspect/export files, but native capture is Windows x64 only. Use --server.port=8090 to change the port and --race-logger.recording-directory=/your/path to change storage.
+
+### Branch naming
+
+New task branches use `feature/YYYY-MM-DD-NN-short-description`, for example `feature/2026-12-03-01-code-review`. The date is the task's start date in Moscow time; `NN` is its zero-padded sequence for that day. Features, fixes and maintenance share this prefix, so alphabetical ordering also shows the order in which tasks started. A task keeps its identifier across later days, and the PR title begins with the same identifier. See [development instructions](AGENTS.md).
 
 ## Capture timing experiment
 

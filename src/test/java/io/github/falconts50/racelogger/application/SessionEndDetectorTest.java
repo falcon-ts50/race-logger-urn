@@ -35,6 +35,14 @@ class SessionEndDetectorTest {
     }
 
     @Test
+    void confirmedProbeActivityArmsEndDetectionBeforeAnyCollectorActivity() {
+        var detector = new SessionEndDetector(5 * SECOND, true);
+        assertThat(detector.ended(ZERO, 0)).isFalse();
+        assertThat(detector.ended(ZERO, 4 * SECOND)).isFalse();
+        assertThat(detector.ended(ZERO, 5 * SECOND)).isTrue();
+    }
+
+    @Test
     void slowMovingCarWithEngineOffArmsEndDetection() {
         var detector = new SessionEndDetector(5 * SECOND);
         var rolling = new TelemetryFrame(4, 0, 0, 20, 1, 0, 0, 2);

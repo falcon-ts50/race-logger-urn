@@ -6,6 +6,7 @@ import io.github.falconts50.racelogger.configuration.CaptureSettings;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
+import io.github.falconts50.racelogger.domain.TelemetryUnavailableException;
 import io.github.falconts50.racelogger.infrastructure.persistence.AsyncCsvWriter;
 import io.github.falconts50.racelogger.infrastructure.persistence.CsvRecordingStore;
 import jakarta.annotation.PreDestroy;
@@ -36,19 +37,28 @@ public final class RecordingService {
     private boolean closing;
     private Completion completion = Completion.STOPPED;
 
-    private enum Completion { STOPPED, SESSION_ENDED, STALE_SOURCE, TIME_LIMIT, FAILED }
+    private enum Completion { STOPPED, SESSION_ENDED, STALE_SOURCE, SOURCE_UNAVAILABLE, TIME_LIMIT, FAILED }
 
     public boolean supported() { return factory.supported(); }
     public RecordingStatus status() { return status; }
     synchronized boolean busy() { return worker != null; }
     synchronized boolean mayAutomaticallyRestart() {
-        return worker == null && (completion == Completion.SESSION_ENDED || completion == Completion.STALE_SOURCE);
+        return worker == null && (completion == Completion.SESSION_ENDED || completion == Completion.STALE_SOURCE
+                || completion == Completion.SOURCE_UNAVAILABLE);
     }
     public synchronized boolean active(UUID id) {
         return worker != null && id.toString().equals(status.recordingId());
     }
 
     public synchronized RecordingStatus start() {
+        return start(false);
+    }
+
+    synchronized RecordingStatus startAutomatically() {
+        return start(true);
+    }
+
+    private RecordingStatus start(boolean automatic) {
         if (closing || worker != null) throw new IllegalStateException("Recorder is busy or shutting down");
         if (!supported()) throw new UnsupportedOperationException("AC Rally capture requires Windows x64");
         UUID id = UUID.randomUUID();
@@ -56,7 +66,7 @@ public final class RecordingService {
         stopRequested = false;
         status = new RecordingStatus(STARTING, id.toString(), 0, 0, 0, 0, 0,
                 "Opening simulator mapping and timer", null, CaptureDiagnostics.empty());
-        worker = Thread.ofPlatform().name("acr-collector").unstarted(() -> capture(id));
+        worker = Thread.ofPlatform().name("acr-collector").unstarted(() -> capture(id, automatic));
         try { worker.start(); }
         catch (RuntimeException | Error failure) {
             worker = null;
@@ -80,66 +90,77 @@ public final class RecordingService {
         if (!stopRequested) status = next;
     }
 
-    private void capture(UUID id) {
-        var run = new CaptureRun(settings);
+    private void capture(UUID id, boolean automatic) {
+        var run = new CaptureRun(settings, automatic);
         AsyncCsvWriter output = null;
         RecordingStatus.State result = COMPLETED;
         Completion outcome = Completion.STOPPED;
         String message = "Recording stopped";
-        try (TelemetrySource source = factory.open(); var timer = timerFactory.open()) {
-            run.timer(timer);
-            if (!stopRequested) {
-                output = AsyncCsvWriter.open(store, id, settings.queueCapacity());
-                try (var writer = output) {
-                    long start = System.nanoTime();
-                    run.begin(start);
-                    long lastPublish = start;
-                    try {
-                        publish(run.snapshot(RECORDING, id, "Recording", writer, start));
-                        while (!stopRequested) {
-                            writer.checkFailure();
-                            long now = System.nanoTime();
-                            if (run.elapsed(now) >= MAX_NANOS) {
-                                message = "One-hour limit reached";
-                                outcome = Completion.TIME_LIMIT;
-                                break;
-                            }
-                            if (run.sinceUpdate(now) >= STALE_NANOS) {
-                                message = "No new simulator packets for 5 seconds";
-                                outcome = Completion.STALE_SOURCE;
-                                if (run.captured() == 0) {
-                                    result = FAILED;
-                                    outcome = Completion.FAILED;
-                                }
-                                break;
-                            }
-                            long readStart = System.nanoTime();
-                            TelemetryFrame frame = source.read();
-                            now = System.nanoTime();
-                            run.reads.add(now - readStart);
-                            if (run.accept(frame, now)) {
-                                writer.offer(run.sampleTime(now), frame);
-                                if (run.sessionEnded(frame, now)) {
-                                    message = "Session ended (experimental all-zero-frame heuristic)";
-                                    outcome = Completion.SESSION_ENDED;
+        try {
+            TelemetrySource acquired;
+            try {
+                acquired = factory.open();
+            } catch (TelemetryUnavailableException unavailable) {
+                if (!automatic) throw unavailable;
+                outcome = Completion.SOURCE_UNAVAILABLE;
+                message = "Simulator became unavailable during automatic start; waiting for the next session";
+                return;
+            }
+            try (TelemetrySource source = acquired; var timer = timerFactory.open()) {
+                run.timer(timer);
+                if (!stopRequested) {
+                    output = AsyncCsvWriter.open(store, id, settings.queueCapacity());
+                    try (var writer = output) {
+                        long start = System.nanoTime();
+                        run.begin(start);
+                        long lastPublish = start;
+                        try {
+                            publish(run.snapshot(RECORDING, id, "Recording", writer, start));
+                            while (!stopRequested) {
+                                writer.checkFailure();
+                                long now = System.nanoTime();
+                                if (run.elapsed(now) >= MAX_NANOS) {
+                                    message = "One-hour limit reached";
+                                    outcome = Completion.TIME_LIMIT;
                                     break;
                                 }
+                                if (run.sinceUpdate(now) >= STALE_NANOS) {
+                                    message = "No new simulator packets for 5 seconds";
+                                    outcome = Completion.STALE_SOURCE;
+                                    if (run.captured() == 0) {
+                                        result = FAILED;
+                                        outcome = Completion.FAILED;
+                                    }
+                                    break;
+                                }
+                                long readStart = System.nanoTime();
+                                TelemetryFrame frame = source.read();
+                                now = System.nanoTime();
+                                run.reads.add(now - readStart);
+                                if (run.accept(frame, now)) {
+                                    writer.offer(run.sampleTime(now), frame);
+                                    if (run.sessionEnded(frame, now)) {
+                                        message = "Session ended (experimental all-zero-frame heuristic)";
+                                        outcome = Completion.SESSION_ENDED;
+                                        break;
+                                    }
+                                }
+                                if (now - lastPublish >= 50_000_000L) {
+                                    publish(run.snapshot(RECORDING, id, "Recording", writer, now));
+                                    lastPublish = now;
+                                }
+                                if (!stopRequested) {
+                                    long beforeWait = System.nanoTime();
+                                    timer.awaitNextPoll();
+                                    run.waits.add(System.nanoTime() - beforeWait);
+                                }
                             }
-                            if (now - lastPublish >= 50_000_000L) {
-                                publish(run.snapshot(RECORDING, id, "Recording", writer, now));
-                                lastPublish = now;
+                        } finally {
+                            long now = System.nanoTime();
+                            run.end(now);
+                            synchronized (this) {
+                                status = run.snapshot(STOPPING, id, "Draining CSV queue", writer, now);
                             }
-                            if (!stopRequested) {
-                                long beforeWait = System.nanoTime();
-                                timer.awaitNextPoll();
-                                run.waits.add(System.nanoTime() - beforeWait);
-                            }
-                        }
-                    } finally {
-                        long now = System.nanoTime();
-                        run.end(now);
-                        synchronized (this) {
-                            status = run.snapshot(STOPPING, id, "Draining CSV queue", writer, now);
                         }
                     }
                 }

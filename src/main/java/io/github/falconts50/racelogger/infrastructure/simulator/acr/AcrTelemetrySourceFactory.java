@@ -24,10 +24,13 @@ public final class AcrTelemetrySourceFactory implements TelemetrySourceFactory {
         if (!supported()) throw new IOException("AC Rally shared memory requires Windows x64");
         try {
             return new AcrSource(WindowsMapping.open("Local\\acpmf_physics", PhysicsPrefix.SIZE));
+        } catch (IOException failure) {
+            // Preserve temporary source absence separately from permission, ABI and other failures.
+            throw failure;
         } catch (Throwable failure) {
             if (failure instanceof VirtualMachineError error) throw error;
             if (failure instanceof ThreadDeath death) throw death;
-            throw new IOException("Cannot open AC Rally physics mapping; enter an active driving session", failure);
+            throw new IOException("Cannot initialize AC Rally physics mapping", failure);
         }
     }
 
@@ -39,6 +42,6 @@ public final class AcrTelemetrySourceFactory implements TelemetrySourceFactory {
             VarHandle.fullFence();
             return PhysicsPrefix.packetId(memory) == id ? frame : null;
         }
-        @Override public void close() { mapping.close(); }
+        @Override public void close() throws IOException { mapping.close(); }
     }
 }

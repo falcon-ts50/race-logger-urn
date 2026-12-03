@@ -3,6 +3,7 @@ package io.github.falconts50.racelogger.application;
 import io.github.falconts50.racelogger.configuration.AutoRecordingSettings;
 import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
+import io.github.falconts50.racelogger.domain.TelemetryUnavailableException;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -118,11 +119,11 @@ public final class AutoRecordingService {
             }
             try {
                 if (probe(token)) startDetected(token);
-            } catch (IOException unavailable) {
+            } catch (TelemetryUnavailableException unavailable) {
                 publish(token, WAITING_FOR_GAME, "Waiting for simulator telemetry: " + unavailable.getMessage());
                 // Mapping absence is normal before the game starts; do not create a failed CSV.
                 if (!closing) LockSupport.parkNanos(RETRY_NANOS);
-            } catch (RuntimeException | LinkageError failure) {
+            } catch (IOException | RuntimeException | LinkageError failure) {
                 synchronized (this) {
                     if (generation == token && enabled) pause("Automatic recording paused: " + failure.getMessage());
                 }
@@ -161,7 +162,7 @@ public final class AutoRecordingService {
         synchronized (this) {
             if (!eligible(token)) return;
             // Probe has already closed. Serialize the final handoff with manual start/stop/disable.
-            recordings.start();
+            recordings.startAutomatically();
         }
     }
 

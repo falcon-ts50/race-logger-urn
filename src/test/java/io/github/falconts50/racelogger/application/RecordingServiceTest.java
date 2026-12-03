@@ -5,6 +5,7 @@ import io.github.falconts50.racelogger.infrastructure.timing.JavaPollingTimer;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
+import io.github.falconts50.racelogger.domain.TelemetryUnavailableException;
 import io.github.falconts50.racelogger.infrastructure.persistence.CsvRecordingStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -77,12 +78,13 @@ class RecordingServiceTest {
         var store = new CsvRecordingStore(temp.toString());
         var service = new RecordingService(new TelemetrySourceFactory() {
             @Override public boolean supported() { return true; }
-            @Override public TelemetrySource open() throws IOException { throw new IOException("Game not running"); }
+            @Override public TelemetrySource open() throws IOException { throw new TelemetryUnavailableException("Game not running"); }
         }, store, () -> new JavaPollingTimer(500_000), settings());
         try {
             service.start();
             await(() -> service.status().state() == RecordingStatus.State.FAILED);
             assertThat(service.status().message()).isEqualTo("Game not running");
+            assertThat(service.mayAutomaticallyRestart()).isFalse();
             assertThat(store.list()).isEmpty();
         } finally {
             service.shutdown();
