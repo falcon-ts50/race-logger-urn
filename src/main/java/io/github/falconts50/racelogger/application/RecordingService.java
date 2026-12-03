@@ -1,5 +1,6 @@
 package io.github.falconts50.racelogger.application;
 
+import io.github.falconts50.racelogger.application.measurement.ProbeRecorder;
 import io.github.falconts50.racelogger.application.diagnostics.CaptureDiagnostics;
 import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
 import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics.TerminationReason;
@@ -36,6 +37,7 @@ public final class RecordingService {
     private final PollingTimerFactory timerFactory;
     private final CaptureSettings settings;
     private final RecordingLabelsService labels;
+    private final ProbeRecorder probes;
     private volatile RecordingStatus status = RecordingStatus.idle();
     private volatile boolean stopRequested;
     private volatile TerminationReason requestedStopReason = TerminationReason.MANUAL_STOP;
@@ -127,52 +129,55 @@ public final class RecordingService {
                         long start = System.nanoTime();
                         run.begin(start);
                         long lastPublish = start;
-                        try {
-                            publish(run.snapshot(RECORDING, id, "Recording", writer, start));
-                            while (!stopRequested) {
-                                writer.checkFailure();
-                                long now = System.nanoTime();
-                                if (run.elapsed(now) >= MAX_NANOS) {
-                                    message = "One-hour limit reached";
-                                    outcome = Completion.TIME_LIMIT;
-                                    break;
-                                }
-                                if (run.sinceUpdate(now) >= STALE_NANOS) {
-                                    message = "No new simulator packets for 5 seconds";
-                                    outcome = Completion.STALE_SOURCE;
-                                    if (run.captured() == 0) {
-                                        result = FAILED;
-                                        outcome = Completion.FAILED;
-                                    }
-                                    break;
-                                }
-                                long readStart = System.nanoTime();
-                                TelemetryFrame frame = source.read();
-                                now = System.nanoTime();
-                                run.reads.add(now - readStart);
-                                if (run.accept(frame, now)) {
-                                    writer.offer(run.sampleTime(now), frame);
-                                    if (run.sessionEnded(frame, now)) {
-                                        message = "Session ended (experimental all-zero-frame heuristic)";
-                                        outcome = Completion.SESSION_ENDED;
+                        try (var probe = probes.open(id, start, startedAt)) {
+                            try {
+                                publish(run.snapshot(RECORDING, id, "Recording", writer, start));
+                                while (!stopRequested) {
+                                    writer.checkFailure();
+                                    long now = System.nanoTime();
+                                    if (run.elapsed(now) >= MAX_NANOS) {
+                                        message = "One-hour limit reached";
+                                        outcome = Completion.TIME_LIMIT;
                                         break;
                                     }
+                                    if (run.sinceUpdate(now) >= STALE_NANOS) {
+                                        message = "No new simulator packets for 5 seconds";
+                                        outcome = Completion.STALE_SOURCE;
+                                        if (run.captured() == 0) {
+                                            result = FAILED;
+                                            outcome = Completion.FAILED;
+                                        }
+                                        break;
+                                    }
+                                    long readStart = System.nanoTime();
+                                    TelemetryFrame frame = source.read();
+                                    now = System.nanoTime();
+                                    run.reads.add(now - readStart);
+                                    if (run.accept(frame, now)) {
+                                        writer.offer(run.sampleTime(now), frame);
+                                        if (probe != null) probe.sample(run.sampleTime(now), frame.packetId());
+                                        if (run.sessionEnded(frame, now)) {
+                                            message = "Session ended (experimental all-zero-frame heuristic)";
+                                            outcome = Completion.SESSION_ENDED;
+                                            break;
+                                        }
+                                    }
+                                    if (now - lastPublish >= 50_000_000L) {
+                                        publish(run.snapshot(RECORDING, id, "Recording", writer, now));
+                                        lastPublish = now;
+                                    }
+                                    if (!stopRequested) {
+                                        long beforeWait = System.nanoTime();
+                                        timer.awaitNextPoll();
+                                        run.waits.add(System.nanoTime() - beforeWait);
+                                    }
                                 }
-                                if (now - lastPublish >= 50_000_000L) {
-                                    publish(run.snapshot(RECORDING, id, "Recording", writer, now));
-                                    lastPublish = now;
+                            } finally {
+                                long now = System.nanoTime();
+                                run.end(now);
+                                synchronized (this) {
+                                    status = run.snapshot(STOPPING, id, "Draining CSV queue", writer, now);
                                 }
-                                if (!stopRequested) {
-                                    long beforeWait = System.nanoTime();
-                                    timer.awaitNextPoll();
-                                    run.waits.add(System.nanoTime() - beforeWait);
-                                }
-                            }
-                        } finally {
-                            long now = System.nanoTime();
-                            run.end(now);
-                            synchronized (this) {
-                                status = run.snapshot(STOPPING, id, "Draining CSV queue", writer, now);
                             }
                         }
                     }

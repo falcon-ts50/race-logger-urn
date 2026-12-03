@@ -22,6 +22,20 @@ You can switch back to the game or minimize the browser. Closing the last Race L
 
 Можно переключаться в игру и сворачивать браузер. Если закрыть последнюю вкладку Race Logger, программа допишет запись и завершится после небольшой паузы.
 
+## Measurement profiles / Измерение нагрузки и новых каналов
+
+The Windows package includes **Measure-Baseline.cmd** and **Measure-Channels.cmd**.
+Both launch the same EXE and collect process CPU/memory and capture counters at approximately 1 Hz.
+Channels additionally records bounded, explicitly experimental raw physics/graphics page snapshots
+at a requested 50 Hz. The primary telemetry CSV keeps its existing timing and format.
+See the [measurement guide / инструкция по измерению](docs/MEASUREMENT.md).
+
+Для контрольного заезда сначала запусти **Measure-Baseline.cmd**, затем после закрытия приложения —
+**Measure-Channels.cmd**. По умолчанию каждый прогон длится 5 минут и сохраняет отдельную папку
+в `%USERPROFILE%\\RaceLogger\\measurements`. Приложение завершает запись штатно.
+Обычный **RaceLogger.exe** запускается без диагностического опроса.
+Значения новых каналов проверяются на реальном заезде; этот режим ещё не является аналитической панелью.
+
 ## Windows portable version: advanced usage
 
 `RaceLogger.exe` runs in the background without opening a console. When the server is ready, it tries to open Google Chrome, then falls back to the system browser and logs the dashboard URL.

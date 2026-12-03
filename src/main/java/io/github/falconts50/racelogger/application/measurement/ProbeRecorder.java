@@ -1,0 +1,173 @@
+package io.github.falconts50.racelogger.application.measurement;
+
+import io.github.falconts50.racelogger.configuration.ProbeSettings;
+import io.github.falconts50.racelogger.infrastructure.persistence.ProbeRecordingStore;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+/** Opt-in raw acquisition on the owning collector thread. All file writes use a bounded writer. */
+@Component
+@RequiredArgsConstructor
+@Slf4j
+public final class ProbeRecorder {
+    private final ProbeSettings settings;
+    private final ProbeSourceFactory sources;
+    private final ProbeRecordingStore store;
+    private volatile Status latest = Status.idle("WAITING");
+
+    public record Status(String recordingId, String state, long observed, long written, long dropped,
+                         long unstable, int queueHighWater, String message, String fileName) {
+        static Status idle(String state) { return new Status(null, state, 0, 0, 0, 0, 0, "", null); }
+    }
+
+    public record Report(int schemaVersion, String recordingId, String primaryFileName,
+                         Instant recordingStartedAt, Instant endedAt, ProbeSettings settings,
+                         int queueCapacity, List<ProbePage> pages, Status status) { }
+
+    public Status status() { return settings.enabled() ? latest : Status.idle("DISABLED"); }
+
+    /** Null is the disabled/failure path: no per-frame probe work is then required. */
+    public Session open(UUID id, long originNanos, Instant recordingStartedAt) {
+        if (!settings.enabled()) return null;
+        ProbeRecordingStore.Output output = null;
+        ProbeSource source = null;
+        try {
+            output = store.create(id);
+            source = sources.open();
+            var session = new Session(id, originNanos, recordingStartedAt, output, source);
+            if (session.pages.stream().noneMatch(ProbePage::available))
+                session.stopSampling("UNAVAILABLE", "No candidate page could be mapped; see page errors");
+            session.publish();
+            return session;
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            if (source != null) {
+                try { source.close(); } catch (IOException | RuntimeException | LinkageError cleanup) { failure.addSuppressed(cleanup); }
+            }
+            if (output != null) {
+                try { output.writer().close(); }
+                catch (IOException | RuntimeException | LinkageError cleanup) { failure.addSuppressed(cleanup); }
+            }
+            latest = new Status(id.toString(), "FAILED", 0, output == null ? 0 : output.writer().written(),
+                    0, 0, 0, detail(failure), output == null ? null : output.csv().getFileName().toString());
+            if (output != null) {
+                try { store.finish(output, report(id, recordingStartedAt, output, List.of(), latest)); }
+                catch (IOException | RuntimeException | LinkageError cleanup) {
+                    latest = new Status(id.toString(), "FAILED", 0, output.writer().written(), 0, 0, 0,
+                            detail(failure) + "; summary: " + detail(cleanup), output.csv().getFileName().toString());
+                }
+            }
+            log.warn("Optional diagnostic probe {} could not start: {}", id, latest.message());
+            return null;
+        }
+    }
+
+    private Report report(UUID id, Instant startedAt, ProbeRecordingStore.Output output,
+                          List<ProbePage> pages, Status status) {
+        return new Report(1, id.toString(), output.primaryFileName(), startedAt, Instant.now(),
+                settings, ProbeRecordingStore.QUEUE_CAPACITY, pages, status);
+    }
+
+    private static String detail(Throwable failure) {
+        return failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
+    }
+
+    /** Created, sampled and closed exclusively by the primary collector, including native resources. */
+    public final class Session implements AutoCloseable {
+        private final UUID id;
+        private final long originNanos;
+        private final Instant startedAt;
+        private final ProbeRecordingStore.Output output;
+        private final ProbeSource source;
+        private final List<ProbePage> pages;
+        private boolean sampling = true, closed;
+        private long nextReadNanos, observed, unstable;
+        private String state = "RECORDING";
+        private String message = "Exploratory raw prefixes; offsets, units and packet semantics unvalidated";
+
+        private Session(UUID id, long originNanos, Instant startedAt,
+                        ProbeRecordingStore.Output output, ProbeSource source) {
+            this.id = id;
+            this.originNanos = originNanos;
+            this.startedAt = startedAt;
+            this.output = output;
+            this.source = source;
+            this.pages = List.copyOf(source.pages());
+        }
+
+        public void sample(long recordingElapsedNanos, int recordingPacketId) {
+            if (!sampling || recordingElapsedNanos < nextReadNanos) return;
+            if (recordingElapsedNanos >= settings.maxSeconds() * 1_000_000_000L) {
+                stopSampling("LIMIT_REACHED", "Probe duration limit reached; primary recording continues");
+                publish();
+                return;
+            }
+            nextReadNanos = recordingElapsedNanos + settings.intervalMillis() * 1_000_000L;
+            try {
+                output.writer().checkFailure();
+                for (ProbeSnapshot snapshot : source.read()) {
+                    if (observed >= settings.maxSnapshots()) break;
+                    observed++;
+                    if (!snapshot.packetStable()) unstable++;
+                    output.writer().offer(recordingElapsedNanos, recordingPacketId, originNanos, snapshot);
+                }
+                if (observed >= settings.maxSnapshots())
+                    stopSampling("LIMIT_REACHED", "Probe snapshot limit reached; primary recording continues");
+            } catch (IOException | RuntimeException | LinkageError failure) {
+                stopSampling("FAILED", detail(failure));
+                log.warn("Optional diagnostic probe {} stopped: {}", id, message);
+            }
+            publish();
+        }
+
+        private void stopSampling(String finalState, String reason) {
+            if (!sampling) return;
+            sampling = false;
+            state = finalState;
+            message = reason;
+            try { source.close(); }
+            catch (IOException | RuntimeException | LinkageError failure) {
+                state = "FAILED";
+                message += "; native close: " + detail(failure);
+            } finally {
+                output.writer().finishProducing();
+            }
+        }
+
+        private Status snapshot() {
+            return new Status(id.toString(), state, observed, output.writer().written(), output.writer().drops(),
+                    unstable, output.writer().highWater(), message, output.csv().getFileName().toString());
+        }
+
+        private void publish() { latest = snapshot(); }
+
+        @Override public void close() {
+            if (closed) return;
+            closed = true;
+            stopSampling("COMPLETED", "Raw probe closed; interpret only after channel validation");
+            try { output.writer().close(); }
+            catch (IOException | RuntimeException | LinkageError failure) {
+                state = "FAILED";
+                message += "; output: " + detail(failure);
+            }
+            Status finalStatus = snapshot();
+            latest = new Status(id.toString(), "FINALIZING", finalStatus.observed(), finalStatus.written(),
+                    finalStatus.dropped(), finalStatus.unstable(), finalStatus.queueHighWater(),
+                    "Saving probe summary", finalStatus.fileName());
+            try {
+                store.finish(output, report(id, startedAt, output, pages, finalStatus));
+                latest = finalStatus;
+            } catch (IOException | RuntimeException | LinkageError failure) {
+                state = "FAILED";
+                message += "; summary: " + detail(failure);
+                publish();
+                log.warn("Cannot save diagnostic probe summary for {}: {}", id, message);
+            }
+        }
+    }
+}
