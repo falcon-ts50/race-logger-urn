@@ -1,9 +1,30 @@
 # Race Logger
 
-Local telemetry server for racing simulators, beginning with Assetto Corsa Rally. Java 25, Spring Boot 4.2, embedded Tomcat, browser UI, Windows x64 read-only FFM adapter.
+Race Logger records Assetto Corsa Rally telemetry on Windows x64 and saves it as CSV. Use the local browser dashboard to check recording status and download your runs.
 
-## Windows portable version
-Download the RaceLogger-Windows-x64 artifact from a successful GitHub Actions build. Extract the complete directory and run **RaceLogger.exe**. The server runs in the background without opening a console; the Java runtime is included. After the server is ready, Google Chrome opens the dashboard at http://127.0.0.1:8080/ (or your configured port). Chrome is searched for in the standard per-user and machine-wide installation directories. If it is unavailable or cannot launch, the app tries the system browser and logs the URL.
+[English](#quick-start-windows-x64) · [Русский](#быстрый-старт-windows-x64)
+
+## Quick start (Windows x64)
+
+1. Open [GitHub Releases](https://github.com/falcon-ts50/race-logger-urn/releases). Under **Assets**, download the ZIP with `Windows-x64` in its name (not **Source code**).
+2. Extract **the whole ZIP** into one folder and run `RaceLogger.exe` from that folder. There is no installer, and Java is included.
+3. The dashboard opens in your browser. If it does not, open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) yourself.
+4. Start Assetto Corsa Rally and enter a driving session. Recording starts automatically. After the run, find the CSV in the dashboard history or in `%USERPROFILE%\RaceLogger\recordings`.
+
+You can switch back to the game or minimize the browser. Closing the last Race Logger tab finishes the recording and exits the app after a short delay.
+
+## Быстрый старт (Windows x64)
+
+1. Открой [GitHub Releases](https://github.com/falcon-ts50/race-logger-urn/releases). В разделе **Assets** скачай ZIP с `Windows-x64` в имени (не **Source code**).
+2. Распакуй **весь ZIP** в одну папку и запусти из неё `RaceLogger.exe`. Установщика нет, Java уже в архиве.
+3. Панель откроется в браузере. Если она не открылась, зайди на [http://127.0.0.1:8080/](http://127.0.0.1:8080/) вручную.
+4. Запусти Assetto Corsa Rally и начни заезд. Запись включится автоматически. После заезда CSV можно найти в истории на панели или в папке `%USERPROFILE%\RaceLogger\recordings`.
+
+Можно переключаться в игру и сворачивать браузер. Если закрыть последнюю вкладку Race Logger, программа допишет запись и завершится после небольшой паузы.
+
+## Windows portable version: advanced usage
+
+`RaceLogger.exe` runs in the background without opening a console. When the server is ready, it tries to open Google Chrome, then falls back to the system browser and logs the dashboard URL.
 
 Control the application from its dashboard. Closing the last connected dashboard page starts a short shutdown grace period, after which the server stops recording, drains the CSV queue and exits. A page refresh or another connected dashboard tab keeps the application running. Other browser tabs do not count as Race Logger pages. If no dashboard connects after startup, the unused application exits after the startup timeout.
 
