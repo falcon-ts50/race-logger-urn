@@ -1,8 +1,10 @@
 package io.github.falconts50.racelogger.application;
 
 import io.github.falconts50.racelogger.configuration.CaptureSettings;
+import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
 import io.github.falconts50.racelogger.infrastructure.timing.JavaPollingTimer;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
+import io.github.falconts50.racelogger.domain.SessionMetadata;
 import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
 import io.github.falconts50.racelogger.domain.TelemetryUnavailableException;
@@ -15,11 +17,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.spy;
 
 class RecordingServiceTest {
     @TempDir Path temp;
@@ -27,14 +36,21 @@ class RecordingServiceTest {
     @Test
     void capturesAndFlushesCsvWithThreadConfinedSource() throws Exception {
         var closed = new AtomicBoolean();
+        var metadataReads = new java.util.concurrent.atomic.AtomicInteger();
         TelemetrySourceFactory factory = new TelemetrySourceFactory() {
             @Override public boolean supported() { return true; }
             @Override public TelemetrySource open() {
                 Thread owner = Thread.currentThread();
                 return new TelemetrySource() {
                     private int id;
+                    @Override public SessionMetadata metadata() {
+                        assertThat(Thread.currentThread()).isSameAs(owner);
+                        metadataReads.incrementAndGet();
+                        return SessionMetadata.fromSimulator("Турини", "Test Car");
+                    }
                     @Override public TelemetryFrame read() {
                         assertThat(Thread.currentThread()).isSameAs(owner);
+                        assertThat(metadataReads.get()).isEqualTo(1);
                         return new TelemetryFrame(++id, .5f, .25f, 20f, 3, 5000, .1f, 100f);
                     }
                     @Override public void close() {
@@ -44,7 +60,7 @@ class RecordingServiceTest {
             }
         };
         var store = new CsvRecordingStore(temp.toString());
-        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings());
+        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
         try {
             var start = service.start();
             UUID id = UUID.fromString(start.recordingId());
@@ -68,6 +84,99 @@ class RecordingServiceTest {
             assertThat(diagnostics.readTiming().count()).isGreaterThanOrEqualTo(diagnostics.capturedSamples());
             assertThat(diagnostics.writeTiming().count()).isEqualTo(service.status().samples());
             assertThat(diagnostics.sampleIntervalTiming().count()).isEqualTo(diagnostics.capturedSamples() - 1);
+            var persisted = store.readDiagnostics(id);
+            assertThat(persisted.recording()).isEqualTo(service.status());
+            assertThat(persisted.trigger()).isEqualTo(SessionDiagnostics.Trigger.MANUAL);
+            assertThat(persisted.terminationReason()).isEqualTo(SessionDiagnostics.TerminationReason.MANUAL_STOP);
+            assertThat(persisted.settings()).isEqualTo(settings());
+            assertThat(persisted.schemaVersion()).isEqualTo(2);
+            assertThat(persisted.recordingFile().metadata().track()).isEqualTo("Турини");
+            assertThat(persisted.recordingFile().metadata().carOrigin()).isEqualTo(SessionMetadata.Origin.SIMULATOR);
+            assertThat(persisted.recordingFile().fileName()).isEqualTo(store.path(id).getFileName().toString());
+            assertThat(persisted.recordingFile().fileName()).contains("Турини", "Test-Car").doesNotContain(id.toString());
+            assertThat(metadataReads.get()).isEqualTo(1);
+            assertThat(persisted.startedAt()).isAfterOrEqualTo(persisted.requestedAt());
+            assertThat(persisted.endedAt()).isAfterOrEqualTo(persisted.startedAt());
+        } finally {
+            service.shutdown();
+        }
+    }
+
+    @Test
+    void userLabelsAreSnapshottedAtStartBeforeOptionalMetadataIsRead() throws Exception {
+        var labels = new RecordingLabelsService();
+        labels.update(new RecordingLabelsService.Labels("First track", ""));
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var factory = new TelemetrySourceFactory() {
+            @Override public boolean supported() { return true; }
+            @Override public TelemetrySource open() {
+                return new TelemetrySource() {
+                    private int id;
+                    @Override public SessionMetadata metadata() {
+                        entered.countDown();
+                        try {
+                            if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Metadata gate timed out");
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException(interrupted);
+                        }
+                        return SessionMetadata.fromSimulator("Game track", "Game car");
+                    }
+                    @Override public TelemetryFrame read() {
+                        return new TelemetryFrame(++id, .5f, 0, 20, 3, 5000, 0, 50);
+                    }
+                    @Override public void close() {}
+                };
+            }
+        };
+        var store = new CsvRecordingStore(temp.toString());
+        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings(), labels);
+        try {
+            var id = UUID.fromString(service.start().recordingId());
+            assertThat(entered.await(3, TimeUnit.SECONDS)).isTrue();
+            labels.update(new RecordingLabelsService.Labels("Next track", "Next car"));
+            release.countDown();
+            await(() -> service.status().samples() >= 5);
+            service.stop();
+            await(() -> !service.busy());
+            assertThat(service.status().state()).isEqualTo(RecordingStatus.State.COMPLETED);
+            var metadata = store.readDiagnostics(id).recordingFile().metadata();
+            assertThat(metadata.track()).isEqualTo("First track");
+            assertThat(metadata.trackOrigin()).isEqualTo(SessionMetadata.Origin.USER);
+            assertThat(metadata.car()).isEqualTo("Game car");
+            assertThat(metadata.carOrigin()).isEqualTo(SessionMetadata.Origin.SIMULATOR);
+        } finally {
+            release.countDown();
+            service.shutdown();
+        }
+    }
+
+    @Test
+    void optionalMetadataFailureDoesNotFailPhysicsCapture() throws Exception {
+        var factory = new TelemetrySourceFactory() {
+            @Override public boolean supported() { return true; }
+            @Override public TelemetrySource open() {
+                return new TelemetrySource() {
+                    private int id;
+                    @Override public SessionMetadata metadata() { throw new IllegalStateException("No static metadata"); }
+                    @Override public TelemetryFrame read() {
+                        return new TelemetryFrame(++id, .5f, 0, 20, 3, 5000, 0, 50);
+                    }
+                    @Override public void close() {}
+                };
+            }
+        };
+        var store = new CsvRecordingStore(temp.toString());
+        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
+        try {
+            var id = UUID.fromString(service.start().recordingId());
+            await(() -> service.status().samples() >= 5);
+            service.stop();
+            await(() -> !service.busy());
+            assertThat(service.status().state()).isEqualTo(RecordingStatus.State.COMPLETED);
+            assertThat(store.readDiagnostics(id).recordingFile().metadata()).isEqualTo(SessionMetadata.unknown());
+            assertThat(store.path(id).getFileName().toString()).endsWith("_unknown-track_unknown-car.csv");
         } finally {
             service.shutdown();
         }
@@ -79,7 +188,7 @@ class RecordingServiceTest {
         var service = new RecordingService(new TelemetrySourceFactory() {
             @Override public boolean supported() { return true; }
             @Override public TelemetrySource open() throws IOException { throw new TelemetryUnavailableException("Game not running"); }
-        }, store, () -> new JavaPollingTimer(500_000), settings());
+        }, store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
         try {
             service.start();
             await(() -> service.status().state() == RecordingStatus.State.FAILED);
@@ -89,6 +198,118 @@ class RecordingServiceTest {
         } finally {
             service.shutdown();
         }
+    }
+
+    @Test
+    void remainsActiveUntilDiagnosticsAreSavedAfterTheCsvIsDrained() throws Exception {
+        var store = spy(new CsvRecordingStore(temp.toString()));
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var pending = new AtomicReference<SessionDiagnostics>();
+        doAnswer(invocation -> {
+            pending.set(invocation.getArgument(1));
+            entered.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("Diagnostics gate timed out");
+            return invocation.callRealMethod();
+        }).when(store).saveDiagnostics(any(UUID.class), any(SessionDiagnostics.class));
+        var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
+        try {
+            UUID id = UUID.fromString(service.start().recordingId());
+            await(() -> service.status().samples() >= 5);
+            service.stop();
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(service.active(id)).isTrue();
+            assertThat(service.busy()).isTrue();
+            assertThat(service.status().state()).isEqualTo(RecordingStatus.State.STOPPING);
+            assertThat(Files.readAllLines(store.path(id)))
+                    .hasSize((int) pending.get().recording().samples() + 1);
+            assertThat(Files.exists(store.diagnosticsPath(id))).isFalse();
+
+            release.countDown();
+            await(() -> !service.busy());
+            assertThat(service.status().state()).isEqualTo(RecordingStatus.State.COMPLETED);
+            assertThat(store.readDiagnostics(id)).isEqualTo(pending.get());
+        } finally {
+            release.countDown();
+            service.shutdown();
+        }
+    }
+
+    @Test
+    void savesFailureReasonAndFinalCountersForAPartialCapture() throws Exception {
+        var store = new CsvRecordingStore(temp.toString());
+        var service = new RecordingService(advancingSource(10), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
+        try {
+            UUID id = UUID.fromString(service.start().recordingId());
+            await(() -> !service.busy());
+            var persisted = store.readDiagnostics(id);
+            assertThat(persisted.terminationReason()).isEqualTo(SessionDiagnostics.TerminationReason.CAPTURE_FAILED);
+            assertThat(persisted.recording().state()).isEqualTo(RecordingStatus.State.FAILED);
+            assertThat(persisted.recording().message()).isEqualTo("Read failed after 10 samples");
+            assertThat(persisted.recording().samples()).isEqualTo(10);
+            assertThat(persisted.recording().diagnostics().capturedSamples()).isEqualTo(10);
+            assertThat(Files.readAllLines(store.path(id))).hasSize(11);
+        } finally {
+            service.shutdown();
+        }
+    }
+
+    @Test
+    void shutdownDrainsTheRecordingAndPersistsApplicationShutdownAsItsReason() throws Exception {
+        var store = new CsvRecordingStore(temp.toString());
+        var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
+        UUID id = UUID.fromString(service.start().recordingId());
+        try {
+            await(() -> service.status().samples() >= 5);
+        } finally {
+            service.shutdown();
+        }
+        assertThat(service.busy()).isFalse();
+        var persisted = store.readDiagnostics(id);
+        assertThat(persisted.terminationReason()).isEqualTo(SessionDiagnostics.TerminationReason.APPLICATION_SHUTDOWN);
+        assertThat(persisted.recording().state()).isEqualTo(RecordingStatus.State.COMPLETED);
+        assertThat(Files.readAllLines(store.path(id))).hasSize((int) persisted.recording().samples() + 1);
+    }
+
+    @Test
+    void diagnosticsWriteFailureIsVisibleAndPreservesTheCaptureCounters() throws Exception {
+        var store = spy(new CsvRecordingStore(temp.toString()));
+        doThrow(new IOException("Test diagnostics storage failure")).when(store)
+                .saveDiagnostics(any(UUID.class), any(SessionDiagnostics.class));
+        var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
+        try {
+            UUID id = UUID.fromString(service.start().recordingId());
+            await(() -> service.status().samples() >= 5);
+            service.stop();
+            await(() -> !service.busy());
+            assertThat(service.status().state()).isEqualTo(RecordingStatus.State.FAILED);
+            assertThat(service.status().message()).contains("Recording stopped", "could not save session diagnostics",
+                    "Test diagnostics storage failure");
+            assertThat(service.mayAutomaticallyRestart()).isFalse();
+            assertThat(service.status().samples()).isPositive();
+            assertThat(service.status().diagnostics().capturedSamples()).isEqualTo(service.status().samples());
+            assertThat(Files.readAllLines(store.path(id))).hasSize((int) service.status().samples() + 1);
+            assertThat(Files.exists(store.diagnosticsPath(id))).isFalse();
+        } finally {
+            service.shutdown();
+        }
+    }
+
+    private static TelemetrySourceFactory advancingSource(int failAfterSamples) {
+        return new TelemetrySourceFactory() {
+            @Override public boolean supported() { return true; }
+            @Override public TelemetrySource open() {
+                return new TelemetrySource() {
+                    private int id;
+                    @Override public TelemetryFrame read() throws IOException {
+                        if (failAfterSamples > 0 && id >= failAfterSamples)
+                            throw new IOException("Read failed after " + failAfterSamples + " samples");
+                        return new TelemetryFrame(++id, .5f, .25f, 20, 3, 5000, .1f, 100);
+                    }
+                    @Override public void close() { }
+                };
+            }
+        };
     }
 
     private static CaptureSettings settings() {

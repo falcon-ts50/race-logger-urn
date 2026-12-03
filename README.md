@@ -3,20 +3,24 @@
 Local telemetry server for racing simulators, beginning with Assetto Corsa Rally. Java 25, Spring Boot 4.2, embedded Tomcat, browser UI, Windows x64 read-only FFM adapter.
 
 ## Windows portable version
-Download the RaceLogger-Windows-x64 artifact from a successful GitHub Actions build. Extract the complete directory and run RaceLogger.exe. After the server is ready, Google Chrome opens the dashboard at http://127.0.0.1:8080/ (or your configured port). A console stays open; no separate JVM is needed. Chrome is searched for in the standard per-user and machine-wide installation directories. If it is unavailable or cannot launch, the app tries the system browser and logs the URL. Close the console or stop the Java process to shut down the server.
+Download the RaceLogger-Windows-x64 artifact from a successful GitHub Actions build. Extract the complete directory and run **RaceLogger.exe**. The server runs in the background without opening a console; the Java runtime is included. After the server is ready, Google Chrome opens the dashboard at http://127.0.0.1:8080/ (or your configured port). Chrome is searched for in the standard per-user and machine-wide installation directories. If it is unavailable or cannot launch, the app tries the system browser and logs the URL.
+
+Control the application from its dashboard. Closing the last connected dashboard page starts a short shutdown grace period, after which the server stops recording, drains the CSV queue and exits. A page refresh or another connected dashboard tab keeps the application running. Other browser tabs do not count as Race Logger pages. If no dashboard connects after startup, the unused application exits after the startup timeout.
+
+Logs are saved by default to `%USERPROFILE%\RaceLogger\logs\race-logger.log`, with rotation so they do not grow indefinitely. For startup troubleshooting, run **RaceLoggerDebug.exe** instead. This optional launcher opens a console and enables the dashboard's debug controls; it uses the same recordings, logs and server port. Close an existing instance before switching launchers.
 
 Automatic recording is enabled by default. Launch Race Logger before or during the game, enter a driving session, and recording starts when fresh physics packets show an idling engine or a moving car. No CSV is created while waiting for the game or inactive telemetry. When a session ends, the file is closed and the app waits for the next session. The dashboard shows the detection state and lets you enable or disable automation.
 
-**Stop recording pauses automation**, so it cannot immediately restart the same session. Use **Enable auto recording** to resume detection. **Start recording** starts a manual recording and also pauses automation. Disabling automation by itself leaves any current recording running.
+When debug controls are enabled, **Stop recording pauses automation**, so it cannot immediately restart the same session. Use **Enable auto recording** to resume detection. **Start recording** starts a manual recording and also pauses automation. Disabling automation by itself leaves any current recording running.
 
-Download CSV files from the saved recordings list. Download the diagnostics JSON after completion and before another recording starts automatically or manually; diagnostics are held in memory for the most recent run. Recordings default to ~/RaceLogger/recordings. A failed or interrupted recording may leave a partial CSV.
+Download CSV and diagnostics JSON from the saved recordings list. New files use a readable date/number/track/car name and a matching `-diagnostics.json` sidecar after capture and file closing, so later recordings do not overwrite its diagnostics. Both files default to `~/RaceLogger/recordings`. Older UUID-named CSVs remain downloadable without migration or a required sidecar. A failed or forcibly interrupted recording may leave a partial CSV; consult the sidecar's final state when one exists.
 
 Useful PowerShell overrides:
 
 ```powershell
-# Manual recording only
-.\RaceLogger.exe --race-logger.auto-record.enabled=false
-# Do not open a browser
+# Manual recording controls, with automation disabled
+.\RaceLoggerDebug.exe --race-logger.auto-record.enabled=false
+# Open the dashboard manually within the startup timeout
 .\RaceLogger.exe --race-logger.open-browser=false
 # Custom Chrome installation and HTTP port
 .\RaceLogger.exe "--race-logger.chrome-executable=D:\Apps\Google Chrome\Application\chrome.exe" --server.port=8090
@@ -24,11 +28,46 @@ Useful PowerShell overrides:
 
 Browser settings do not install Chrome or change the Windows default browser. Automatic opening is enabled in the packaged executable; for a development JAR, opt in with `--race-logger.open-browser=true`.
 
+Windows CI checks that the normal executable uses the GUI subsystem and the debug executable uses the console subsystem. It starts the packaged application with its bundled runtime, checks the no-page startup timeout, connects two real WebSocket clients, verifies that one remaining page retains the server, and checks graceful exit after the final page closes. To repeat that package smoke test after building the Windows image, run `./packaging/windows/Test-Package.ps1 -ImagePath dist/RaceLogger` in PowerShell.
+
+### Desktop lifetime and debug controls
+
+The dashboard keeps one same-origin WebSocket connection per page. The final connection closing starts a **10-second grace period**; opening or refreshing a page during that interval cancels exit. Switching to the game, minimizing Chrome or keeping the page in the background does not request shutdown. No JavaScript heartbeat or visibility timer determines whether the app should exit. A browser crash also closes its connections.
+
+**Exit application** explicitly closes the whole app, including when another dashboard tab is open. It first suspends automatic detection and stops capture, then waits for CSV drain and final diagnostics before closing the server. If storage is blocked, the process continues waiting for file completion; it does not forcibly kill the writer.
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `race-logger.desktop.enabled` | `true` in both EXE launchers; `false` for a plain JAR | Tie process lifetime to dashboard connections |
+| `race-logger.desktop.close-grace-seconds` | `10` | Last-page reconnect/refresh grace, 1..300 seconds |
+| `race-logger.desktop.startup-timeout-seconds` | `120` | Exit if no page connects after readiness, 1..600 seconds |
+| `race-logger.debug-controls` | `false`; `true` in RaceLoggerDebug.exe | Show and authorize manual Start/Stop |
+
+The debug switch is a local development mode, not a separate administrator account. Manual recording endpoints return 404 when it is off. To keep the server running without any browser page, use `--race-logger.desktop.enabled=false`. To enable manual controls without a console, use `--race-logger.debug-controls=true` with RaceLogger.exe.
+
+## Recording file names
+
+New recordings use `YYYY-MM-DD_NNN_track_car.csv`, for example:
+
+```text
+2026-12-03_001_Stage-1_Test-Car.csv
+2026-12-03_001_Stage-1_Test-Car-diagnostics.json
+2026-12-03_002_Stage-1_Test-Car.csv
+```
+
+The date is the recording request's date in the computer's local time zone. The daily number has at least three digits, continues after application restarts, and resets for a new date. Numbers may have gaps after failed or interrupted file creation; an already reserved number is not reused. Unicode letters and numbers are retained, separators and Windows-forbidden characters become hyphens, and long components are bounded. Names and downloads use the same basename. The history shows readable names with the newest recordings first.
+
+Track and car labels are read once before capture from the optional AC-compatible static-memory prefix. Rally may leave either label empty, and these fields can contain internal IDs rather than localized display names. Missing, invalid or unstable names become `unknown-track` or `unknown-car`; metadata failure does not stop physics recording. This is a candidate interface, not a verified Rally-version metadata contract. See the [published AC fields](https://labs.assettocorsa.jp/documents/reference/shared_memory).
+
+The dashboard's **Recording names** section accepts optional track/car overrides. **Apply to next recordings** takes effect for recordings requested after that action. A blank field uses simulator metadata. Overrides are explicit user labels, apply only to the current app instance, and reset when the app restarts; they do not rename an active or older recording. Per-field origins (`SIMULATOR`, `USER`, `UNKNOWN`) and raw labels are saved with the recording.
+
+UUIDs remain stable internal/API identities. The storage folder contains an internal `.sessions` directory that reserves daily numbers and maps those identities to readable files before telemetry is written. Keep the whole recording directory when backing it up or moving it. Existing UUID-named files are still listed and exported under their original names.
+
 ## Automatic session detection
 
 The current detector is a physics-based heuristic, not the exact start-line or green-light event. It requires at least three observations of advancing packet IDs, sustained for at least 300 ms, with `rpm > 0` or `speed_kmh > 0.5`. Idle probing runs every 100 ms; actual start latency also includes scheduling and opening the recorder. A stationary countdown with a running engine qualifies. A frozen packet, inconsistent read, non-finite field or packet discontinuity resets confirmation. Existing active sessions can be detected when the app launches.
 
-The recorder finishes after five seconds without new packets or five seconds of all-zero frames after prior active telemetry, then resumes waiting. An aborted countdown can therefore finish without the car ever moving. A recording failure or the one-hour recording limit pauses automatic recording until you explicitly enable it again.
+The recorder finishes after five seconds without new packets or a five-second all-zero period after prior active telemetry, then resumes waiting. Brief nonzero glitches no longer reset that period: resumption must contain advancing packets sustained for 300 ms (configurable). A nonzero frame never itself triggers the end decision; if activity continues, the zero period is cancelled, and if it quickly returns to zero the original deadline remains. An aborted countdown can therefore finish without the car ever moving. A recording failure or the one-hour recording limit pauses automatic recording until you explicitly enable it again.
 
 If the game disappears between session detection and capture opening, automatic mode returns to waiting without creating a CSV. Confirmed activity also carries across that handoff, so exiting to zero telemetry before the collector's first read still arms the end timeout. An unavailable source is distinguished from unexpected native, timer and storage errors, which pause automation.
 
@@ -40,6 +79,7 @@ Settings: `--race-logger.auto-record.enabled` (default true), `--race-logger.aut
 JDK 25 and Maven 3.9+:
 ```sh
 mvn clean verify
+node --test src/test/js/dashboard.test.mjs
 java --enable-native-access=ALL-UNNAMED -jar target/race-logger-0.1.0-SNAPSHOT.jar
 ```
 Open http://127.0.0.1:8080/. Linux can start the server and inspect/export files, but native capture is Windows x64 only. Use --server.port=8090 to change the port and --race-logger.recording-directory=/your/path to change storage.
@@ -64,13 +104,30 @@ For the high-resolution run, close the previous server, then:
 .\RaceLogger.exe --race-logger.capture.timer=WINDOWS_HIGH_RES
 ```
 
-Other settings: `--race-logger.capture.poll-interval-micros` (100..10000, default 500), `--race-logger.capture.queue-capacity` (power of two, 2..65536, default 8192), `--race-logger.capture.zero-frame-timeout-seconds` (0..60, default 5; 0 disables the experimental end detection). AUTO on Windows fails visibly if the native timer cannot be opened, rather than silently changing the timing experiment. On Linux, AUTO chooses JAVA_PARK.
+Other settings: `--race-logger.capture.poll-interval-micros` (100..10000, default 500), `--race-logger.capture.queue-capacity` (power of two, 2..65536, default 8192), `--race-logger.capture.zero-frame-timeout-seconds` (0..60, default 5; 0 disables the experimental end detection), and `--race-logger.capture.resume-confirmation-millis` (20..5000, default 300). AUTO on Windows fails visibly if the native timer cannot be opened, rather than silently changing the timing experiment. On Linux, AUTO chooses JAVA_PARK.
 
 The UI and diagnostics JSON expose requested delay, actual wait/read/sample interval/write timings, observed capture rate, estimated source gaps, writer count, queue drops and peak occupancy. Compare the same game settings and similar driving duration. See [validation](docs/VALIDATION.md).
 
 ## API
-GET /api/status, /api/telemetry/live, /api/sessions, /api/sessions/{id}/export.
-POST /api/recording/start, /api/recording/stop and /api/recording/auto/{true|false} require header X-Race-Logger: 1. GET /api/status includes `autoRecording` (enabled, state, message). Capture start/stop are asynchronous; poll status. Disabling automation does not stop capture. The server binds to loopback by default. Keep it local.
+
+| Endpoint | Behavior |
+|---|---|
+| `GET /api/status` | Recording and automatic-detection state, live diagnostics |
+| `GET /api/telemetry/live` | Latest frame during capture |
+| `GET /api/sessions` | UUIDs of finished CSVs |
+| `GET /api/sessions/details` | Readable filenames, dates, sequence, labels and origins, newest first |
+| `GET /api/sessions/{id}/export` | CSV download |
+| `GET /api/sessions/{id}/diagnostics` | Persisted JSON download; 404 for older/missing sidecars |
+| `GET /api/application` | Desktop/debug settings, connected page count and shutdown state |
+| `WS /api/application/presence` | Same-origin page lifetime connection and shutdown notification |
+| `POST /api/recording/auto/{true\|false}` | Enable/pause detection; does not stop current capture |
+| `GET /api/recording/labels`, `POST /api/recording/labels` | Read/apply optional track/car overrides for future recordings |
+| `POST /api/recording/start`, `POST /api/recording/stop` | Manual controls; debug mode only |
+| `POST /api/application/shutdown` | Acknowledge graceful application exit with HTTP 202 |
+
+All POST endpoints require `X-Race-Logger: 1`. Recording commands are rejected once shutdown begins. Active CSV/diagnostics exports return 409 until finalization completes. The server binds to loopback by default; keep it local.
+
+Sidecar schema version 2 includes the recording UUID, automatic/manual trigger, requested/start/end UTC timestamps, termination reason, capture settings and final `RecordingStatus` with packet gaps, queue drops and timing summaries. Its `recordingFile` descriptor adds readable filenames, date, daily sequence and labels with their origins. Version 1 remains readable without that descriptor. Sidecars are published by a same-directory atomic rename. Failure to save metadata marks the run FAILED and pauses automation; the existing CSV stays available. A missing sidecar after a crash is not evidence that the CSV is complete.
 
 ## Limitations
-An initial real-game capture yielded plausible physics values; exact field units, automatic session transitions and the new capture rate remain to be validated. Live values exist during recording only. Recording stops after five seconds without changed packets, one hour, manual stop, or the experimental sustained all-zero frame heuristic after prior active telemetry. The latter is not authoritative session status and can be disabled. No WebSocket, graphics coordinates or advanced analysis yet. See [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and [validation](docs/VALIDATION.md).
+Real-game captures have exercised automatic start and capture near 333 Hz. Exact field units, broader game-version compatibility, edge-case session transitions and the new desktop lifetime still need validation on the target setup. Live values exist during recording only. Recording stops after five seconds without changed packets, one hour, debug manual stop, application exit, or the experimental all-zero heuristic after prior active telemetry. The latter is not authoritative session status and can be disabled. The WebSocket currently manages page lifetime only; graphics coordinates and advanced analysis are not implemented. See [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and [validation](docs/VALIDATION.md).
