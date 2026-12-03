@@ -11,6 +11,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
@@ -75,11 +77,24 @@ class ServerSmokeTest {
                     .buildAsync(address, new WebSocket.Listener() {}).get(3, TimeUnit.SECONDS))
                     .isInstanceOf(ExecutionException.class).cause().isInstanceOf(WebSocketHandshakeException.class)
                     .satisfies(failure -> assertThat(((WebSocketHandshakeException) failure).getResponse().statusCode()).isEqualTo(403));
+            var registered = new CompletableFuture<String>();
             WebSocket socket = client.newWebSocketBuilder().header("Origin", base)
                     .buildAsync(address, new WebSocket.Listener() {
+                        private final StringBuilder message = new StringBuilder();
                         @Override public void onOpen(WebSocket webSocket) { webSocket.request(Long.MAX_VALUE); }
+                        @Override public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+                            message.append(data);
+                            if (last) registered.complete(message.toString());
+                            return CompletableFuture.completedFuture(null);
+                        }
+                        @Override public void onError(WebSocket webSocket, Throwable error) {
+                            registered.completeExceptionally(error);
+                        }
                     }).get(3, TimeUnit.SECONDS);
             try {
+                // HTTP upgrade can complete before the server's connection callback registers the page.
+                // Its initial status message is sent after registration, so use that protocol event.
+                assertThat(registered.get(3, TimeUnit.SECONDS)).contains("\"openPages\":1", "\"shuttingDown\":false");
                 var application = client.send(HttpRequest.newBuilder(URI.create(base + "/api/application")).GET().build(),
                         HttpResponse.BodyHandlers.ofString());
                 assertThat(application.body()).contains("\"openPages\":1", "\"shuttingDown\":false");
