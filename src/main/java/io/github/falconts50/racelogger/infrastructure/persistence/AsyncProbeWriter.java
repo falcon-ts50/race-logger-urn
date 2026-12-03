@@ -12,7 +12,7 @@ import java.util.concurrent.locks.LockSupport;
 
 /** Bounded SPSC output; the collector only offers owned bytes. Encoding and I/O belong to the writer. */
 public final class AsyncProbeWriter implements AutoCloseable {
-    private record Sample(long recordingElapsedNanos, int recordingPacketId,
+    private record Sample(long recordingElapsedNanos, Integer recordingPacketId,
                           long originNanos, ProbeSnapshot snapshot) { }
     private final SpscRingBuffer<Sample> queue;
     private final BufferedWriter output;
@@ -44,7 +44,7 @@ public final class AsyncProbeWriter implements AutoCloseable {
         }
     }
 
-    public void offer(long recordingElapsedNanos, int recordingPacketId,
+    public void offer(long recordingElapsedNanos, Integer recordingPacketId,
                       long originNanos, ProbeSnapshot snapshot) throws IOException {
         checkFailure();
         if (finished) throw new IllegalStateException("Probe writer already finished");
@@ -72,7 +72,7 @@ public final class AsyncProbeWriter implements AutoCloseable {
 
     private void consume() {
         try (output) {
-            output.write("recording_elapsed_ns,recording_packet_id,page,read_start_elapsed_ns,read_end_elapsed_ns,"
+            output.write("recording_elapsed_ns,reference_packet_id,page,read_start_elapsed_ns,read_end_elapsed_ns,"
                     + "candidate_packet_before,candidate_packet_after,packet_stable,byte_count,raw_base64");
             output.newLine();
             while (!finished || !queue.isEmpty()) {
@@ -82,7 +82,7 @@ public final class AsyncProbeWriter implements AutoCloseable {
                     continue;
                 }
                 var snapshot = item.snapshot();
-                output.write(item.recordingElapsedNanos() + "," + Integer.toUnsignedLong(item.recordingPacketId())
+                output.write(item.recordingElapsedNanos() + "," + (item.recordingPacketId() == null ? "" : Integer.toUnsignedString(item.recordingPacketId()))
                         + "," + snapshot.page() + "," + (snapshot.readStartedNanos() - item.originNanos())
                         + "," + (snapshot.readFinishedNanos() - item.originNanos())
                         + "," + Integer.toUnsignedLong(snapshot.packetBefore())

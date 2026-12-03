@@ -43,8 +43,10 @@ Loopback-only Tomcat, Host validation, same-origin WebSockets, frame embedding d
 The optional measurement probe is disabled by default. When enabled, the existing collector
 opens additional bounded physics/graphics views and copies them at a requested 20 ms cadence.
 Owned byte arrays enter a separate 512-slot SPSC queue; its writer performs Base64 serialization
-and disk I/O. Both native views close on the collector thread. Probe shutdown/drain and atomic
-summary publication finish before the primary recording's final diagnostics. A probe failure is
+and disk I/O. Both native views close on the collector thread. Optional startup finishes before
+the shared capture clock begins. Probe sampling continues while physics packets are frozen.
+At stop, the primary CSV flushes before waiting for optional probe drain; probe atomic summary
+publication finishes before the primary recording's final diagnostics. A probe failure is
 visible through its status/report and does not invalidate the main CSV. Duration and snapshot
 limits stop only the probe. Raw prefixes and candidate packet stability are exploratory data,
 not a validated simulator schema. See [probe contract](PROBE-CHANNELS.md).

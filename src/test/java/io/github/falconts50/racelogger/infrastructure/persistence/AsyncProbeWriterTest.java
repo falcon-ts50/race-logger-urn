@@ -36,7 +36,7 @@ class AsyncProbeWriterTest {
         try {
             assertThat(entered.await(3, TimeUnit.SECONDS)).isTrue();
             for (int i = 0; i < 1000; i++)
-                writer.offer(i, i, 100, new ProbeSnapshot("physics", 110, 120, i, i, true, new byte[] {1, 2, 3, 4}));
+                writer.offer(i, i == 1 ? null : i, 100, new ProbeSnapshot("physics", 110, 120, i, i, true, new byte[] {1, 2, 3, 4}));
             assertThat(writer.drops()).isEqualTo(998);
             assertThat(writer.highWater()).isEqualTo(2);
         } finally {
@@ -46,7 +46,8 @@ class AsyncProbeWriterTest {
         assertThat(writer.written()).isEqualTo(2);
         assertThat(writer.written() + writer.drops()).isEqualTo(1000);
         assertThat(text.toString().lines().toList()).hasSize(3);
-        assertThat(text.toString()).contains("0,0,physics,10,20,0,0,true,4,AQIDBA==");
+        assertThat(text.toString()).contains("0,0,physics,10,20,0,0,true,4,AQIDBA==",
+                "1,,physics,10,20,1,1,true,4,AQIDBA==");
     }
 
     @Test

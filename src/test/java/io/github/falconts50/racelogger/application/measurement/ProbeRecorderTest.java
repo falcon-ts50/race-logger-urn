@@ -28,7 +28,7 @@ class ProbeRecorderTest {
         var recorder = new ProbeRecorder(new ProbeSettings(false, 20, 300, 30000),
                 () -> { calls.incrementAndGet(); throw new IOException("Must not open"); },
                 new ProbeRecordingStore(primary));
-        assertThat(recorder.open(UUID.randomUUID(), 100, Instant.EPOCH)).isNull();
+        assertThat(recorder.open(UUID.randomUUID())).isNull();
         assertThat(calls.get()).isZero();
         assertThat(recorder.status().state()).isEqualTo("DISABLED");
         try (var files = Files.list(temp)) { assertThat(files.toList()).isEmpty(); }
@@ -38,7 +38,7 @@ class ProbeRecorderTest {
     void limitsCadenceAndCountClosesOnOwnerThreadAndKeepsPrimaryCsvUntouched() throws Exception {
         var fixture = fixture(new ProbeSettings(true, 20, 10, 2), new FakeSource(false));
         String primaryBefore = Files.readString(fixture.primary.path(fixture.id));
-        try (var session = fixture.recorder.open(fixture.id, 100, Instant.EPOCH)) {
+        try (var session = openProbe(fixture)) {
             assertThat(session).isNotNull();
             session.sample(0, 100);
             session.sample(19_999_999, 101);
@@ -72,7 +72,7 @@ class ProbeRecorderTest {
     @Test
     void durationLimitStopsProbeWhilePrimaryRecordingCanContinue() throws Exception {
         var fixture = fixture(new ProbeSettings(true, 20, 10, 100), new FakeSource(false));
-        try (var session = fixture.recorder.open(fixture.id, 100, Instant.EPOCH)) {
+        try (var session = openProbe(fixture)) {
             session.sample(0, 1);
             session.sample(10_000_000_000L, 2);
             session.sample(11_000_000_000L, 3);
@@ -86,7 +86,7 @@ class ProbeRecorderTest {
     @Test
     void sourceReadFailureIsVisibleAndDoesNotEscapeIntoPrimaryCapture() throws Exception {
         var fixture = fixture(new ProbeSettings(true, 20, 10, 100), new FakeSource(true));
-        try (var session = fixture.recorder.open(fixture.id, 100, Instant.EPOCH)) {
+        try (var session = openProbe(fixture)) {
             assertThatCode(() -> session.sample(0, 1)).doesNotThrowAnyException();
             assertThat(fixture.recorder.status().state()).isEqualTo("FAILED");
         }
@@ -104,7 +104,7 @@ class ProbeRecorderTest {
         try (var ignored = primary.create(id)) { }
         var recorder = new ProbeRecorder(new ProbeSettings(true, 20, 10, 100),
                 () -> { throw new IOException("Synthetic open failure"); }, new ProbeRecordingStore(primary));
-        assertThat(recorder.open(id, 100, Instant.EPOCH)).isNull();
+        assertThat(recorder.open(id)).isNull();
         assertThat(recorder.status().state()).isEqualTo("FAILED");
         assertThat(recorder.status().message()).contains("Synthetic open failure");
         assertThat(primary.exists(id)).isTrue();
@@ -118,11 +118,17 @@ class ProbeRecorderTest {
         Path summary = fixture.primary.path(fixture.id).resolveSibling(
                 fixture.primary.path(fixture.id).getFileName().toString().replace(".csv", "-probe.json"));
         Files.writeString(summary, "unrelated existing report");
-        assertThat(fixture.recorder.open(fixture.id, 100, Instant.EPOCH)).isNull();
+        assertThat(openProbe(fixture)).isNull();
         assertThat(Files.readString(summary)).isEqualTo("unrelated existing report");
         assertThat(fixture.recorder.status().state()).isEqualTo("FAILED");
         assertThat(fixture.source.reads).isZero();
         assertThat(Files.exists(summary.resolveSibling(summary.getFileName().toString().replace(".json", ".csv")))).isFalse();
+    }
+
+    private ProbeRecorder.Session openProbe(Fixture fixture) {
+        var session = fixture.recorder.open(fixture.id);
+        if (session != null) session.begin(100, Instant.EPOCH);
+        return session;
     }
 
     private Fixture fixture(ProbeSettings settings, FakeSource source) throws IOException {

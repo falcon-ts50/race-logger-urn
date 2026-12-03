@@ -49,7 +49,7 @@ CMD-файлы запускают входящий в Windows PowerShell с ра
 
 Каждая папка содержит:
 
-- **process-metrics.csv** — примерно один отсчёт в секунду: CPU и память только запущенного процесса Race Logger, состояние записи, количество кадров, пропуски источника, потери очереди и временные показатели захвата.
+- **process-metrics.csv** — примерно один отсчёт в секунду: CPU и память JVM-процесса Race Logger, состояние записи, количество кадров, пропуски источника, потери очереди и временные показатели захвата.
 - **measurement.json** — профиль, время, пользовательские подписи, PID, число процессоров для нормализации CPU, хеши JAR, сводка измерения и результат завершения процесса.
 - **application.log** — журнал именно этого запуска.
 - **recordings/** — основные CSV и итоговая диагностика записей.
@@ -75,7 +75,7 @@ cpu_machine_percent = cpu_one_core_percent / logical_processors
 - Пики в JSON — максимумы наблюдений с шагом около секунды; краткий пик между наблюдениями может не попасть в них.
 - Первое измерение начинается после готовности сервера. Старт JVM и финальное закрытие файлов не входят в среднее CPU.
 - Запрос статуса выполняется раз в секунду в обоих профилях. При задержке запроса накопившиеся отсчёты не выполняются всплеском.
-- CPU и память Chrome, PowerShell-измерителя и игры не включены. Время кадра игры этим сценарием не измеряется.
+- Измеряется JVM-процесс Race Logger. Ожидающий родительский launcher, Chrome, PowerShell-измеритель и игра в эти показатели не входят. Время кадра игры этим сценарием не измеряется.
 
 Для оценки активного захвата выбирай строки, у которых **recording_state** и **previous_recording_state** равны RECORDING. Строки ожидания и переходов полезны отдельно. Колонки счётчиков относятся к записи с указанным recording_id; их нельзя складывать как независимые события.
 
@@ -104,7 +104,7 @@ GameBuild — подпись пользователя, а не автомати�
 
 Run Measure-Baseline.cmd, complete a control run, close the application, then run Measure-Channels.cmd under comparable conditions. Both use the same packaged executable and 1 Hz process sampler. Channels adds the explicitly experimental 50 Hz shared-memory probe. Results are saved in separate timestamped folders under the user's RaceLogger/measurements directory.
 
-The harness verifies that the HTTP server PID matches its launched process before enabling recording or requesting graceful shutdown. It refuses an occupied port and never kills the recorder. Browser/game resource use and real-game telemetry correctness are outside this harness's measurements.
+The HTTP PID must belong to the launched executable itself or to its OS-verified direct jpackage child. Process IDs, executable path and creation time establish ownership before any mutation. It refuses an occupied port and never kills the recorder. Browser/game resource use and real-game telemetry correctness are outside this harness's measurements.
 
 ## Developer checks
 

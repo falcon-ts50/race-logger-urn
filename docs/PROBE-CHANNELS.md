@@ -23,7 +23,11 @@ Each page has its own monotonic read-start and read-finish timestamps. The CSV s
 these as nanoseconds relative to the primary recording's monotonic start. They are
 not Unix timestamps; the probe JSON provides the adjacent UTC start anchor. Do not
 equate physics and graphics packet IDs to align the pages.
-The two pages are sampled sequentially and are not an atomic pair.
+The two pages are sampled sequentially and are not an atomic pair. The nullable
+reference_packet_id is only the latest consistent primary-prefix observation at
+that poll; it does not imply a matching newly written primary CSV row. Raw probing
+continues at its bounded cadence when physics is frozen but graphics still changes,
+until the main recorder's normal session/stale boundary.
 
 The first four bytes are interpreted only as a **candidate little-endian packet
 counter**. A snapshot is marked packet-stable when the value before the copy, the

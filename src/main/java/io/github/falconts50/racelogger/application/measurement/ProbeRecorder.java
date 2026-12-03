@@ -33,14 +33,14 @@ public final class ProbeRecorder {
     public Status status() { return settings.enabled() ? latest : Status.idle("DISABLED"); }
 
     /** Null is the disabled/failure path: no per-frame probe work is then required. */
-    public Session open(UUID id, long originNanos, Instant recordingStartedAt) {
+    public Session open(UUID id) {
         if (!settings.enabled()) return null;
         ProbeRecordingStore.Output output = null;
         ProbeSource source = null;
         try {
             output = store.create(id);
             source = sources.open();
-            var session = new Session(id, originNanos, recordingStartedAt, output, source);
+            var session = new Session(id, output, source);
             if (session.pages.stream().noneMatch(ProbePage::available))
                 session.stopSampling("UNAVAILABLE", "No candidate page could be mapped; see page errors");
             session.publish();
@@ -56,7 +56,7 @@ public final class ProbeRecorder {
             latest = new Status(id.toString(), "FAILED", 0, output == null ? 0 : output.writer().written(),
                     0, 0, 0, detail(failure), output == null ? null : output.csv().getFileName().toString());
             if (output != null) {
-                try { store.finish(output, report(id, recordingStartedAt, output, List.of(), latest)); }
+                try { store.finish(output, report(id, null, output, List.of(), latest)); }
                 catch (IOException | RuntimeException | LinkageError cleanup) {
                     latest = new Status(id.toString(), "FAILED", 0, output.writer().written(), 0, 0, 0,
                             detail(failure) + "; summary: " + detail(cleanup), output.csv().getFileName().toString());
@@ -80,28 +80,37 @@ public final class ProbeRecorder {
     /** Created, sampled and closed exclusively by the primary collector, including native resources. */
     public final class Session implements AutoCloseable {
         private final UUID id;
-        private final long originNanos;
-        private final Instant startedAt;
+        private long originNanos;
+        private Instant startedAt;
         private final ProbeRecordingStore.Output output;
         private final ProbeSource source;
         private final List<ProbePage> pages;
-        private boolean sampling = true, closed;
+        private boolean sampling = true, begun, closed;
         private long nextReadNanos, observed, unstable;
-        private String state = "RECORDING";
+        private String state = "PREPARING";
         private String message = "Exploratory raw prefixes; offsets, units and packet semantics unvalidated";
 
-        private Session(UUID id, long originNanos, Instant startedAt,
-                        ProbeRecordingStore.Output output, ProbeSource source) {
+        private Session(UUID id, ProbeRecordingStore.Output output, ProbeSource source) {
             this.id = id;
-            this.originNanos = originNanos;
-            this.startedAt = startedAt;
             this.output = output;
             this.source = source;
             this.pages = List.copyOf(source.pages());
         }
 
-        public void sample(long recordingElapsedNanos, int recordingPacketId) {
-            if (!sampling || recordingElapsedNanos < nextReadNanos) return;
+        /** Establish the shared clock only after all optional startup work has finished. */
+        public void begin(long originNanos, Instant recordingStartedAt) {
+            if (begun || closed) throw new IllegalStateException("Probe clock already initialized or closed");
+            this.originNanos = originNanos;
+            this.startedAt = java.util.Objects.requireNonNull(recordingStartedAt);
+            begun = true;
+            if (state.equals("PREPARING")) state = "RECORDING";
+            publish();
+        }
+
+        public void sample(long recordingElapsedNanos, Integer recordingPacketId) {
+            if (!sampling) return;
+            if (!begun) throw new IllegalStateException("Probe clock is not initialized");
+            if (recordingElapsedNanos < nextReadNanos) return;
             if (recordingElapsedNanos >= settings.maxSeconds() * 1_000_000_000L) {
                 stopSampling("LIMIT_REACHED", "Probe duration limit reached; primary recording continues");
                 publish();
@@ -146,14 +155,24 @@ public final class ProbeRecorder {
 
         private void publish() { latest = snapshot(); }
 
+        /** Stop native sampling before primary CSV drain, without waiting for diagnostic disk I/O. */
+        public void finishCapture() {
+            stopSampling("DRAINING", "Finishing diagnostic output");
+            publish();
+        }
+
         @Override public void close() {
             if (closed) return;
             closed = true;
-            stopSampling("COMPLETED", "Raw probe closed; interpret only after channel validation");
+            finishCapture();
             try { output.writer().close(); }
             catch (IOException | RuntimeException | LinkageError failure) {
                 state = "FAILED";
                 message += "; output: " + detail(failure);
+            }
+            if (state.equals("DRAINING")) {
+                state = "COMPLETED";
+                message = "Raw probe closed; interpret only after channel validation";
             }
             Status finalStatus = snapshot();
             latest = new Status(id.toString(), "FINALIZING", finalStatus.observed(), finalStatus.written(),

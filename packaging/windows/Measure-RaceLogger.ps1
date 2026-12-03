@@ -57,6 +57,48 @@ function Assert-MeasurementIdentity($Identity, [int] $ExpectedProcessId, [bool] 
     }
 }
 
+function Assert-MeasurementChildEvidence($Candidate, [int] $ExpectedProcessId,
+                                         [int] $LauncherProcessId, [string] $ExpectedExecutable,
+                                         [DateTime] $LauncherStartedUtc) {
+    if ($null -eq $Candidate -or [long] (Get-MeasurementProperty $Candidate 'ProcessId') -ne $ExpectedProcessId -or
+        [long] (Get-MeasurementProperty $Candidate 'ParentProcessId') -ne $LauncherProcessId) {
+        throw 'HTTP server process is not a direct child of the launched application.'
+    }
+    $path = Get-MeasurementProperty $Candidate 'ExecutablePath'
+    $created = Get-MeasurementProperty $Candidate 'CreationDate'
+    if ([string]::IsNullOrWhiteSpace($path) -or $null -eq $created -or
+        ![string]::Equals([IO.Path]::GetFullPath($path), [IO.Path]::GetFullPath($ExpectedExecutable),
+                         [StringComparison]::OrdinalIgnoreCase) -or
+        ([DateTime] $created).ToUniversalTime() -lt $LauncherStartedUtc.ToUniversalTime()) {
+        throw 'The child process executable or creation time does not match this launch.'
+    }
+}
+
+function Resolve-MeasurementProcess($Identity, [Diagnostics.Process] $Launcher, [string] $Executable) {
+    $observed = Get-MeasurementProperty $Identity 'processId'
+    if ($null -eq $observed -or [long] $observed -le 0 -or [long] $observed -gt [int]::MaxValue) {
+        throw 'HTTP server returned an invalid process identity.'
+    }
+    if ($Launcher.HasExited) { throw 'The original launcher exited before its server identity was verified.' }
+    $runtimeId = [int] $observed
+    if ($runtimeId -eq $Launcher.Id) { return $Launcher }
+
+    # The Windows jpackage launcher may relaunch its executable as a JVM child and wait for it.
+    # Prove direct ownership from the OS; a matching name or HTTP-reported PID alone is insufficient.
+    $candidate = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $runtimeId" -ErrorAction Stop
+    Assert-MeasurementChildEvidence $candidate $runtimeId $Launcher.Id $Executable ($Launcher.StartTime.ToUniversalTime())
+    $runtime = [Diagnostics.Process]::GetProcessById($runtimeId)
+    try {
+        $runtime.Handle | Out-Null
+        $runtime.Refresh()
+        if ($runtime.HasExited -or
+            [Math]::Abs(($runtime.StartTime.ToUniversalTime() - ([DateTime] $candidate.CreationDate).ToUniversalTime()).TotalMilliseconds) -gt 1) {
+            throw 'The child process changed while its ownership was being verified.'
+        }
+        return $runtime
+    } catch { $runtime.Dispose(); throw }
+}
+
 # Dot-sourcing loads pure helpers for the test script without starting an application.
 if ($MyInvocation.InvocationName -eq '.') { return }
 
@@ -116,7 +158,10 @@ function Invoke-MeasurementApi([string] $Path, [string] $Method = 'GET', $Body =
 $packageJars = @(Get-ChildItem -LiteralPath (Join-Path $imageRoot 'app') -Filter '*.jar' -File |
     ForEach-Object { [pscustomobject] @{ name = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } })
 $loggerProcess = $null
+$launcherProcess = $null
 $writer = $null
+$metricsStream = $null
+$cleanupErrors = [Collections.Generic.List[string]]::new()
 $identityVerified = $false
 $identity = $null
 $shutdownRequested = $false
@@ -134,6 +179,8 @@ $lastStatus = $null
 $measurementClock = [Diagnostics.Stopwatch]::new()
 $processExitCode = $null
 $processIdForSummary = $null
+$launcherIdForSummary = $null
+$launcherExitCode = $null
 
 try {
     $arguments = @(
@@ -146,7 +193,9 @@ try {
         ('"--race-logger.recording-directory={0}"' -f $recordingDirectory),
         ('"--logging.file.name={0}"' -f $logPath)
     )
-    $loggerProcess = Start-Process -FilePath $mainExe -ArgumentList $arguments -PassThru
+    $launcherProcess = Start-Process -FilePath $mainExe -ArgumentList $arguments -PassThru
+    $loggerProcess = $launcherProcess
+    $launcherIdForSummary = $launcherProcess.Id
     $processIdForSummary = $loggerProcess.Id
     $startupClock = [Diagnostics.Stopwatch]::StartNew()
     $identity = $null
@@ -156,7 +205,13 @@ try {
             Start-Sleep -Milliseconds 200
             continue
         }
-        Assert-MeasurementIdentity $identity $loggerProcess.Id $probeEnabled
+        $resolvedProcess = Resolve-MeasurementProcess $identity $launcherProcess $mainExe
+        try { Assert-MeasurementIdentity $identity $resolvedProcess.Id $probeEnabled } catch {
+            if (![object]::ReferenceEquals($resolvedProcess, $launcherProcess)) { $resolvedProcess.Dispose() }
+            throw
+        }
+        $loggerProcess = $resolvedProcess
+        $processIdForSummary = $loggerProcess.Id
         $identityVerified = $true
         break
     }
@@ -166,8 +221,8 @@ try {
     }
     if (!$NoAutoRecording) { Invoke-MeasurementApi '/api/recording/auto/true' 'POST' | Out-Null }
 
-    $stream = [IO.File]::Open($metricsPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
-    $writer = [IO.StreamWriter]::new($stream, $utf8)
+    $metricsStream = [IO.File]::Open($metricsPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+    $writer = [IO.StreamWriter]::new($metricsStream, $utf8)
     $writer.AutoFlush = $true
     $columns = @('timestamp_utc', 'elapsed_s', 'process_id', 'cpu_one_core_percent', 'cpu_machine_percent',
                  'working_set_bytes', 'private_bytes', 'previous_recording_state', 'recording_state', 'recording_id',
@@ -248,28 +303,68 @@ try {
 } catch {
     $failure = $_
     $stopReason = 'error'
+    Write-Warning ("Measurement failed: " + $failure.Exception.Message)
 } finally {
     $measurementClock.Stop()
-    if ($null -ne $writer) { $writer.Dispose() }
-    if ($null -ne $loggerProcess) {
-        $loggerProcess.Refresh()
-        if (!$loggerProcess.HasExited -and $identityVerified) {
-            try {
-                # Revalidate ownership before sending a mutation to the local port.
-                $identity = Invoke-MeasurementApi '/api/measurement'
-                Assert-MeasurementIdentity $identity $loggerProcess.Id $probeEnabled
-                Invoke-MeasurementApi '/api/application/shutdown' 'POST' | Out-Null
-                $shutdownRequested = $true
-            } catch { Write-Warning 'Could not request application shutdown. Close its dashboard or use Exit application.' }
-        }
-        if (!$loggerProcess.HasExited -and $shutdownRequested) {
-            if (!$loggerProcess.WaitForExit(45000)) {
-                Write-Warning 'The application is still finishing its files. It was not killed; let it finish or inspect its log.'
-            }
-        }
-        $shutdownCompleted = $loggerProcess.HasExited
-        if ($shutdownCompleted) { $processExitCode = $loggerProcess.ExitCode }
+    try { if ($null -ne $writer) { $writer.Dispose() } } catch {
+        $cleanupErrors.Add('metrics writer: ' + $_.Exception.Message)
+        Write-Warning $cleanupErrors[$cleanupErrors.Count - 1]
     }
+    try { if ($null -ne $metricsStream) { $metricsStream.Dispose() } } catch {
+        $cleanupErrors.Add('metrics stream: ' + $_.Exception.Message)
+        Write-Warning $cleanupErrors[$cleanupErrors.Count - 1]
+    }
+    if ($null -ne $loggerProcess) {
+        try {
+            $loggerProcess.Refresh()
+            if (!$loggerProcess.HasExited -and $identityVerified) {
+                try {
+                    # Revalidate ownership before sending a mutation to the local port.
+                    $identity = Invoke-MeasurementApi '/api/measurement'
+                    Assert-MeasurementIdentity $identity $loggerProcess.Id $probeEnabled
+                    Invoke-MeasurementApi '/api/application/shutdown' 'POST' | Out-Null
+                    $shutdownRequested = $true
+                } catch {
+                    $cleanupErrors.Add('shutdown request: ' + $_.Exception.Message)
+                    Write-Warning 'Could not request application shutdown. Close its dashboard or use Exit application.'
+                }
+            }
+            if (!$loggerProcess.HasExited -and $shutdownRequested) {
+                if (!$loggerProcess.WaitForExit(45000)) {
+                    $cleanupErrors.Add('Application did not finish within 45 seconds; it was not killed.')
+                    Write-Warning 'The application is still finishing its files. It was not killed; let it finish or inspect its log.'
+                }
+            }
+            $shutdownCompleted = $loggerProcess.HasExited
+            if ($shutdownCompleted) { $processExitCode = $loggerProcess.ExitCode }
+        } catch {
+            $cleanupErrors.Add('application completion: ' + $_.Exception.Message)
+            Write-Warning $cleanupErrors[$cleanupErrors.Count - 1]
+        }
+    }
+    if ($null -ne $launcherProcess) {
+        try {
+            if ($shutdownCompleted -and !$launcherProcess.HasExited) { $launcherProcess.WaitForExit(5000) | Out-Null }
+            if ($launcherProcess.HasExited) { $launcherExitCode = $launcherProcess.ExitCode }
+            else {
+                $shutdownCompleted = $false
+                if ($identityVerified) { $cleanupErrors.Add('The launch-parent process has not exited.') }
+            }
+        } catch {
+            $cleanupErrors.Add('launcher completion: ' + $_.Exception.Message)
+            Write-Warning $cleanupErrors[$cleanupErrors.Count - 1]
+        }
+    }
+    # Release handles even if metric flush, HTTP shutdown or the summary write fails.
+    try { $http.Dispose() } catch { $cleanupErrors.Add('HTTP disposal: ' + $_.Exception.Message) }
+    try { if ($null -ne $loggerProcess) { $loggerProcess.Dispose() } } catch {
+        $cleanupErrors.Add('JVM process handle: ' + $_.Exception.Message)
+    }
+    try {
+        if ($null -ne $launcherProcess -and ![object]::ReferenceEquals($loggerProcess, $launcherProcess)) { $launcherProcess.Dispose() }
+    } catch { $cleanupErrors.Add('launcher process handle: ' + $_.Exception.Message) }
+    if ($cleanupErrors.Count -gt 0) { $stopReason = 'error' }
+
     $meanCpu = Get-MeasurementCpu 0 $cpuSecondsTotal $wallSecondsTotal $logicalProcessors
     $summary = [ordered] @{
         schemaVersion = 1
@@ -282,9 +377,11 @@ try {
         requestedSeconds = $DurationSeconds
         stopReason = $stopReason
         processId = $processIdForSummary
+        launcherProcessId = $launcherIdForSummary
+        launcherExitCode = $launcherExitCode
         identityVerified = $identityVerified
         logicalProcessorsForNormalization = $logicalProcessors
-        cpuScope = 'RaceLogger process only; browser and game excluded'
+        cpuScope = 'Verified RaceLogger JVM process only; waiting launcher, browser and game excluded'
         cpuOneCoreDefinition = '100 * process CPU seconds / monotonic wall seconds; may exceed 100'
         cpuMachineDefinition = 'cpuOneCorePercent / logicalProcessorsForNormalization'
         meanCpuOneCorePercent = $(if ($null -ne $meanCpu) { $meanCpu.OneCorePercent } else { $null })
@@ -304,11 +401,16 @@ try {
         shutdownCompleted = $shutdownCompleted
         processExitCode = $processExitCode
         error = $(if ($null -ne $failure) { $failure.Exception.Message } else { $null })
+        cleanupErrors = $cleanupErrors.ToArray()
         lastObservedStatus = $lastStatus
     }
-    [IO.File]::WriteAllText($summaryPath, ($summary | ConvertTo-Json -Depth 15), $utf8)
-    $http.Dispose()
-    if ($null -ne $loggerProcess) { $loggerProcess.Dispose() }
-    Write-Host "Measurement saved: $runDirectory"
+    try {
+        [IO.File]::WriteAllText($summaryPath, ($summary | ConvertTo-Json -Depth 15), $utf8)
+        Write-Host "Measurement saved: $runDirectory"
+    } catch {
+        $cleanupErrors.Add('summary write: ' + $_.Exception.Message)
+        Write-Warning ("Could not save measurement.json in " + $runDirectory + ': ' + $_.Exception.Message)
+    }
 }
 if ($null -ne $failure) { throw $failure }
+if ($cleanupErrors.Count -gt 0) { throw ('Measurement cleanup failed: ' + ($cleanupErrors -join '; ')) }

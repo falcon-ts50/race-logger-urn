@@ -34,6 +34,16 @@ Assert-Throws { Assert-MeasurementIdentity ([pscustomobject] @{ processId = 124;
 Assert-Throws { Assert-MeasurementIdentity ([pscustomobject] @{ processId = 123; probeEnabled = $true }) 123 $false } 'Wrong mode was accepted'
 Assert-Throws { Assert-MeasurementIdentity ([pscustomobject] @{ processId = 123; probeEnabled = 'false' }) 123 $false } 'String mode was accepted'
 Assert-Throws { Assert-MeasurementIdentity ([pscustomobject] @{}) 123 $false } 'Missing identity was accepted'
+$launchTime = [DateTime]::SpecifyKind([DateTime] '2026-12-03T10:00:00', [DateTimeKind]::Utc)
+$childEvidence = [pscustomobject] @{
+    ProcessId = 124; ParentProcessId = 123; ExecutablePath = 'C:\Race Logger\RaceLogger.exe'
+    CreationDate = $launchTime.AddSeconds(1)
+}
+Assert-MeasurementChildEvidence $childEvidence 124 123 'C:\Race Logger\RaceLogger.exe' $launchTime
+Assert-Throws { Assert-MeasurementChildEvidence $childEvidence 125 123 'C:\Race Logger\RaceLogger.exe' $launchTime } 'Wrong child PID was accepted'
+Assert-Throws { Assert-MeasurementChildEvidence $childEvidence 124 999 'C:\Race Logger\RaceLogger.exe' $launchTime } 'Unrelated parent was accepted'
+Assert-Throws { Assert-MeasurementChildEvidence $childEvidence 124 123 'C:\Other\RaceLogger.exe' $launchTime } 'Wrong executable was accepted'
+Assert-Throws { Assert-MeasurementChildEvidence $childEvidence 124 123 'C:\Race Logger\RaceLogger.exe' $launchTime.AddSeconds(2) } 'Process predating this launch was accepted'
 Write-Output 'Measurement helper checks passed.'
 if ($UnitOnly) { return }
 
@@ -41,6 +51,7 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Packag
 $imageRoot = (Resolve-Path -LiteralPath $ImagePath).Path
 $smokeRoot = Join-Path ([IO.Path]::GetTempPath()) ('Race Logger measurement ' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($smokeRoot) | Out-Null
+$smokeSucceeded = $false
 try {
     foreach ($profile in @('Baseline', 'Channels')) {
         $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
@@ -56,6 +67,8 @@ try {
         Assert-Equal $summary.probeEnabled ($profile -eq 'Channels') 'Configured probe profile'
         Assert-Equal $summary.shutdownCompleted $true 'Graceful harness shutdown'
         Assert-Equal $summary.processExitCode 0 'Application exit code'
+        Assert-Equal $summary.launcherExitCode 0 'Launcher exit code'
+        if (@($summary.cleanupErrors).Count -ne 0) { throw 'Measurement cleanup reported errors' }
         if ($rows.Count -lt 1 -or $summary.sampleCount -ne $rows.Count) { throw 'Missing or inconsistent process samples' }
         if ($summary.statusRequestFailures -ne 0) { throw 'Status polling failed in package smoke test' }
         if ($summary.sampledPeakWorkingSetBytes -le 0 -or $summary.sampledPeakPrivateBytes -le 0) { throw 'No memory measurements' }
@@ -73,5 +86,26 @@ try {
         $occupiedPort = $occupied.LocalEndpoint.Port
         Assert-Throws { & $scriptPath -Mode Baseline -ImagePath $imageRoot -DurationSeconds 4 -Port $occupiedPort -OutputRoot $smokeRoot -NoBrowser -NoAutoRecording } 'Occupied port must not attach to an existing server'
     } finally { $occupied.Stop() }
+    $smokeSucceeded = $true
     Write-Output 'Windows measurement smoke passed: both profiles, process identity, streamed CSV, package hashes, graceful exit, occupied-port refusal. No real game integration was exercised.'
-} finally { Remove-Item -LiteralPath $smokeRoot -Recurse -Force }
+} catch {
+    $originalFailure = $_
+    Write-Host ('Measurement smoke failed: ' + $originalFailure.Exception.ToString())
+    try {
+        Get-ChildItem -LiteralPath $smokeRoot -Filter 'measurement.json' -Recurse -File | ForEach-Object {
+            Write-Host $_.FullName
+            Get-Content -LiteralPath $_.FullName -Raw | Write-Host
+        }
+        Get-ChildItem -LiteralPath $smokeRoot -Filter 'application.log' -Recurse -File | ForEach-Object {
+            Write-Host $_.FullName
+            Get-Content -LiteralPath $_.FullName -Tail 80 | Write-Host
+        }
+    } catch { Write-Warning ('Could not read all measurement failure details: ' + $_.Exception.Message) }
+    throw $originalFailure
+} finally {
+    if ($smokeSucceeded) {
+        try { Remove-Item -LiteralPath $smokeRoot -Recurse -Force } catch {
+            Write-Warning ('Could not delete the completed smoke folder: ' + $_.Exception.Message)
+        }
+    } else { Write-Warning ("Failure artifacts retained in " + $smokeRoot) }
+}
