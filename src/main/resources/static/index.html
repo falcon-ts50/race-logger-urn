@@ -22,6 +22,7 @@ body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([h
 <script src="/locale-messages.js" defer></script>
 <script src="/locale.js" defer></script>
 <script src="/load-map.js" defer></script>
+<script src="/pedal-chart.js" defer></script>
 <script src="/analysis.js" defer></script>
 <script src="/dashboard.js" defer></script>
 </head>
@@ -83,44 +84,47 @@ body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([h
                     <button id="detailRetry" type="button" data-ui>Reload detailed path</button></div>
             </div>
         </section>
-        <section class="analysis-card tyres-card" aria-labelledby="tyresTitle">
-            <div class="card-heading"><h3 id="tyresTitle" data-ui>Tyres</h3>
-                <span class="steering-readout"><span data-ui>Steering input</span> <b id="analysisSteer">—</b></span></div>
-            <div class="tyre-grid">
-                    <div class="tyre-reading fl"><span class="wheel-label" data-ui>Front left</span>
-                        <span class="tyre-temp"><strong id="temp-fl">—</strong> °C</span>
-                        <span class="tyre-pressure"><i class="pressure-bar" id="bar-fl" aria-hidden="true"></i><strong id="pressure-fl">—</strong> psi</span></div>
-                    <div class="tyre-reading fr"><span class="wheel-label" data-ui>Front right</span>
-                        <span class="tyre-temp"><strong id="temp-fr">—</strong> °C</span>
-                        <span class="tyre-pressure"><i class="pressure-bar" id="bar-fr" aria-hidden="true"></i><strong id="pressure-fr">—</strong> psi</span></div>
-                    <div class="tyre-reading rl"><span class="wheel-label" data-ui>Rear left</span>
-                        <span class="tyre-temp"><strong id="temp-rl">—</strong> °C</span>
-                        <span class="tyre-pressure"><i class="pressure-bar" id="bar-rl" aria-hidden="true"></i><strong id="pressure-rl">—</strong> psi</span></div>
-                    <div class="tyre-reading rr"><span class="wheel-label" data-ui>Rear right</span>
-                        <span class="tyre-temp"><strong id="temp-rr">—</strong> °C</span>
-                        <span class="tyre-pressure"><i class="pressure-bar" id="bar-rr" aria-hidden="true"></i><strong id="pressure-rr">—</strong> psi</span></div>
-                <div class="chassis" aria-hidden="true">
-                    <i class="axle front"></i><i class="axle rear"></i><i class="shell"></i>
-                    <i class="tyre fl" id="wheel-fl"></i><i class="tyre fr" id="wheel-fr"></i>
-                    <i class="tyre rl" id="wheel-rl"></i><i class="tyre rr" id="wheel-rr"></i>
+        <div class="controls-column">
+            <section class="analysis-card tyres-card" aria-labelledby="tyresTitle">
+                <div class="card-heading"><h3 id="tyresTitle" data-ui>Tyres</h3>
+                    <span class="steering-readout"><span data-ui>Steering input</span> <b id="analysisSteer">—</b></span></div>
+                <div class="tyre-grid">
+                        <div class="tyre-reading fl"><span class="wheel-label" data-ui>Front left</span>
+                            <span class="tyre-temp"><strong id="temp-fl">—</strong> °C</span>
+                            <span class="tyre-pressure"><i class="pressure-bar" id="bar-fl" aria-hidden="true"></i><strong id="pressure-fl">—</strong> psi</span></div>
+                        <div class="tyre-reading fr"><span class="wheel-label" data-ui>Front right</span>
+                            <span class="tyre-temp"><strong id="temp-fr">—</strong> °C</span>
+                            <span class="tyre-pressure"><i class="pressure-bar" id="bar-fr" aria-hidden="true"></i><strong id="pressure-fr">—</strong> psi</span></div>
+                        <div class="tyre-reading rl"><span class="wheel-label" data-ui>Rear left</span>
+                            <span class="tyre-temp"><strong id="temp-rl">—</strong> °C</span>
+                            <span class="tyre-pressure"><i class="pressure-bar" id="bar-rl" aria-hidden="true"></i><strong id="pressure-rl">—</strong> psi</span></div>
+                        <div class="tyre-reading rr"><span class="wheel-label" data-ui>Rear right</span>
+                            <span class="tyre-temp"><strong id="temp-rr">—</strong> °C</span>
+                            <span class="tyre-pressure"><i class="pressure-bar" id="bar-rr" aria-hidden="true"></i><strong id="pressure-rr">—</strong> psi</span></div>
+                    <div class="chassis" aria-hidden="true">
+                        <i class="axle front"></i><i class="axle rear"></i><i class="shell"></i>
+                        <i class="tyre fl" id="wheel-fl"></i><i class="tyre fr" id="wheel-fr"></i>
+                        <i class="tyre rl" id="wheel-rl"></i><i class="tyre rr" id="wheel-rr"></i>
+                    </div>
                 </div>
-            </div>
-            <p id="tyreHelp" class="analysis-note" data-ui>Tyre colour shows temperature. Blue bars show pressure. Both use this run’s range. Units and wheel order are provisional.</p>
-        </section>
-        <section class="analysis-card pedals-card" aria-labelledby="signalsTitle">
-            <div class="card-heading"><h3 id="signalsTitle" data-ui>Pedals</h3>
-                <div class="pedal-values">
-                    <span class="gas-value"><i></i><span data-ui>Throttle</span> <b id="analysisGas">—</b>%</span>
-                    <span class="brake-value"><i></i><span data-ui>Brake</span> <b id="analysisBrake">—</b>%</span>
+                <p id="tyreHelp" class="analysis-note" data-ui>Tyre colour shows temperature. Blue bars show pressure. Both use this run’s range. Units and wheel order are provisional.</p>
+            </section>
+            <section class="analysis-card pedals-card" aria-labelledby="signalsTitle">
+                <div class="card-heading"><h3 id="signalsTitle" data-ui>Pedals</h3>
+                    <div class="pedal-values">
+                        <span class="gas-value"><i></i><span data-ui>Throttle</span> <b id="analysisGas">—</b>%</span>
+                        <span class="brake-value"><i></i><span data-ui>Brake</span> <b id="analysisBrake">—</b>%</span>
+                    </div>
                 </div>
-            </div>
-            <div class="plot-frame pedal-frame">
-                <canvas id="signalsPlot" data-ui-aria-label aria-label="Throttle and brake over recording time"></canvas>
-                <span id="signalsCursor" class="chart-marker" hidden></span>
-                <i id="gasCursor" class="pedal-dot" aria-hidden="true" hidden></i>
-                <i id="brakeCursor" class="pedal-dot" aria-hidden="true" hidden></i>
-            </div>
-        </section>
+                <div class="plot-frame pedal-frame">
+                    <canvas id="signalsPlot" data-ui-aria-label aria-label="Throttle and brake over recording time"></canvas>
+                    <span id="signalsCursor" class="chart-marker" hidden></span>
+                    <i id="gasCursor" class="pedal-dot" aria-hidden="true" hidden></i>
+                    <i id="brakeCursor" class="pedal-dot" aria-hidden="true" hidden></i>
+                </div>
+                <span id="pedalNotice" role="status" hidden></span>
+            </section>
+        </div>
         <aside class="instrument-rail" data-ui-aria-label aria-label="Vehicle instruments">
             <section class="analysis-card speed-card" aria-labelledby="speedTitle">
                 <h3 id="speedTitle" data-ui>Speed</h3>

@@ -289,6 +289,71 @@ class RallyAnalysisReaderTest {
                 .isInstanceOf(CancellationException.class);
     }
 
+    @Test
+    void pedalDetailSeeksToOriginalSamplesWithTheirNeighborsAndGlobalSegments() throws Exception {
+        var csv = temp.resolve("pedals.csv");
+        try (var out = Files.newBufferedWriter(csv)) {
+            out.write(HEADER);
+            for (int i = 0; i < 45_000; i++) {
+                long time = i * 1_000_000L + (i >= 30_000 ? 2_000_000_000L : 0);
+                double brake = (i % 300) / 300.0;
+                out.write(time + ",1,0.6," + brake + ",0,0,0,0,35\n");
+            }
+        }
+        var reader = new RallyAnalysisReader();
+        var overviewChecks = new AtomicInteger();
+        var overview = reader.overview(csv, null, () -> { overviewChecks.incrementAndGet(); return false; });
+        var seekChecks = new AtomicInteger();
+        var detail = reader.pedals(csv, 39.9985, 40.0085, () -> { seekChecks.incrementAndGet(); return false; });
+        assertThat(detail.fromSeconds()).isEqualTo(39.9985);
+        assertThat(detail.toSeconds()).isEqualTo(40.0085);
+        assertThat(detail.reduced()).isFalse();
+        assertThat(detail.samples()).hasSize(12);
+        for (int i = 0; i < 12; i++) {
+            int n = 37998 + i;
+            assertThat(detail.samples().get(i)).containsExactly((n + 2000) / 1000.0, 35, .6, n % 300 / 300.0, 1, 0);
+        }
+        assertThat(overview.samples().stream().filter(p -> p[0] >= 39.998 && p[0] <= 40.009).count()).isLessThan(12);
+        assertThat(seekChecks.get()).isLessThan(overviewChecks.get() / 5);
+        // A window inside a primary outage returns the two real observations in distinct segments.
+        var gap = reader.pedals(csv, 30.5, 31.5, () -> false).samples();
+        assertThat(gap).hasSize(2);
+        assertThat(gap.getFirst()[0]).isEqualTo(29.999);
+        assertThat(gap.getFirst()[4]).isZero();
+        assertThat(gap.getLast()[0]).isEqualTo(32.0);
+        assertThat(gap.getLast()[4]).isEqualTo(1);
+        var checks = new AtomicInteger();
+        assertThatThrownBy(() -> reader.pedals(csv, 14, 28, () -> checks.incrementAndGet() == 3))
+                .isInstanceOf(CancellationException.class);
+    }
+
+    @Test
+    void longPedalWindowsKeepExtremaAndRejectStaleIndexesWithoutASidecar() throws Exception {
+        var csv = temp.resolve("stationary.csv");
+        try (var out = Files.newBufferedWriter(csv)) {
+            out.write(HEADER);
+            for (int i = 0; i < 30_000; i++) {
+                out.write(i * 1_000_000L + ",1," + (i == 9527 ? .9 : 0) + "," + (i == 12271 ? .8 : 0) + ",0,1,0,,0\n");
+            }
+        }
+        var reader = new RallyAnalysisReader();
+        var detail = reader.pedals(csv, 2.001, 24.999, () -> false);
+        assertThat(detail.reduced()).isTrue();
+        assertThat(detail.samples()).hasSizeLessThanOrEqualTo(10 * RallyAnalysisReader.CHART_BUCKETS + 2);
+        assertThat(detail.samples()).anyMatch(row -> row[0] == 9.527 && row[2] == .9);
+        assertThat(detail.samples()).anyMatch(row -> row[0] == 12.271 && row[3] == .8);
+        assertThat(detail.samples().getFirst()[0]).isEqualTo(2);
+        assertThat(detail.samples().getLast()[0]).isEqualTo(25);
+        assertThat(reader.pedals(csv, 27, 27, () -> false).samples()).hasSize(3);
+
+        var checks = new AtomicInteger();
+        assertThat(reader.pedals(csv, 0, 31, () -> { checks.incrementAndGet(); return false; }).reduced()).isTrue();
+        assertThat(checks.get()).isLessThan(4); // whole-recording overview already holds this envelope
+        Files.writeString(csv, "31000000000,2,.5,.3,0,1,0,,45", java.nio.file.StandardOpenOption.APPEND);
+        var updated = reader.pedals(csv, 31, 31, () -> false).samples();
+        assertThat(updated.getLast()).containsExactly(31, 45, .5, .3, 1);
+    }
+
     private Path primary() throws IOException {
         return Files.writeString(temp.resolve("primary.csv"), HEADER
                 + "0,1,0,0,0,1,1900,0,36\n200000000,2,0,1,0,1,1400,0,36");

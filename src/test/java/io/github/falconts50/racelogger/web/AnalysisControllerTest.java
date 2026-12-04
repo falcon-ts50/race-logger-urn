@@ -53,6 +53,9 @@ class AnalysisControllerTest {
 
         assertThat(controller.sessions()).extracting(AnalysisController.Session::id).containsExactly(recent, legacy);
         assertThat(controller.analysis(legacy, null).samples()).hasSize(1);
+        assertThat(controller.pedals(legacy, null, 0, 0.1).samples()).hasSize(1);
+        assertThatThrownBy(() -> controller.pedals(interrupted, null, 0, 1)).isInstanceOfSatisfying(ResponseStatusException.class,
+                e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
         assertThat(controller.trajectory(legacy, null, 0).trajectory()).isEmpty();
         assertThat(controller.analysis(legacy, null).trajectory()).isEmpty();
         assertThatThrownBy(() -> controller.analysis(interrupted, null)).isInstanceOfSatisfying(ResponseStatusException.class,
@@ -80,6 +83,7 @@ class AnalysisControllerTest {
         for (var session : controller.sessions()) {
             double expected = Path.of(session.directory()).equals(standard) ? 30 : 60;
             assertThat(controller.analysis(id, session.source()).samples().getFirst()[1]).isEqualTo(expected);
+            assertThat(controller.pedals(id, session.source(), 0, .1).samples().getFirst()[1]).isEqualTo(expected);
         }
         assertThat(controller.analysis(id, null).samples().getFirst()[1]).isEqualTo(30);
         assertThatThrownBy(() -> controller.analysis(id, "unknown-source"))
@@ -118,6 +122,8 @@ class AnalysisControllerTest {
         when(recorder.analysisCancellation()).thenReturn(() -> true);
         assertThatThrownBy(controller::sessions).isInstanceOfSatisfying(ResponseStatusException.class,
                 e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> controller.pedals(UUID.randomUUID(), null, 0, 1))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
         assertThatThrownBy(() -> controller.trajectory(UUID.randomUUID(), null, 0))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
         assertThatThrownBy(() -> controller.analysis(UUID.randomUUID(), null))
@@ -130,6 +136,10 @@ class AnalysisControllerTest {
         when(recorder.analysisCancellation()).thenReturn(() -> false);
         for (double time : new double[]{Double.NaN, Double.POSITIVE_INFINITY, -1}) {
             assertThatThrownBy(() -> controller.trajectory(UUID.randomUUID(), null, time))
+                    .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        for (var bounds : new double[][]{{1, 0}, {0, Double.NaN}, {Double.NEGATIVE_INFINITY, 0}, {-1, 1}}) {
+            assertThatThrownBy(() -> controller.pedals(UUID.randomUUID(), null, bounds[0], bounds[1]))
                     .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
         }
         assertThatThrownBy(() -> controller.trajectory(UUID.randomUUID(), "unknown-source", 0))

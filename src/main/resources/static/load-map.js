@@ -4,7 +4,7 @@ function createLoadMap() {
     const neutral = [22, 132, 85], throttle = [201, 77, 63], braking = [43, 99, 166];
     const maxBandPixels = 15, slipThresholdDegrees = 8, carLength = 4.5, carWidth = 2;
     let overview = indexTrack([]), local = overview, lastDetail = null;
-    let camera = null, navigator = null, overviewCache = null, cursorTime = 0;
+    let camera = null, navigator = null, overviewCache = null, cursorTime = 0, pass = null;
 
     function loadColor(longitudinal) {
         if (!Number.isFinite(longitudinal)) return '#99a69f';
@@ -99,7 +99,7 @@ function createLoadMap() {
     function setRows(rows) {
         overview = indexTrack(decode(rows));
         local = overview;
-        lastDetail = camera = navigator = overviewCache = null;
+        lastDetail = camera = navigator = overviewCache = pass = null;
     }
 
     function lowerBound(points, key, value) {
@@ -193,6 +193,30 @@ function createLoadMap() {
         return {x: v.width / 2 + (v.x - p.x) * v.scale, y: v.height / 2 + (v.z - p.z) * v.scale};
     }
 
+    // Follow the recorded path from the cursor in each time direction. A later visit
+    // to the same piece of road starts a new pass once the car has left the viewport.
+    function currentPass(view, position, time) {
+        const points = local.points, at = lowerBound(points, 'time', time);
+        const halfX = view.width / (2 * view.scale), halfZ = view.height / (2 * view.scale);
+        function boundary(index, step) {
+            let inside = {x: position.x, z: position.z, time};
+            for (; index >= 0 && index < points.length; index += step) {
+                const next = points[index];
+                if (next.segment !== position.segment) break;
+                const dx = next.x - view.x, dz = next.z - view.z;
+                if (Math.abs(dx) > halfX || Math.abs(dz) > halfZ) {
+                    // The first crossed edge clips this segment, including a diagonal at a corner.
+                    const fx = Math.abs(dx) > halfX ? (view.x + Math.sign(dx) * halfX - inside.x) / (next.x - inside.x) : 1;
+                    const fz = Math.abs(dz) > halfZ ? (view.z + Math.sign(dz) * halfZ - inside.z) / (next.z - inside.z) : 1;
+                    return inside.time + (next.time - inside.time) * Math.min(fx, fz);
+                }
+                inside = next;
+            }
+            return inside.time;
+        }
+        return {fromSeconds: boundary(at - 1, -1), toSeconds: boundary(at, 1)};
+    }
+
     function visit(track, v, screenX, screenY, halfWidth, halfHeight, visitor) {
         const x = v.x + (v.width / 2 - screenX) / v.scale, z = v.z + (v.height / 2 - screenY) / v.scale;
         const dx = halfWidth / v.scale, dz = halfHeight / v.scale;
@@ -230,13 +254,15 @@ function createLoadMap() {
     function drawLocal(surface, p, widthMetres, labels) {
         const {ctx, width, height} = surface;
         camera = view(surface, p.x, p.z, width / widthMetres);
+        pass = currentPass(camera, p, cursorTime);
         drawGrid(ctx, camera, widthMetres / 10);
         const strokes = [];
         ctx.lineCap = 'round';
         visit(local, camera, width / 2, height / 2, width / 2 + 24, height / 2 + 24, (a, b, i) => {
             if (a.x === b.x && a.z === b.z) return;
             const pa = vertex(a, camera), pb = vertex(b, camera);
-            const active = a.segment === p.segment, fresh = active && continuousPhysics(a, b);
+            const active = a.segment === p.segment && b.time >= pass.fromSeconds && a.time <= pass.toSeconds;
+            const fresh = active && continuousPhysics(a, b);
             ctx.fillStyle = ctx.strokeStyle = loadColor(fresh ? mixChannel(a.longitudinal, b.longitudinal, .5) : null);
             if (fresh) band(ctx, pa, pb);
             ctx.lineWidth = active ? 3.2 : 1.4;
@@ -424,7 +450,7 @@ function createLoadMap() {
         useDetail(detailRows);
         cursorTime = time;
         const p = positionAt(time);
-        camera = navigator = null;
+        camera = navigator = pass = null;
         if (main && p) drawLocal(main, p, widthMetres, labels);
         if (mini && overview.points.length) drawOverview(mini, p, widthMetres, main ? main.height / main.width : 1, labels);
         arrows(marker, p);
@@ -494,5 +520,5 @@ function createLoadMap() {
         ctx.fill();
     }
 
-    return {setRows, render, pick, distanceAtTime, timeAtDistance, totalDistance, rose};
+    return {setRows, render, visiblePass: () => pass, pick, distanceAtTime, timeAtDistance, totalDistance, rose};
 }

@@ -1,0 +1,218 @@
+package io.github.falconts50.racelogger.infrastructure.analysis;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+
+import static io.github.falconts50.racelogger.infrastructure.analysis.RallyAnalysisReader.*;
+
+/** Primary control samples from a finalized recording, with sparse file offsets for local chart reads. */
+final class PrimaryAnalysisRows {
+    private static final String PRIMARY_HEADER = "elapsed_ns,packet_id,gas,brake,fuel,gear_raw,rpm,steering_raw,speed_kmh";
+
+    private static final int MAX_CHECKPOINTS = 256;
+    private static final int NATIVE_LIMIT = 8192;
+
+    private PrimaryAnalysisRows() {}
+
+    // The preceding sample restores the global segment ID and brackets the left edge even at a seek boundary.
+    private record Checkpoint(long offset, double[] previous) {}
+
+    record Index(double duration, long count, List<double[]> overview, List<Checkpoint> checkpoints) {
+        PedalWindow pedals(Path path, double from, double to, BooleanSupplier cancelled) throws IOException {
+            if (count == 0) return new PedalWindow(from, to, List.of(), false);
+            if (count > NATIVE_LIMIT && from <= overview.getFirst()[0] && to >= duration) {
+                return new PedalWindow(from, to, overview, true);
+            }
+            var start = checkpoints.getFirst();
+            for (var candidate : checkpoints) {
+                if (candidate.previous() != null && candidate.previous()[0] >= from) break;
+                start = candidate;
+            }
+
+            var points = new ArrayList<double[]>();
+            Buckets buckets = null;
+            double[] before = start.previous(), after = null, previous = before;
+            double dataFrom = Math.max(from, overview.getFirst()[0]), dataTo = Math.min(to, duration);
+            try (var csv = new RecordingCsv(path, start.offset())) {
+                String line;
+                int rows = 0;
+                while ((line = csv.readLine()) != null) {
+                    if ((rows++ & 127) == 0) checkCancelled(cancelled);
+                    var point = parse(line, previous, duration);
+                    previous = point;
+                    if (point[0] < from) {
+                        before = point;
+                    } else if (point[0] > to) {
+                        after = point;
+                        break;
+                    } else {
+                        if (points.size() == NATIVE_LIMIT && buckets == null) {
+                            buckets = new Buckets(dataFrom, dataTo);
+                            points.forEach(buckets::add);
+                            points.clear();
+                        }
+                        if (buckets == null) points.add(point);
+                        else buckets.add(point);
+                    }
+                }
+            }
+            if (buckets != null) points = buckets.finish();
+            if (before != null) points.addFirst(before);
+            if (after != null) points.add(after);
+            checkCancelled(cancelled);
+            return new PedalWindow(from, to, points, buckets != null);
+        }
+    }
+
+    static Index index(Path path, long size, BooleanSupplier cancelled) throws IOException {
+        double duration = lastTimestamp(path);
+        var buckets = new Buckets(0, duration);
+        var checkpoints = new ArrayList<Checkpoint>();
+        long stride = Math.max(64 * 1024L, 1 + size / MAX_CHECKPOINTS);
+        long count = 0;
+        double[] previous = null;
+        try (var csv = new RecordingCsv(path)) {
+            if (!PRIMARY_HEADER.equals(csv.readLine())) throw new IOException("Unsupported main recording CSV header.");
+            long nextOffset = csv.bytePosition();
+            while (true) {
+                if (csv.bytePosition() >= nextOffset && checkpoints.size() < MAX_CHECKPOINTS) {
+                    checkpoints.add(new Checkpoint(csv.bytePosition(), previous));
+                    nextOffset = csv.bytePosition() + stride;
+                }
+                String line = csv.readLine();
+                if (line == null) break;
+                if ((count++ & 127) == 0) checkCancelled(cancelled);
+                previous = parse(line, previous, duration);
+                buckets.add(previous);
+            }
+        }
+        checkCancelled(cancelled);
+        return new Index(duration, count, buckets.finish(), List.copyOf(checkpoints));
+    }
+
+    private static double[] parse(String line, double[] previous, double duration) throws IOException {
+        String[] fields = line.split(",", -1);
+        if (fields.length != 9) throw new IOException("Invalid main recording CSV row.");
+        double time = elapsed(fields[0]);
+        if (time > duration || previous != null && time < previous[0]) throw new IOException("Unordered recording timestamps.");
+        int segment = previous == null ? 0 : (int) previous[4];
+        if (previous != null && time - previous[0] > GAP_SECONDS) segment++;
+        try {
+            double speed = Double.parseDouble(fields[8]), gas = Double.parseDouble(fields[2]);
+            double brake = Double.parseDouble(fields[3]);
+            if (!Double.isFinite(speed) || !Double.isFinite(gas) || !Double.isFinite(brake))
+                throw new IOException("Non-finite main recording sample.");
+            double steer = steeringCommand(fields[7]);
+            return Double.isFinite(steer) ? new double[]{time, speed, gas, brake, segment, steer}
+                    : new double[]{time, speed, gas, brake, segment};
+        } catch (NumberFormatException e) {
+            throw new IOException("Invalid number in main recording CSV.", e);
+        }
+    }
+
+    private static final class Buckets {
+        private final double start, duration;
+        private final ArrayList<double[]> output = new ArrayList<>();
+        private final Envelope envelope = new Envelope();
+        private int current = -1;
+
+        Buckets(double start, double end) {
+            this.start = start;
+            this.duration = end - start;
+        }
+
+        void add(double[] point) {
+            int next = bucket(point[0] - start, duration, CHART_BUCKETS);
+            if (next != current) {
+                envelope.flush(output);
+                current = next;
+            }
+            envelope.add(point);
+        }
+
+        ArrayList<double[]> finish() {
+            envelope.flush(output);
+            return output;
+        }
+    }
+
+    // The final elapsed time sizes the display buckets without scanning a long primary recording twice.
+    private static double lastTimestamp(Path file) throws IOException {
+        try (SeekableByteChannel channel = Files.newByteChannel(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            long size = channel.size();
+            if (size == 0) throw new IOException("Recording CSV is empty.");
+            int length = (int) Math.min(size, RecordingCsv.MAX_ROW_BYTES + 3L);
+            channel.position(size - length);
+            ByteBuffer tail = ByteBuffer.allocate(length);
+            while (tail.hasRemaining() && channel.read(tail) >= 0) { /* fill the tail */ }
+            byte[] bytes = tail.array();
+            int end = tail.position();
+            while (end > 0 && (bytes[end - 1] == '\r' || bytes[end - 1] == '\n')) end--;
+            int start = end;
+            while (start > 0 && bytes[start - 1] != '\n') start--;
+            if (start == 0 && length < size) throw new IOException("Invalid final recording row.");
+            String last = new String(bytes, start, end - start, StandardCharsets.US_ASCII);
+            if (last.equals(PRIMARY_HEADER)) return 0;
+            int comma = last.indexOf(',');
+            if (comma < 0) throw new IOException("Invalid final recording row.");
+            return elapsed(last.substring(0, comma));
+        }
+    }
+
+    private static double elapsed(String nanos) throws IOException {
+        try {
+            long value = Long.parseLong(nanos);
+            if (value >= 0) return value / NANOS_PER_SECOND;
+        } catch (NumberFormatException ignored) { /* report a file-format error below */ }
+        throw new IOException("Invalid recording timestamp.");
+    }
+
+    private static double steeringCommand(String text) {
+        try {
+            double value = Double.parseDouble(text);
+            if (Math.abs(value) <= 1) return value;
+        } catch (NumberFormatException ignored) { /* optional control */ }
+        return Double.NaN;
+    }
+
+    // First/last and control extrema retain real synchronized observations, including short brake or steering inputs.
+    private static final class Envelope {
+        private final double[][] points = new double[10][];
+
+        void add(double[] point) {
+            if (points[0] == null) Arrays.fill(points, point);
+            points[1] = point;
+            for (int column = 1; column <= 3; column++) {
+                int min = 2 * column, max = min + 1;
+                if (point[column] < points[min][column]) points[min] = point;
+                if (point[column] > points[max][column]) points[max] = point;
+            }
+            if (point.length > 5) {
+                if (points[8].length <= 5 || point[5] < points[8][5]) points[8] = point;
+                if (points[9].length <= 5 || point[5] > points[9][5]) points[9] = point;
+            }
+        }
+
+        void flush(List<double[]> target) {
+            if (points[0] == null) return;
+            Arrays.sort(points, Comparator.comparingDouble(p -> p[0]));
+            double[] last = null;
+            for (double[] point : points) {
+                if (point != last) target.add(point);
+                last = point;
+            }
+            Arrays.fill(points, null);
+        }
+    }
+}

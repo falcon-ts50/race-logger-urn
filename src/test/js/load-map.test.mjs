@@ -38,6 +38,52 @@ const bodies = plot => plot.drawn.filter(mark => mark.path?.[0]?.[0] === 'body')
 const rectangle = plot => plot.drawn.find(mark => mark.type === 'rectangle');
 const approx = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, actual + ' vs ' + expected);
 
+test('the pedal interval clips the current traversal to actual camera edges at each zoom and aspect', () => {
+    const map = createLoadMap(), marker = dot();
+    map.setRows([point(0, -100, -50), point(20, 100, 50)]);
+    for (const [width, height, span, from, to] of [
+        [400, 100, 50, 8.75, 11.25], [400, 100, 100, 7.5, 12.5],
+        [400, 100, 200, 5, 15], [400, 400, 50, 7.5, 12.5]
+    ]) {
+        map.render(surface(width, height), null, 10, span, marker, labels);
+        approx(map.visiblePass().fromSeconds, from);
+        approx(map.visiblePass().toSeconds, to);
+    }
+});
+
+test('passes distinguish two visits and include stationary time up to a reset or recording end', () => {
+    const map = createLoadMap(), main = surface(), marker = dot();
+    map.setRows([point(0, -50, 0), point(10, 0, 0), point(20, 50, 0), point(30, 0, 0),
+        point(40, 0, 0), point(42, 0, 0, {segment: 1}), point(45, 0, 0, {segment: 1})]);
+    for (const [time, from, to] of [[0,0,5], [10,5,15], [36,25,40], [42,42,45], [45,42,45]]) {
+        map.render(main, null, time, 50, marker, labels);
+        approx(map.visiblePass().fromSeconds, from);
+        approx(map.visiblePass().toSeconds, to);
+    }
+    map.render(main, null, 41, 50, marker, labels);
+    assert.equal(map.visiblePass(), null);
+    map.render(null, null, 10, 50, marker, labels);
+    assert.equal(map.visiblePass(), null);
+    map.setRows([point(7, 0, 0)]);
+    map.render(main, null, 7, 50, marker, labels);
+    assert.equal(map.visiblePass().fromSeconds, 7);
+    assert.equal(map.visiblePass().toSeconds, 7);
+    map.setRows([]);
+    assert.equal(map.visiblePass(), null);
+});
+
+test('a native position outside the frame splits a passage missed by the overview', () => {
+    const map = createLoadMap(), main = surface(), marker = dot();
+    map.setRows([point(0, 0, 0), point(10, 0, 0)]);
+    map.render(main, null, 2, 50, marker, labels);
+    approx(map.visiblePass().toSeconds, 10);
+    const detail = [point(2, 0, 0), point(5, 0, 50), point(8, 0, 0)];
+    map.render(main, null, 2, 50, marker, labels, detail);
+    approx(map.visiblePass().toSeconds, 3.5);
+    map.render(main, null, 8, 50, marker, labels, detail);
+    approx(map.visiblePass().fromSeconds, 6.5);
+});
+
 test('50/100/200-m views project both axes uniformly, keep the cursor centered and scale the complete car footprint', () => {
     const map = createLoadMap(), marker = dot();
     map.setRows([point(0, 0, 0), point(1, 10, 0), point(2, 10, 10), point(3, 20, 10)]);
