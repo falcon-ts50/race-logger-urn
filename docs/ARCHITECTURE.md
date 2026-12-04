@@ -40,21 +40,12 @@ Diagnostics schema 2 embeds the recording-file descriptor, including raw labels 
 
 Loopback-only Tomcat, Host validation, same-origin WebSockets, frame embedding denial and a custom mutation header mitigate cross-site browser requests. Not a network service or a security boundary against local processes. CSV/sidecar export accepts UUIDs only and rejects symbolic links. Files may be partial; a successfully published sidecar records the capture result but does not promise fsync-level durability.
 
-The optional measurement probe is disabled by default. When enabled, the existing collector
-opens additional bounded physics/graphics views and copies them at a requested 20 ms cadence.
-Owned byte arrays enter a separate 512-slot SPSC queue; its writer performs Base64 serialization
-and disk I/O. Both native views close on the collector thread. Optional startup finishes before
-the shared capture clock begins. Probe sampling continues while physics packets are frozen.
-At stop, the primary CSV flushes before waiting for optional probe drain; probe atomic summary
-publication finishes before the primary recording's final diagnostics. A probe failure is
-visible through its status/report and does not invalidate the main CSV. Duration and snapshot
-limits stop only the probe. Raw prefixes and candidate packet stability are exploratory data,
-not a validated simulator schema. See [probe contract](PROBE-CHANNELS.md).
+By default the Rally adapter samples additional physics and graphics fields at a target of 50 Hz until the primary capture ends. The main CSV retains its original schema and cadence. The collector owns both read-only mappings and timestamps the pages separately on the primary monotonic clock. The bounded auxiliary writer serializes selected channels into `*-channels.csv`. Its companion JSON identifies the recording, page availability and final counters. Unavailable pages leave their instruments empty. If the source fails after capture has started, a successfully drained compact file can be read up to its last sample. Its summary records the PARTIAL state and reason. A writer or finalization failure leaves the primary recording independently available. The original raw Channels profile writes bounded Base64 page snapshots for investigating other fields. Baseline disables both auxiliary formats. See the [measurement guide](MEASUREMENT.md).
 
 The Windows measurement harness samples only its PID-verified RaceLogger process, once per
 second, and stores raw process CPU time-derived utilization, working set/private bytes and
 capture counters. Browser/game load is outside that measurement. It uses the same packaged
-application for both profiles and never kills the recorder.
+application for all three profiles and never kills the recorder.
 
 The local analysis view reads finalized recordings on demand and returns a bounded overview.
 `RecordingLibrary` discovers the configured writer root, the default recordings root, and one level
@@ -66,8 +57,8 @@ in place with their manifests and sidecars. Discovery is capped at 256 runs with
 additional local folders are capped at 32. No arbitrary disk recursion or uploaded file execution occurs.
 The original current-output API remains available. New library links carry a source identifier, not
 an arbitrary filesystem path, and retain active-recording and finalized-sidecar guards.
-Main CSV timestamps align speed and pedals with the optional physics and graphics probe on the
-recording's monotonic clock. A missing probe leaves the speed and pedal traces available.
+Main CSV timestamps align speed and pedals with both compact and legacy raw channel data on the
+recording's monotonic clock. A missing channel file leaves the speed and pedal traces available.
 Discontinuities split the trace within the recording. A new capture takes priority over analysis.
 The Rally top-down view projects +X to screen-left and +Z to screen-up, with uniform scale and
 the same projection for the trace and time cursor. Inverting only Z mirrors the driving directions.

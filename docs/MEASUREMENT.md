@@ -1,8 +1,6 @@
 # Baseline and Rally channel measurement
 
-This diagnostic build combines the first two preparation tasks: measure the current capture pipeline, then collect candidate Rally channels for validation. It does not enable the analytical dashboard or implement validated EVO support.
-
-The **Channels** profile adds an exploratory shared-memory probe with a requested interval of **20 ms (50 Hz)**. The existing primary CSV capture keeps its own timing. Comparing these profiles measures the cost of this probe; it does **not** establish the future cost of recording every advanced channel at 333 Hz.
+Use **Baseline** and **Standard** to compare the cost of the production Rally channels on the same stage with the same packaged EXE. Baseline records the primary CSV. Standard also writes compact analysis channels for the whole recording at a target of 50 Hz. Use **Channels** for separate investigation of bounded raw physics and graphics pages. All three modes sample process CPU and memory at about 1 Hz.
 
 ## Быстрый запуск на Windows
 
@@ -11,8 +9,8 @@ The **Channels** profile adds an exploratory shared-memory probe with a requeste
 3. Подготовь Rally к контрольному заезду. Оставь выбранными одну машину и один спецучасток.
 4. Запусти **Measure-Baseline.cmd**. Откроются панель и окно измерения. Дождись строки с PID приложения и каталогом результатов, затем начинай заезд.
 5. Закончи заезд. Дай приложению сохранить запись. Измерение заканчивается через 300 секунд; его также можно завершить раньше через **Exit application** в панели или закрытием последней вкладки Race Logger.
-6. После завершения первого процесса запусти **Measure-Channels.cmd** и повтори сценарий.
-7. По возможности повтори Baseline ещё раз: порядок Baseline → Channels → Baseline помогает заметить изменение условий между прогонами.
+6. После завершения первого процесса запусти **Measure-Standard.cmd** и повтори сценарий. **Measure-Channels.cmd** нужен для исследования сырых данных.
+7. По возможности повтори Baseline ещё раз: порядок Baseline → Standard → Baseline помогает заметить изменение условий между прогонами.
 8. Сохрани созданные папки измерений целиком.
 
 CMD-файлы запускают входящий в Windows PowerShell с разрешением выполнения этого сценария в отдельном процессе. Постоянная политика Windows не меняется. Администраторские права и установка PowerShell 7 не требуются. Консоль относится к диагностическому запуску; обычный RaceLogger.exe остаётся без консоли.
@@ -22,10 +20,11 @@ CMD-файлы запускают входящий в Windows PowerShell с ра
 ~~~text
 %USERPROFILE%\RaceLogger\measurements\
   YYYY-MM-DD_HHmmssfff-baseline-<id>\
+  YYYY-MM-DD_HHmmssfff-standard-<id>\
   YYYY-MM-DD_HHmmssfff-channels-<id>\
 ~~~
 
-Каждый запуск создаёт отдельную папку, в том числе собственный подкаталог recordings. Обычная история записей не смешивается с контрольными прогонами.
+Каждый запуск создаёт отдельную папку, в том числе собственный подкаталог recordings. Панель видит завершённые заезды из этих папок в истории.
 
 ## Что сделать в контрольном заезде
 
@@ -45,6 +44,8 @@ CMD-файлы запускают входящий в Windows PowerShell с ра
 
 Если заметишь конкретный эпизод, запиши примерное время от начала заезда и действие. Это помогает сопоставить снимки с тем, что происходило в игре.
 
+Для проверки колёс на **Standard** включи запись экрана с игровыми педалями и доступными индикаторами шин/ABS. Отметь версию Rally, автомобиль, покрытие и настройку ABS. В симуляторе выполни плавное и резкое торможение по прямой, затем вход в поворот с отпусканием тормоза. Запиши время эпизодов с начала записи. Чтобы сверить порядок колёс и единицы давления, при доступной настройке измени давление одной указанной шины и сравни с HUD. Шкалу перегрузок сверяй отдельно на прямом ровном участке по изменению скорости во времени.
+
 ## Файлы результата
 
 Каждая папка содержит:
@@ -53,6 +54,7 @@ CMD-файлы запускают входящий в Windows PowerShell с ра
 - **measurement.json** — профиль, время, пользовательские подписи, PID, число процессоров для нормализации CPU, хеши JAR, сводка измерения и результат завершения процесса.
 - **application.log** — журнал именно этого запуска.
 - **recordings/** — основные CSV и итоговая диагностика записей.
+- В профиле Standard основной CSV сопровождают `*-channels.csv` и `*-channels.json`. В итоговом measurement.json поле `recordingCsvFiles` перечисляет размеры CSV в байтах. Сравнивай размер в байтах на минуту движения, частоту основного потока, пропуски источника и потери каждой очереди.
 - В профиле Channels рядом с основной записью — **<имя>-probe.csv** и **<имя>-probe.json**: необработанные снимки страниц и итог проверки пробного захвата.
 
 Проба ограничена интервалом 20 мс, длительностью и 30 000 снимков на одну запись (суммарно по двум страницам). Очередь содержит не больше 512 снимков. При достижении лимита основной CSV продолжает записываться; при переполнении теряются только новые снимки пробы, и их число сохраняется отдельно. Время в CSV пробы отсчитано от монотонного начала основной записи; UTC-якорь находится в JSON.
@@ -87,7 +89,7 @@ cpu_machine_percent = cpu_one_core_percent / logical_processors
 
 ~~~powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Measure-RaceLogger.ps1 -Mode Baseline -DurationSeconds 300 -GameBuild "Rally build from menu" -Car "Car name" -Track "Stage name"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Measure-RaceLogger.ps1 -Mode Channels -DurationSeconds 300 -GameBuild "Rally build from menu" -Car "Car name" -Track "Stage name"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Measure-RaceLogger.ps1 -Mode Standard -DurationSeconds 300 -GameBuild "Rally build from menu" -Car "Car name" -Track "Stage name"
 ~~~
 
 GameBuild — подпись пользователя, а не автоматически проверенная версия игры. Car и Track сохраняются также как явные подписи для имён контрольных записей. Частота основного захвата задаётся штатными настройками приложения; этот сценарий её не переопределяет.
@@ -102,7 +104,7 @@ GameBuild — подпись пользователя, а не автомати�
 
 ## English quick reference
 
-Run Measure-Baseline.cmd, complete a control run, close the application, then run Measure-Channels.cmd under comparable conditions. Both use the same packaged executable and 1 Hz process sampler. Channels adds the explicitly experimental 50 Hz shared-memory probe. Results are saved in separate timestamped folders under the user's RaceLogger/measurements directory.
+Run Measure-Baseline.cmd, complete a control run, close the application, then run Measure-Standard.cmd under comparable conditions. Compare capture rate, source gaps, queue drops, process CPU/memory, and recording bytes per minute. Use the raw Channels profile for further channel investigation. Results are saved in separate timestamped folders under the user's RaceLogger/measurements directory.
 
 The HTTP PID must belong to the launched executable itself or to its OS-verified direct jpackage child. Process IDs, executable path and creation time establish ownership before any mutation. It refuses an occupied port and never kills the recorder. Browser/game resource use and real-game telemetry correctness are outside this harness's measurements.
 

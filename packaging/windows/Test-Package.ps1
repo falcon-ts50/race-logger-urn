@@ -77,6 +77,58 @@ function Close-Page([System.Net.WebSockets.ClientWebSocket] $Page) {
     } finally { $timeout.Dispose() }
 }
 
+# Exercise the ordinary EXE against short-lived synthetic pages. CreateNew refuses an existing game mapping.
+function Test-StandardRecording([string] $BaseUrl, [string] $OutputDirectory) {
+    $owned = [System.Collections.Generic.List[System.IDisposable]]::new()
+    try {
+        $physics = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew('Local\acpmf_physics', 800)
+        $owned.Add($physics)
+        $graphics = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew('Local\acpmf_graphics', 1588)
+        $owned.Add($graphics)
+        $p = $physics.CreateViewAccessor()
+        $owned.Add($p)
+        $g = $graphics.CreateViewAccessor()
+        $owned.Add($g)
+        $p.Write(20, [int]3200)
+        $p.Write(28, [single]72)
+        $p.Write(40, [single]20)
+        $p.Write(576, [single]20)
+        for ($wheel = 0; $wheel -lt 4; $wheel++) {
+            $p.Write(88 + 4 * $wheel, [single](28 + $wheel))
+            $p.Write(104 + 4 * $wheel, [single]60)
+            $p.Write(152 + 4 * $wheel, [single](300 + $wheel))
+        }
+        $guard = @{'X-Race-Logger' = '1'}
+        Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/recording/auto/true" -NoProxy -Headers $guard | Out-Null
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        for ($packet = 1; $clock.Elapsed.TotalSeconds -lt 3; $packet++) {
+            $g.Write(264, [single](50 + 20 * $clock.Elapsed.TotalSeconds))
+            $g.Write(0, [int]$packet)
+            $p.Write(0, [int]$packet)
+            Start-Sleep -Milliseconds 10
+        }
+        $deadline = [DateTime]::UtcNow.AddSeconds(20)
+        do {
+            $recording = (Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy).recording
+            if ($recording.state -eq 'COMPLETED') { break }
+            Start-Sleep -Milliseconds 200
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if ($recording.state -ne 'COMPLETED') { throw "Standard recording ended in state $($recording.state)" }
+        $channels = @(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*-channels.json')
+        if ($channels.Count -ne 1) { throw 'Expected one compact channel manifest' }
+        $manifest = Get-Content -LiteralPath $channels[0].FullName -Raw | ConvertFrom-Json
+        if ($manifest.status.state -ne 'COMPLETED' -or $manifest.status.written -lt 10 -or
+            @($manifest.pages | Where-Object available).Count -ne 2) { throw 'Incomplete compact channel recording' }
+        if (@(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*-probe.*').Count) { throw 'Unexpected raw capture' }
+        $analysis = Invoke-RestMethod -Uri "$BaseUrl/api/sessions/$($recording.recordingId)/analysis" -NoProxy
+        if ($analysis.samples.Count -lt 2 -or $analysis.trajectory.Count -lt 2 -or
+            $analysis.trajectory[-1][12] -lt 5 -or $analysis.instruments.Count -lt 2 -or
+            $analysis.instruments[0][5][1] -ne 29) { throw 'The packaged dashboard could not analyze the captured channels' }
+    } finally {
+        for ($i = $owned.Count - 1; $i -ge 0; $i--) { $owned[$i].Dispose() }
+    }
+}
+
 $process = $null
 $pages = [System.Collections.Generic.List[System.Net.WebSockets.ClientWebSocket]]::new()
 try {
@@ -93,8 +145,10 @@ try {
     } finally { $listener.Stop() }
     $base = "http://127.0.0.1:$port"
     $pagesLog = Join-Path $smokeDirectory 'dashboard-pages.log'
+    $recordings = Join-Path $smokeDirectory 'recordings'
     $process = Start-Desktop $pagesLog @("--server.port=$port", '--race-logger.desktop.close-grace-seconds=1',
-                                       '--race-logger.desktop.startup-timeout-seconds=30')
+                                       '--race-logger.desktop.startup-timeout-seconds=30',
+                                       ('"--race-logger.recording-directory={0}"' -f $recordings))
     Wait-DesktopReady $process $base
     for ($i = 0; $i -lt 2; $i++) {
         $page = [System.Net.WebSockets.ClientWebSocket]::new()
@@ -105,6 +159,7 @@ try {
             $page.ConnectAsync([uri] "ws://127.0.0.1:$port/api/application/presence", $timeout.Token).GetAwaiter().GetResult()
         } finally { $timeout.Dispose() }
     }
+    Test-StandardRecording $base $recordings
     Close-Page $pages[0]
     Start-Sleep -Milliseconds 1500 # Longer than close grace: the other page must retain the server.
     if ($process.HasExited) { throw 'Closing one of two dashboard pages stopped the desktop' }

@@ -51,6 +51,8 @@ jobs:
           node-version: '24'
       - name: Verify dashboard lifecycle
         run: node --test "src/test/js/*.test.mjs"
+      - name: Verify offline wheel analysis
+        run: python -B -m unittest discover -s tools -p "test_wheel_slip.py"
       - run: mvn --batch-mode --no-transfer-progress clean verify
       - name: Package portable Windows app
         if: runner.os == 'Windows'
@@ -72,9 +74,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "jpackage failed with exit code $LASTEXITCODE" }
           Copy-Item packaging/windows/Measure-RaceLogger.ps1 dist/RaceLogger/
           Copy-Item packaging/windows/Measure-Baseline.cmd dist/RaceLogger/
+          Copy-Item packaging/windows/Measure-Standard.cmd dist/RaceLogger/
           Copy-Item packaging/windows/Measure-Channels.cmd dist/RaceLogger/
           Copy-Item docs/MEASUREMENT.md dist/RaceLogger/
           Copy-Item docs/PROBE-CHANNELS.md dist/RaceLogger/
+          New-Item -ItemType Directory -Force dist/RaceLogger/tools | Out-Null
+          Copy-Item tools/wheel_slip.py dist/RaceLogger/tools/
+          Copy-Item docs/WHEEL-SLIP.md dist/RaceLogger/
       - name: Verify Windows launchers and desktop shutdown
         if: runner.os == 'Windows'
         shell: pwsh

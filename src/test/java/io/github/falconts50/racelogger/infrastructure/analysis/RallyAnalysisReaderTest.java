@@ -1,5 +1,7 @@
 package io.github.falconts50.racelogger.infrastructure.analysis;
 
+import io.github.falconts50.racelogger.application.measurement.ProbeSnapshot;
+import io.github.falconts50.racelogger.infrastructure.simulator.acr.RallyChannelCsv;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
@@ -37,6 +39,62 @@ class RallyAnalysisReaderTest {
         assertThat(RallyAnalysisReader.read(primary(), probe, () -> false).trajectory()).hasSize(1);
         assertThatThrownBy(() -> RallyAnalysisReader.hasTrajectory(probe, () -> true))
                 .isInstanceOf(CancellationException.class);
+    }
+
+    @Test
+    void compactStandardCapturePreservesReadTimesAndCutsAcrossWriterDrops() throws Exception {
+        var compact = temp.resolve("standard-channels.csv");
+        var physics = ByteBuffer.allocate(800).order(ByteOrder.LITTLE_ENDIAN);
+        var graphics = ByteBuffer.allocate(1588).order(ByteOrder.LITTLE_ENDIAN);
+        physics.putFloat(28, 36);
+        physics.putFloat(52, .75f);
+        physics.putFloat(568, 3);
+        physics.putFloat(576, 9);
+        physics.putFloat(88, 28.5f);
+        physics.putFloat(152, 298.15f);
+        long origin = 7_000_000_000_000L;
+        // Keep exercising channels well beyond the diagnostic profile's usual five-minute limit.
+        long start = origin + 310_000_000_000L;
+        try (var output = Files.newBufferedWriter(compact)) {
+            output.write(RallyChannelCsv.HEADER);
+            output.newLine();
+            for (int i = 0; i < 3; i++) {
+                long now = start + i * 20_000_000L;
+                graphics.putFloat(256, i * .2f);
+                var instruments = new ProbeSnapshot("physics", now, now + 2000L, i, i, true, physics.array());
+                var position = new ProbeSnapshot("graphics", now + 4000L, now + 6000L, i, i, true, graphics.array());
+                for (var page : java.util.List.of(instruments, position)) {
+                    if (i == 2) {
+                        RallyChannelCsv.writeGap(output, origin, page);
+                        output.newLine();
+                    }
+                    RallyChannelCsv.write(output, origin, page);
+                    output.newLine();
+                }
+            }
+        }
+        assertThat(RallyAnalysisReader.hasTrajectory(compact, () -> false)).isTrue();
+        var file = primary();
+        var reader = new RallyAnalysisReader();
+        var overview = reader.overview(file, compact, () -> false);
+        assertThat(overview.trajectory()).hasSize(3);
+        assertThat(overview.trajectory()).extracting(AnalysisData.TrackPoint::segment).containsExactly(0, 0, 1);
+        assertThat(overview.trajectory().getFirst().seconds()).isCloseTo(310.000005, offset(1e-10));
+        assertThat(overview.trajectory().getLast().distanceMetres()).isCloseTo(.2, offset(1e-7));
+        assertThat(overview.instruments()).extracting(AnalysisData.InstrumentPoint::segment).containsExactly(0, 0, 1);
+        var point = overview.instruments().getFirst();
+        assertThat(point.seconds()).isCloseTo(310.000001, offset(1e-10));
+        assertThat(point.pressureRaw()).containsExactly(28.5f, null, null, null);
+        assertThat(point.temperatureRaw()).containsExactly(298.15f, null, null, null);
+        assertThat(point.bodySlipDegrees()).isCloseTo(18.435f, offset(.001f));
+        assertThat(reader.detail(file, compact, 310.03, () -> false).trajectory()).isEqualTo(overview.trajectory());
+
+        Files.writeString(compact, RallyChannelCsv.HEADER + "\n0,1,graphics,1,true,broken\n");
+        var damaged = reader.overview(file, compact, () -> false);
+        assertThat(damaged.samples()).hasSize(2);
+        assertThat(damaged.trajectoryNotice()).isNotBlank();
+        assertThat(damaged.trajectory()).isEmpty();
+        assertThat(reader.detail(file, compact, 310, () -> false).trajectory()).isEmpty();
     }
 
     @Test

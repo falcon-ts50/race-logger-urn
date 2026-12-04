@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Baseline', 'Channels')]
+    [ValidateSet('Baseline', 'Standard', 'Channels')]
     [string] $Mode = 'Baseline',
     [string] $ImagePath = $PSScriptRoot,
     [ValidateRange(1, 1800)]
@@ -46,14 +46,18 @@ function Get-MeasurementProperty($Object, [string] $Name) {
     return $property.Value
 }
 
-function Assert-MeasurementIdentity($Identity, [int] $ExpectedProcessId, [bool] $ExpectedProbe) {
+function Assert-MeasurementIdentity($Identity, [int] $ExpectedProcessId, [bool] $ExpectedProbe, [bool] $ExpectedCompact) {
     $observedProcessId = Get-MeasurementProperty $Identity 'processId'
     $observedProbe = Get-MeasurementProperty $Identity 'probeEnabled'
+    $observedCompact = Get-MeasurementProperty $Identity 'compactEnabled'
     if ($null -eq $observedProcessId -or [long] $observedProcessId -ne $ExpectedProcessId) {
         throw 'HTTP server PID does not match the application launched by this measurement.'
     }
     if ($null -eq $observedProbe -or $observedProbe -isnot [bool] -or $observedProbe -ne $ExpectedProbe) {
-        throw 'The server did not apply the requested baseline/channels profile.'
+        throw 'The server did not apply the requested raw probe setting.'
+    }
+    if ($observedCompact -isnot [bool] -or $observedCompact -ne $ExpectedCompact) {
+        throw 'The server did not apply the requested standard recording setting.'
     }
 }
 
@@ -129,6 +133,7 @@ $summaryPath = Join-Path $runDirectory 'measurement.json'
 $logPath = Join-Path $runDirectory 'application.log'
 $baseUri = "http://127.0.0.1:$Port"
 $probeEnabled = $Mode -eq 'Channels'
+$compactEnabled = $Mode -eq 'Standard'
 $logicalProcessors = [Environment]::ProcessorCount
 $utf8 = [Text.UTF8Encoding]::new($false)
 $handler = [Net.Http.HttpClientHandler]::new()
@@ -185,6 +190,7 @@ $launcherExitCode = $null
 try {
     $arguments = @(
         "--server.port=$Port",
+        "--race-logger.channels.enabled=$($compactEnabled.ToString().ToLowerInvariant())",
         "--race-logger.probe.enabled=$($probeEnabled.ToString().ToLowerInvariant())",
         "--race-logger.probe.max-seconds=$([Math]::Max(10, $DurationSeconds))",
         '--race-logger.probe.interval-millis=20',
@@ -193,7 +199,12 @@ try {
         ('"--race-logger.recording-directory={0}"' -f $recordingDirectory),
         ('"--logging.file.name={0}"' -f $logPath)
     )
-    $launcherProcess = Start-Process -FilePath $mainExe -ArgumentList $arguments -PassThru
+    # Pass the user-supplied label as data, including spaces and quotes on Windows.
+    $oldBuild = [Environment]::GetEnvironmentVariable('RACELOGGER_CHANNELS_GAMEBUILD')
+    try {
+        if ($GameBuild) { [Environment]::SetEnvironmentVariable('RACELOGGER_CHANNELS_GAMEBUILD', $GameBuild) }
+        $launcherProcess = Start-Process -FilePath $mainExe -ArgumentList $arguments -PassThru
+    } finally { [Environment]::SetEnvironmentVariable('RACELOGGER_CHANNELS_GAMEBUILD', $oldBuild) }
     $loggerProcess = $launcherProcess
     $launcherIdForSummary = $launcherProcess.Id
     $processIdForSummary = $loggerProcess.Id
@@ -206,7 +217,7 @@ try {
             continue
         }
         $resolvedProcess = Resolve-MeasurementProcess $identity $launcherProcess $mainExe
-        try { Assert-MeasurementIdentity $identity $resolvedProcess.Id $probeEnabled } catch {
+        try { Assert-MeasurementIdentity $identity $resolvedProcess.Id $probeEnabled $compactEnabled } catch {
             if (![object]::ReferenceEquals($resolvedProcess, $launcherProcess)) { $resolvedProcess.Dispose() }
             throw
         }
@@ -321,7 +332,7 @@ try {
                 try {
                     # Revalidate ownership before sending a mutation to the local port.
                     $identity = Invoke-MeasurementApi '/api/measurement'
-                    Assert-MeasurementIdentity $identity $loggerProcess.Id $probeEnabled
+                    Assert-MeasurementIdentity $identity $loggerProcess.Id $probeEnabled $compactEnabled
                     Invoke-MeasurementApi '/api/application/shutdown' 'POST' | Out-Null
                     $shutdownRequested = $true
                 } catch {
@@ -370,6 +381,8 @@ try {
         schemaVersion = 1
         mode = $Mode
         probeEnabled = $probeEnabled
+        compactEnabled = $compactEnabled
+        channelSettings = (Get-MeasurementProperty $identity 'channelSettings')
         probeSettings = (Get-MeasurementProperty $identity 'settings')
         startedUtc = $startedUtc.ToString('O')
         finishedUtc = [DateTime]::UtcNow.ToString('O')
@@ -405,6 +418,8 @@ try {
         lastObservedStatus = $lastStatus
     }
     try {
+        $summary.recordingCsvFiles = @(Get-ChildItem -LiteralPath $recordingDirectory -File -Filter '*.csv' |
+            Select-Object Name, Length)
         [IO.File]::WriteAllText($summaryPath, ($summary | ConvertTo-Json -Depth 15), $utf8)
         Write-Host "Measurement saved: $runDirectory"
     } catch {

@@ -129,6 +129,41 @@ class AnalysisControllerTest {
     }
 
     @Test
+    void historyAndDashboardUseTheSameFinalizedRallyLayoutAndRecoverAnOlderRawCapture() throws Exception {
+        var recordings = new CsvRecordingStore(directory.toString());
+        var store = new ProbeRecordingStore(recordings);
+        var id = UUID.randomUUID();
+        var start = Instant.parse("2026-12-01T12:00:00Z");
+        var raw = Files.createFile(directory.resolve(id + "-probe.csv"));
+        var compact = Files.createFile(directory.resolve(id + "-channels.csv"));
+        String base = """
+                {"schemaVersion":1,"recordingId":"%1$s","primaryFileName":"%1$s.csv",
+                 "recordingStartedAt":"%2$s","endedAt":"%2$s","queueCapacity":512,
+                 "status":{"recordingId":"%1$s","state":"COMPLETED","observed":12,"written":12,
+                 "dropped":0,"unstable":0,"queueHighWater":1,"fileName":"%1$s-probe.csv"}}
+                """.formatted(id, start);
+        Files.writeString(directory.resolve(id + "-probe.json"), base);
+        var summary = directory.resolve(id + "-channels.json");
+        String valid = base.replace("-probe.csv", "-channels.csv").replace("\"queueCapacity\":512",
+                "\"simulator\":\"AC_RALLY\",\"layout\":\"acr-0.7-candidate-v1\","
+                        + "\"pages\":[{\"requestedBytes\":800,\"page\":\"physics\",\"available\":true},"
+                        + "{\"requestedBytes\":1588,\"page\":\"graphics\",\"available\":true}]");
+        Files.writeString(summary, valid);
+        assertThat(store.finalizedCsv(id, start)).isEqualTo(compact);
+        assertThat(store.finalizedGraphicsCsv(id, start)).isEqualTo(compact);
+        Files.writeString(summary, valid.replace("\"graphics\",\"available\":true", "\"graphics\",\"available\":false"));
+        assertThat(store.finalizedCsv(id, start)).isEqualTo(compact);
+        assertThat(store.finalizedGraphicsCsv(id, start)).isNull();
+        for (String suspect : java.util.List.of(valid.replace("AC_RALLY", "EVO"), valid.replace("candidate-v1", "candidate-v2"),
+                valid.replace("COMPLETED", "FAILED"), valid.replace(id.toString(), UUID.randomUUID().toString()), "")) {
+            Files.writeString(summary, suspect);
+            assertThat(store.finalizedCsv(id, start)).isEqualTo(raw);
+            assertThat(store.finalizedGraphicsCsv(id, start)).isEqualTo(raw);
+        }
+        assertThat(store.finalizedCsv(id, start.plusSeconds(1))).isNull();
+    }
+
+    @Test
     void recordingDeniesAllAnalysisIncludingOtherSessions() {
         var recordings = new CsvRecordingStore(directory.toString());
         var controller = controller(recordings);

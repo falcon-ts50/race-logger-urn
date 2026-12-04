@@ -6,6 +6,7 @@ import io.github.falconts50.racelogger.application.measurement.ProbeSnapshot;
 import io.github.falconts50.racelogger.application.measurement.ProbePage;
 import io.github.falconts50.racelogger.application.measurement.ProbeSource;
 import io.github.falconts50.racelogger.configuration.ProbeSettings;
+import io.github.falconts50.racelogger.configuration.ChannelsSettings;
 import io.github.falconts50.racelogger.application.measurement.ProbeRecorder;
 import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
 import io.github.falconts50.racelogger.infrastructure.timing.JavaPollingTimer;
@@ -343,7 +344,7 @@ class RecordingServiceTest {
         var probeClosed = new AtomicBoolean();
         var probeReads = new java.util.concurrent.atomic.AtomicInteger();
         var probes = new ProbeRecorder(
-                new ProbeSettings(true, 20, 10, 100),
+                new ProbeSettings(true, 20, 10, 100), new ChannelsSettings(false, 20, null),
                 () -> {
                     Thread owner = Thread.currentThread();
                     return new ProbeSource() {
@@ -448,7 +449,7 @@ class RecordingServiceTest {
         var store = new CsvRecordingStore(temp.toString());
         var reads = new java.util.concurrent.atomic.AtomicInteger();
         var closed = new AtomicBoolean();
-        var probes = new ProbeRecorder(new ProbeSettings(true, 20, 10, 100),
+        var probes = new ProbeRecorder(new ProbeSettings(true, 20, 10, 100), new ChannelsSettings(false, 20, null),
                 () -> {
                     Thread owner = Thread.currentThread();
                     return new ProbeSource() {
