@@ -13,6 +13,8 @@ Race Logger records Assetto Corsa Rally telemetry on Windows x64 and saves it as
 
 You can switch back to the game or minimize the browser. Closing the last Race Logger tab finishes the recording and exits the app after a short delay.
 
+The dashboard uses your browser's preferred language where available. Use the language selector in the header to switch between English and Русский. Your choice is saved in this browser. To stop the server from the page, choose **Exit application** and wait for the confirmation that you can close the tab.
+
 ## Быстрый старт (Windows x64)
 
 1. Открой [GitHub Releases](https://github.com/falcon-ts50/race-logger-urn/releases). В разделе **Assets** скачай ZIP с `Windows-x64` в имени (не **Source code**).
@@ -21,6 +23,8 @@ You can switch back to the game or minimize the browser. Closing the last Race L
 4. Запусти Assetto Corsa Rally и начни заезд. Запись включится автоматически. После заезда CSV можно найти в истории на панели или в папке `%USERPROFILE%\RaceLogger\recordings`.
 
 Можно переключаться в игру и сворачивать браузер. Если закрыть последнюю вкладку Race Logger, программа допишет запись и завершится после небольшой паузы.
+
+Панель подбирает язык по настройкам браузера. В шапке можно переключиться между русским и английским. Браузер запомнит выбор. Чтобы завершить работу кнопкой на странице, нажми **Выйти из приложения** и дождись сообщения, что вкладку можно закрыть.
 
 ## Measurement profiles / Измерение нагрузки и новых каналов
 
@@ -174,6 +178,8 @@ The UI and diagnostics JSON expose requested delay, actual wait/read/sample inte
 | `GET /api/recording/labels`, `POST /api/recording/labels` | Read/apply optional track/car overrides for future recordings |
 | `POST /api/recording/start`, `POST /api/recording/stop` | Manual controls; debug mode only |
 | `POST /api/application/shutdown` | Acknowledge graceful application exit with HTTP 202 |
+| `POST /api/application/shutdown?wait=true` | Request exit and wait for the recorder's final shutdown result |
+| `GET /api/application?wait=true` | Observe the final result of an ongoing shutdown, or get current status if running |
 
 All POST endpoints require `X-Race-Logger: 1`. Recording commands are rejected once shutdown begins. Active CSV/diagnostics exports return 409 until finalization completes. The server binds to loopback by default; keep it local.
 

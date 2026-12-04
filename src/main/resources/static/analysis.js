@@ -11,8 +11,10 @@ function createRecordingAnalysis(request) {
     function clock(seconds, precise = false) {
         const hundredths = Math.round(seconds * 100);
         const minutes = Math.floor(hundredths / 6000);
-        const whole = String(Math.floor(hundredths / 100) % 60).padStart(2, '0');
-        return minutes + ':' + whole + (precise ? '.' + String(hundredths % 100).padStart(2, '0') : '');
+        const withinMinute = (hundredths % 6000) / 100;
+        const remainder = precise ? uiNumber(withinMinute, 2).padStart(5, '0')
+            : String(Math.floor(withinMinute)).padStart(2, '0');
+        return minutes + ':' + remainder;
     }
 
     function surface(id) {
@@ -140,7 +142,7 @@ function createRecordingAnalysis(request) {
         el('analysisClock').textContent = clock(time, true);
         slider.setAttribute('aria-valuetext', clock(time, true));
         const sample = atTime(data.samples, time, 3);
-        el('analysisSpeed').textContent = sample ? sample[0].toFixed(1) : '—';
+        el('analysisSpeed').textContent = sample ? uiNumber(sample[0], 1) : '—';
         el('analysisGas').textContent = sample ? Math.round(sample[1] * 100) : '—';
         el('analysisBrake').textContent = sample ? Math.round(sample[2] * 100) : '—';
         const marker = el('signalsCursor');
@@ -159,6 +161,7 @@ function createRecordingAnalysis(request) {
 
     function render() {
         if (!data) return;
+        el('analysisDuration').textContent = clock(data.durationSeconds, true);
         drawMap();
         drawSignals();
         seek(time);
@@ -194,9 +197,9 @@ function createRecordingAnalysis(request) {
     function errorNotice(error, retry) {
         // Capture can begin and finish between two status polls. Refresh the index once on a later idle poll.
         if (error.status === 409 && !conflictRetried) retryAfterConflict = Date.now() + 1000;
-        el('analysisNotice').textContent = error.status === 409
+        uiSetText(el('analysisNotice'), error.status === 409
             ? 'Analysis is unavailable while a recording is active.'
-            : 'Could not open the saved recording data (' + error.message + ').';
+            : 'Could not open the saved recording data ({reason}).', () => ({reason: uiText(error.message)}));
         el('analysisRetry').hidden = false;
         el('analysisRetry').onclick = retry;
     }
@@ -208,7 +211,7 @@ function createRecordingAnalysis(request) {
         recordingRequest = controller;
         clearPlots();
         el('analysisRetry').hidden = true;
-        el('analysisNotice').textContent = 'Loading recording…';
+        uiSetText(el('analysisNotice'), 'Loading recording…');
         try {
             const result = await request('/api/sessions/' + encodeURIComponent(id) + '/analysis', 'GET', controller.signal);
             if (controller.signal.aborted) return;
@@ -216,11 +219,10 @@ function createRecordingAnalysis(request) {
             time = data.samples[0]?.[0] ?? data.trajectory[0]?.[0] ?? 0;
             slider.max = String(data.durationSeconds);
             slider.disabled = data.durationSeconds === 0;
-            el('analysisDuration').textContent = clock(data.durationSeconds, true);
-            el('analysisNotice').textContent = data.samples.length ? '' : 'This recording has no usable speed or pedal samples.';
+            uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
             el('trajectoryNotice').hidden = data.trajectory.length > 0;
             el('trajectoryLegend').hidden = !data.trajectory.length;
-            el('trajectoryNotice').textContent = data.trajectoryNotice || 'No position data in this recording. Map available with Channels.';
+            uiSetText(el('trajectoryNotice'), data.trajectoryNotice || 'No position data in this recording. Map available with Channels.');
             el('analysisContent').hidden = false;
             render();
             resizeObserver = new ResizeObserver(render);
@@ -243,7 +245,7 @@ function createRecordingAnalysis(request) {
         panel.hidden = false;
         el('analysisHistory').hidden = true;
         el('analysisRetry').hidden = true;
-        el('analysisNotice').textContent = 'Looking for completed recordings…';
+        uiSetText(el('analysisNotice'), 'Looking for completed recordings…');
         try {
             const rows = await request('/api/analysis/sessions', 'GET', controller.signal);
             if (controller.signal.aborted) return;
@@ -255,7 +257,7 @@ function createRecordingAnalysis(request) {
                 history.append(option);
             }
             if (!rows.length) {
-                el('analysisNotice').textContent = 'Analysis will appear here after a recording finishes.';
+                uiSetText(el('analysisNotice'), 'Analysis will appear here after a recording finishes.');
                 return;
             }
             el('analysisHistory').hidden = false;
@@ -299,5 +301,5 @@ function createRecordingAnalysis(request) {
     signals.onpointermove = event => {
         if (signals.hasPointerCapture(event.pointerId)) seekPointer(event);
     };
-    return {recordingChanged, hide};
+    return {recordingChanged, hide, render};
 }

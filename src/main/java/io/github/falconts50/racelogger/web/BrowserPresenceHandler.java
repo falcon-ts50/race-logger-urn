@@ -61,7 +61,7 @@ public final class BrowserPresenceHandler extends TextWebSocketHandler {
     }
 
     @EventListener
-    public void stopping(ApplicationLifecycle.ShutdownRequested event) {
+    public void stopping(ApplicationLifecycle.ShutdownChanged event) {
         var message = new TextMessage(json.writeValueAsString(event.status()));
         pages.values().forEach(session -> send(session, message));
     }

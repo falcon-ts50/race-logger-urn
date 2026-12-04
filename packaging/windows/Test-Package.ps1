@@ -57,6 +57,18 @@ function Assert-CleanExit([System.Diagnostics.Process] $Process, [string] $LogPa
     }
 }
 
+function Wait-DesktopReady([System.Diagnostics.Process] $Process, [string] $BaseUrl) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($Process.HasExited) { throw 'Packaged desktop exited before becoming ready' }
+        try {
+            $response = Invoke-WebRequest -Uri "$BaseUrl/api/status" -NoProxy -TimeoutSec 1
+            if ($response.StatusCode -eq 200) { return }
+        } catch { Start-Sleep -Milliseconds 100 }
+    }
+    throw 'Packaged desktop did not serve its HTTP API'
+}
+
 function Close-Page([System.Net.WebSockets.ClientWebSocket] $Page) {
     $timeout = [System.Threading.CancellationTokenSource]::new(5000)
     try {
@@ -83,16 +95,7 @@ try {
     $pagesLog = Join-Path $smokeDirectory 'dashboard-pages.log'
     $process = Start-Desktop $pagesLog @("--server.port=$port", '--race-logger.desktop.close-grace-seconds=1',
                                        '--race-logger.desktop.startup-timeout-seconds=30')
-    $deadline = [DateTime]::UtcNow.AddSeconds(30)
-    $ready = $false
-    while (!$ready -and [DateTime]::UtcNow -lt $deadline) {
-        if ($process.HasExited) { throw 'Packaged desktop exited before becoming ready' }
-        try {
-            $response = Invoke-WebRequest -Uri "$base/api/status" -NoProxy -TimeoutSec 1
-            $ready = $response.StatusCode -eq 200
-        } catch { Start-Sleep -Milliseconds 100 }
-    }
-    if (!$ready) { throw 'Packaged desktop did not serve its HTTP API' }
+    Wait-DesktopReady $process $base
     for ($i = 0; $i -lt 2; $i++) {
         $page = [System.Net.WebSockets.ClientWebSocket]::new()
         $pages.Add($page)
@@ -109,7 +112,18 @@ try {
     if ($response.StatusCode -ne 200) { throw 'The remaining dashboard page lost the HTTP API' }
     Close-Page $pages[1]
     Assert-CleanExit $process $pagesLog 20000
-    Write-Output 'Windows package passed: GUI/console launchers, JVM flags, startup timeout, two pages and last-page graceful exit.'
+    $process.Dispose()
+    $process = $null
+
+    # The interactive exit request also works when the page has no presence WebSocket.
+    $exitLog = Join-Path $smokeDirectory 'explicit-exit.log'
+    $process = Start-Desktop $exitLog @("--server.port=$port", '--race-logger.desktop.startup-timeout-seconds=30')
+    Wait-DesktopReady $process $base
+    $result = Invoke-RestMethod -Method Post -Uri "$base/api/application/shutdown?wait=true" -NoProxy `
+        -Headers @{'X-Race-Logger' = '1'} -TimeoutSec 15
+    if ($result.shutdownResult -ne 'FINISHED') { throw 'Desktop did not confirm that it is safe to close the tab' }
+    Assert-CleanExit $process $exitLog 20000
+    Write-Output 'Windows package passed launcher, startup timeout, page lifetime and confirmed exit checks.'
 } catch {
     Get-ChildItem -LiteralPath $smokeDirectory -Filter '*.log' | ForEach-Object {
         Get-Content -LiteralPath $_.FullName -Tail 100 | Write-Host
