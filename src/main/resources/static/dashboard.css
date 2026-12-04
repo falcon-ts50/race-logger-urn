@@ -87,7 +87,7 @@ header h1 { margin: 0; }
 header p { font-size: 14px; margin: 5px 0 0; }
 h2, summary { font-size: 17px; font-weight: 650; }
 :where(a, button, summary, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.muted, .session-meta, .language-picker { color: var(--muted); }
+.muted, .language-picker { color: var(--muted); }
 #applicationMessage { font-size: 13px; }
 .panel { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 20px; margin-top: 16px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 12px; }
@@ -137,7 +137,6 @@ details[open] > summary { margin-bottom: 20px; }
 .label-fields label { display: flex; flex-direction: column; gap: 8px; }
 .label-fields input, #folderPath { min-width: 0; padding: 8px; }
 #folderPath { max-width: 100%; box-sizing: border-box; }
-.session-meta { display: block; font-size: 13px; margin-top: 5px; }
 body:has(#shutdownPanel:not([hidden])) #applicationMessage, #shutdownPanel:not([hidden]) ~ :is(section, details) { display: none; }
 @media (max-width: 600px) {
     body { padding-inline: 12px; }

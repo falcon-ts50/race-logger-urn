@@ -7,6 +7,8 @@ import io.github.falconts50.racelogger.configuration.AutoRecordingSettings;
 import io.github.falconts50.racelogger.configuration.CaptureSettings;
 import io.github.falconts50.racelogger.application.measurement.ProbeRecorder;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
+import io.github.falconts50.racelogger.domain.Simulator;
+import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
 import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
 import io.github.falconts50.racelogger.domain.TelemetryUnavailableException;
@@ -22,6 +24,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -32,6 +35,8 @@ import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 
 @Timeout(15)
 class AutoRecordingServiceTest {
@@ -331,6 +336,75 @@ class AutoRecordingServiceTest {
         source.assertReleasedAndConfined();
     }
 
+    @Test
+    void capturesTwoGamesInOneProcessWithoutSharingSchemaOrPollingTheOtherGameDuringCapture() throws Exception {
+        var evo = new FakeSimulator(Simulator.EVO, Mode.ZERO);
+        var rally = new FakeSimulator(Mode.ACTIVE_STATIONARY);
+        var factories = List.<TelemetrySourceFactory>of(evo, rally);
+        var store = new CsvRecordingStore(temp.toString());
+        var probes = mock(ProbeRecorder.class);
+        var recordings = new RecordingService(factories, store, () -> new JavaPollingTimer(500_000),
+                new CaptureSettings(CaptureSettings.TimerMode.JAVA_PARK, 500, 8192, 1),
+                new RecordingLabelsService(), probes);
+        var automatic = new AutoRecordingService(recordings, factories, new AutoRecordingSettings(true, 20, 100));
+        try {
+            automatic.ready();
+            await(() -> recordings.activeSimulator() == Simulator.RALLY && recordings.status().samples() >= 5);
+            UUID rallyId = UUID.fromString(recordings.status().recordingId());
+            assertThat(automatic.simulatorName()).isEqualTo("Assetto Corsa Rally");
+            int evoProbeAttempts = evo.attempts.get();
+            evo.mode.set(Mode.ACTIVE_STATIONARY);
+            assertRemains(() -> recordings.activeSimulator() == Simulator.RALLY && evo.attempts.get() == evoProbeAttempts);
+
+            rally.mode.set(Mode.ZERO);
+            await(() -> recordings.activeSimulator() == Simulator.EVO && recordings.status().samples() >= 5);
+            UUID evoId = UUID.fromString(recordings.status().recordingId());
+            assertThat(automatic.simulatorName()).isEqualTo("Assetto Corsa EVO");
+            evo.mode.set(Mode.ZERO);
+            await(() -> !recordings.busy() && automatic.status().state() == AutoRecordingStatus.State.WAITING_FOR_SESSION);
+            assertThat(store.list()).containsExactlyInAnyOrder(rallyId, evoId);
+            var rallyRows = Files.readAllLines(store.path(rallyId));
+            var evoRows = Files.readAllLines(store.path(evoId));
+            assertThat(rallyRows.getFirst()).isEqualTo(RecordingCsvFormat.RALLY.header());
+            assertThat(rallyRows.get(1).split(",")).hasSize(9);
+            assertThat(evoRows.getFirst()).isEqualTo(RecordingCsvFormat.EVO.header());
+            assertThat(evoRows.get(1)).endsWith(",1.0,-2.0,3.0,4.0");
+            verify(probes).open(rallyId);
+            verify(probes, never()).open(evoId);
+            verify(probes).skipUnsupported(evoId);
+        } finally {
+            automatic.shutdown();
+            recordings.shutdown();
+        }
+        evo.assertReleasedAndConfined();
+        rally.assertReleasedAndConfined();
+    }
+
+    @Test
+    void confirmedLiveEvoWinsIfBothGamesStartTogether() throws Exception {
+        var evo = new FakeSimulator(Simulator.EVO, Mode.ACTIVE_STATIONARY);
+        var rally = new FakeSimulator(Mode.ACTIVE_STATIONARY);
+        var factories = List.<TelemetrySourceFactory>of(evo, rally);
+        var store = new CsvRecordingStore(temp.toString());
+        var recordings = new RecordingService(factories, store, () -> new JavaPollingTimer(500_000),
+                new CaptureSettings(CaptureSettings.TimerMode.JAVA_PARK, 500, 8192, 1),
+                new RecordingLabelsService(), mock(ProbeRecorder.class));
+        var automatic = new AutoRecordingService(recordings, factories, new AutoRecordingSettings(true, 20, 100));
+        try {
+            automatic.ready();
+            await(() -> recordings.status().samples() >= 5);
+            assertThat(recordings.activeSimulator()).isEqualTo(Simulator.EVO);
+            assertThat(rally.opened.get()).isEqualTo(1);
+            assertThat(rally.active.get()).isZero();
+            assertThat(store.list()).hasSize(1);
+        } finally {
+            automatic.shutdown();
+            recordings.shutdown();
+        }
+        evo.assertReleasedAndConfined();
+        rally.assertReleasedAndConfined();
+    }
+
     private Fixture fixture(FakeSimulator source) {
         return new Fixture(source, temp, () -> new JavaPollingTimer(500_000));
     }
@@ -360,9 +434,9 @@ class AutoRecordingServiceTest {
 
         Fixture(FakeSimulator source, Path directory, PollingTimerFactory timers, boolean automaticEnabled) {
             store = new CsvRecordingStore(directory.toString());
-            recordings = new RecordingService(source, store, timers,
+            recordings = new RecordingService(List.of(source), store, timers,
                     new CaptureSettings(CaptureSettings.TimerMode.JAVA_PARK, 500, 8192, 1), new RecordingLabelsService(), mock(ProbeRecorder.class));
-            automatic = new AutoRecordingService(recordings, source,
+            automatic = new AutoRecordingService(recordings, List.of(source),
                     new AutoRecordingSettings(automaticEnabled, 20, 100));
         }
 
@@ -380,6 +454,7 @@ class AutoRecordingServiceTest {
     }
 
     private static final class FakeSimulator implements TelemetrySourceFactory {
+        final Simulator simulator;
         final AtomicReference<Mode> mode;
         final AtomicInteger attempts = new AtomicInteger();
         final AtomicInteger opened = new AtomicInteger();
@@ -392,7 +467,14 @@ class AutoRecordingServiceTest {
         volatile CloseGate firstCloseGate;
         volatile IOException openFailure;
 
-        FakeSimulator(Mode mode) { this.mode = new AtomicReference<>(mode); }
+        FakeSimulator(Mode mode) { this(Simulator.RALLY, mode); }
+
+        FakeSimulator(Simulator simulator, Mode mode) {
+            this.simulator = simulator;
+            this.mode = new AtomicReference<>(mode);
+        }
+
+        @Override public Simulator simulator() { return simulator; }
 
         @Override public boolean supported() { return true; }
 
@@ -406,6 +488,11 @@ class AutoRecordingServiceTest {
             return new TelemetrySource() {
                 private boolean released;
 
+                @Override public SessionState sessionState() {
+                    if (simulator == Simulator.RALLY) return SessionState.UNKNOWN;
+                    return mode.get() == Mode.ACTIVE_STATIONARY ? SessionState.LIVE : SessionState.INACTIVE;
+                }
+
                 @Override public TelemetryFrame read() {
                     checkOwner(owner, "read");
                     reads.incrementAndGet();
@@ -413,7 +500,8 @@ class AutoRecordingServiceTest {
                     int id = current == Mode.FROZEN ? 123 : packet.incrementAndGet();
                     return current == Mode.ZERO || current == Mode.ABSENT
                             ? new TelemetryFrame(id, 0, 0, 0, 0, 0, 0, 0)
-                            : new TelemetryFrame(id, 0, 0, 20, 0, 1200, 0, 0);
+                            : new TelemetryFrame(id, 0, 0, 20, 0, 1200, 0, 0, simulator == Simulator.EVO
+                                    ? new TelemetryFrame.WheelSpeeds(1, -2, 3, 4) : null);
                 }
 
                 @Override public void close() throws IOException {

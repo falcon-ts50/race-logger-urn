@@ -1,5 +1,6 @@
 package io.github.falconts50.racelogger.web;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import io.github.falconts50.racelogger.application.RecordingService;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData;
 import io.github.falconts50.racelogger.infrastructure.analysis.RallyAnalysisReader;
@@ -14,6 +15,8 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -36,28 +39,48 @@ public final class AnalysisController {
     public record Session(UUID id, String fileName, Instant startedAt, String source, String directory,
                           String track, String car, Double durationSeconds, Boolean hasTrajectory, boolean nativeWheelSpeeds) { }
 
+    public record HistoryEntry(@JsonUnwrapped Session session, boolean analysisAvailable, boolean diagnosticsAvailable,
+                               String diagnosticsFileName, boolean legacy) { }
+    public record History(List<HistoryEntry> recordings, List<String> warnings) { }
+
     @GetMapping("/analysis/sessions")
-    public List<Session> sessions() throws IOException {
+    public List<Session> sessions() {
+        return history().recordings().stream().filter(HistoryEntry::analysisAvailable).map(HistoryEntry::session).toList();
+    }
+
+    @GetMapping("/analysis/history")
+    public History history() {
         var cancelled = recorder.analysisCancellation();
         requireIdle(cancelled);
-        var result = new ArrayList<Session>();
+        var entries = new ArrayList<HistoryEntry>();
+        List<String> warnings;
         try {
-            library.visitRecordings(cancelled, (source, descriptor, completed) -> {
-                if (completed == null) return;
+            warnings = library.visitRecordings(cancelled, (source, descriptor, completed) -> {
+                var id = descriptor.id();
                 var labels = descriptor.metadata();
-                var probe = source.probes().finalizedGraphicsCsv(descriptor.id(), completed.startedAt());
-                double elapsed = completed.recording().elapsedSeconds();
-                var channels = RallyAnalysisReader.historyChannels(source.recordings().path(descriptor.id()), probe, cancelled);
-                result.add(new Session(descriptor.id(), descriptor.fileName(), completed.startedAt(),
-                        source.id(), source.directory().toString(), labels.track(), labels.car(),
-                        Double.isFinite(elapsed) && elapsed > 0 ? elapsed : null,
-                        channels.hasTrajectory(), channels.nativeWheelSpeeds()));
+                var startedAt = descriptor.createdAt();
+                Double duration = null;
+                var channels = new RallyAnalysisReader.HistoryChannels(null, false);
+                if (completed != null) {
+                    startedAt = completed.startedAt();
+                    var probe = source.probes().finalizedGraphicsCsv(id, startedAt);
+                    channels = RallyAnalysisReader.historyChannels(source.recordings().path(id), probe, cancelled);
+                    double elapsed = completed.recording().elapsedSeconds();
+                    if (Double.isFinite(elapsed) && elapsed > 0) duration = elapsed;
+                }
+                var session = new Session(id, descriptor.fileName(), startedAt, source.id(), source.directory().toString(),
+                        labels.track(), labels.car(), duration, channels.hasTrajectory(), channels.nativeWheelSpeeds());
+                boolean hasDiagnostics = completed != null || Files.isRegularFile(source.recordings().diagnosticsPath(id),
+                        LinkOption.NOFOLLOW_LINKS);
+                entries.add(new HistoryEntry(session, completed != null, hasDiagnostics,
+                        descriptor.diagnosticsFileName(), descriptor.legacy()));
             });
         } catch (CancellationException interrupted) { throw busy(); }
-        result.sort(Comparator.comparing(Session::startedAt).reversed().thenComparing(Session::fileName)
-                .thenComparing(Session::source).thenComparing(Session::id));
+        var byStart = Comparator.comparing(Session::startedAt).reversed().thenComparing(Session::fileName)
+                .thenComparing(Session::source).thenComparing(Session::id);
+        entries.sort(Comparator.comparing(HistoryEntry::session, byStart));
         requireIdle(cancelled);
-        return result;
+        return new History(entries, warnings);
     }
 
     @GetMapping("/sessions/{id}/analysis")

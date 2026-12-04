@@ -72,7 +72,6 @@ jobs:
             '--java-options', '-Drace-logger.open-browser=true',
             '--java-options', '-Drace-logger.desktop.enabled=true',
             '--add-launcher', 'RaceLoggerDebug=packaging/windows/RaceLoggerDebug.properties',
-            '--add-launcher', 'RaceLoggerEvo=packaging/windows/RaceLoggerEvo.properties',
             '--dest', 'dist'
           )
           jpackage @packageArgs
@@ -87,7 +86,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/RaceLogger/tools | Out-Null
           Copy-Item tools/wheel_slip.py dist/RaceLogger/tools/
           Copy-Item docs/WHEEL-SLIP.md dist/RaceLogger/
-      - name: Verify Windows launchers and desktop shutdown
+      - name: Verify Windows game switching and desktop shutdown
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./packaging/windows/Test-Package.ps1 -ImagePath dist/RaceLogger

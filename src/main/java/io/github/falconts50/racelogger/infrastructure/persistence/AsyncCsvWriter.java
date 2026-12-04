@@ -19,7 +19,7 @@ public final class AsyncCsvWriter implements AutoCloseable {
     private record Sample(long elapsedNanos, TelemetryFrame frame) { }
     public record Progress(long written, TimingSummary timing) { }
 
-    private final CsvRecordingStore store;
+    private final RecordingCsvFormat format;
     private final BufferedWriter output;
     private final SpscRingBuffer<Sample> queue;
     private final Thread worker;
@@ -29,8 +29,8 @@ public final class AsyncCsvWriter implements AutoCloseable {
     private long drops;
     private int highWater;
 
-    private AsyncCsvWriter(CsvRecordingStore store, BufferedWriter output, int capacity) {
-        this.store = store;
+    private AsyncCsvWriter(RecordingCsvFormat format, BufferedWriter output, int capacity) {
+        this.format = format;
         this.output = output;
         this.queue = new SpscRingBuffer<>(capacity);
         this.worker = Thread.ofPlatform().name("acr-csv-writer").unstarted(this::consume);
@@ -38,18 +38,18 @@ public final class AsyncCsvWriter implements AutoCloseable {
 
     public static AsyncCsvWriter open(CsvRecordingStore store, UUID id, int capacity) throws IOException {
         BufferedWriter output = store.create(id);
-        return start(store, output, capacity);
+        return start(RecordingCsvFormat.RALLY, output, capacity);
     }
 
     public static AsyncCsvWriter open(CsvRecordingStore store, UUID id, int capacity,
-                                      Instant requestedAt, SessionMetadata metadata) throws IOException {
-        BufferedWriter output = store.create(id, requestedAt, metadata);
-        return start(store, output, capacity);
+                                      Instant requestedAt, SessionMetadata metadata, RecordingCsvFormat format) throws IOException {
+        BufferedWriter output = store.create(id, requestedAt, metadata, format);
+        return start(format, output, capacity);
     }
 
-    private static AsyncCsvWriter start(CsvRecordingStore store, BufferedWriter output, int capacity) throws IOException {
+    private static AsyncCsvWriter start(RecordingCsvFormat format, BufferedWriter output, int capacity) throws IOException {
         try {
-            var writer = new AsyncCsvWriter(store, output, capacity);
+            var writer = new AsyncCsvWriter(format, output, capacity);
             writer.worker.start();
             return writer;
         } catch (RuntimeException | Error failure) {
@@ -89,7 +89,7 @@ public final class AsyncCsvWriter implements AutoCloseable {
                     LockSupport.parkNanos(1_000_000);
                 } else {
                     long start = System.nanoTime();
-                    store.write(output, sample.elapsedNanos(), sample.frame());
+                    format.write(output, sample.elapsedNanos(), sample.frame());
                     timing.add(System.nanoTime() - start);
                     written++;
                 }

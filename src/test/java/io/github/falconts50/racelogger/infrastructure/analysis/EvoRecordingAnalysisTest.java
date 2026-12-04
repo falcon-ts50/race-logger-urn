@@ -5,7 +5,8 @@ import io.github.falconts50.racelogger.infrastructure.persistence.CsvRecordingSt
 import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.mock.env.MockEnvironment;
+import io.github.falconts50.racelogger.domain.SessionMetadata;
+import java.time.Instant;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,19 +20,17 @@ class EvoRecordingAnalysisTest {
 
     @Test
     void schemaIsDurableBeforeFirstFrameAndRoundTripsNativeWheelSpeeds() throws Exception {
-        var env = new MockEnvironment();
-        env.setActiveProfiles("evo");
-        var store = new CsvRecordingStore(directory.toString(), env);
+        var store = new CsvRecordingStore(directory.toString());
         var id = UUID.randomUUID();
         var reader = new RallyAnalysisReader();
-        try (var writer = store.create(id)) {
+        try (var writer = store.create(id, Instant.now(), SessionMetadata.unknown(), RecordingCsvFormat.EVO)) {
             assertThat(Files.readAllLines(store.path(id))).containsExactly(RecordingCsvFormat.EVO.header());
             var empty = reader.overview(store.path(id), null, () -> false);
             assertThat(empty.nativeWheelSpeeds()).isTrue();
             assertThat(empty.samples()).isEmpty();
-            store.write(writer, 0, new TelemetryFrame(1, 0, 1, 10, 2, 3500, .5f, 72,
+            RecordingCsvFormat.EVO.write(writer, 0, new TelemetryFrame(1, 0, 1, 10, 2, 3500, .5f, 72,
                     new TelemetryFrame.WheelSpeeds(0, -10, 20, Float.NaN)));
-            store.write(writer, 10_000_000, new TelemetryFrame(2, .5f, 0, 10, 2, 3500, .5f, 70));
+            RecordingCsvFormat.EVO.write(writer, 10_000_000, new TelemetryFrame(2, .5f, 0, 10, 2, 3500, .5f, 70));
         }
 
         // Even a sidecar supplied by the caller must not enable the Rally channel decoder.

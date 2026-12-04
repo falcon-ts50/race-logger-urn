@@ -190,6 +190,7 @@ $launcherExitCode = $null
 try {
     $arguments = @(
         "--server.port=$Port",
+        '--race-logger.auto-record.simulator=rally',
         "--race-logger.channels.enabled=$($compactEnabled.ToString().ToLowerInvariant())",
         "--race-logger.probe.enabled=$($probeEnabled.ToString().ToLowerInvariant())",
         "--race-logger.probe.max-seconds=$([Math]::Max(10, $DurationSeconds))",
