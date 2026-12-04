@@ -101,7 +101,11 @@ function Test-StandardRecording([string] $BaseUrl, [string] $OutputDirectory) {
         $guard = @{'X-Race-Logger' = '1'}
         Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/recording/auto/true" -NoProxy -Headers $guard | Out-Null
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        for ($packet = 1; $clock.Elapsed.TotalSeconds -lt 3; $packet++) {
+        for ($packet = 1; $clock.Elapsed.TotalSeconds -lt 5; $packet++) {
+            # Calibrate while coasting, then apply the brake and slow only wheel 0.
+            $braking = $clock.Elapsed.TotalSeconds -ge 3 -and $clock.Elapsed.TotalSeconds -lt 4
+            $p.Write(8, [single]$(if ($braking) { 0.8 } else { 0 }))
+            $p.Write(104, [single]$(if ($braking) { 10 } else { 60 }))
             $g.Write(264, [single](50 + 20 * $clock.Elapsed.TotalSeconds))
             $g.Write(0, [int]$packet)
             $p.Write(0, [int]$packet)
@@ -124,6 +128,19 @@ function Test-StandardRecording([string] $BaseUrl, [string] $OutputDirectory) {
         if ($analysis.samples.Count -lt 2 -or $analysis.trajectory.Count -lt 2 -or
             $analysis.trajectory[-1][12] -lt 5 -or $analysis.instruments.Count -lt 2 -or
             $analysis.instruments[0][5][1] -ne 29) { throw 'The packaged dashboard could not analyze the captured channels' }
+        $detail = Invoke-RestMethod -Uri "$BaseUrl/api/sessions/$($recording.recordingId)/analysis/trajectory?time=2" -NoProxy
+        $candidateFound = $false
+        foreach ($wheelSample in $detail.wheels) {
+            $rpm = $wheelSample[1]
+            $flags = $wheelSample[2]
+            if ($null -ne $flags -and $flags[0] -eq $true -and $flags[1] -eq $false -and
+                $flags[2] -eq $false -and $flags[3] -eq $false -and
+                [Math]::Abs($rpm[0] - 95.5) -lt 1 -and [Math]::Abs($rpm[1] - 573) -lt 1) {
+                $candidateFound = $true
+                break
+            }
+        }
+        if (!$candidateFound) { throw 'The recorded braking interval did not isolate the slow wheel' }
     } finally {
         for ($i = $owned.Count - 1; $i -ge 0; $i--) { $owned[$i].Dispose() }
     }

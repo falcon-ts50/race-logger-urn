@@ -108,3 +108,5 @@ Wheel pressures and core temperatures are candidate four-channel arrays. The UI 
 Kelvin (displayed as °C), with FL, FR, RL, RR order. The temperature colour scale and pressure
 bars span their respective recorded ranges. No optimal operating range has been calibrated. Front-wheel rotation is a
 schematic projection of the normalized steering input.
+
+Wheel RPM and braking assessments use the native physics samples of the requested time window. The overview scan estimates four effective rolling radii from up to 4,096 coasting observations. The compact reader joins the nearest primary controls within 10 ms using sparse seek offsets and two adjacent native rows. A raw physics snapshot already has the controls for that instant. The client selects a nearby physics measurement for the cursor and clears the wheel readings when it crosses a data gap. The event thresholds and validation procedure are in the [wheel analysis guide](WHEEL-SLIP.md).
