@@ -13,7 +13,6 @@ button#exit{background:transparent;color:#e8eef5;border:1px solid #66758a;margin
 a,.download-link{color:#9ed5ff}.download-link{background:none;border:0;padding:0;margin:0 0 0 14px;text-decoration:underline;font-size:14px}#notice,#downloadsNotice,#presenceMessage{color:#f6c797}#notice:empty,#downloadsNotice:empty,#presenceMessage:empty{display:none}
 ul{overflow-wrap:anywhere;padding-left:22px}li{margin:12px 0}summary{cursor:pointer}details[open]>summary{margin-bottom:20px}#shutdownPanel{border-color:#a4e1bc}[hidden]{display:none!important}
 .label-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;margin:16px 0}.label-fields label{display:flex;flex-direction:column;gap:8px}.label-fields input{font:inherit;color:inherit;background:#111720;border:1px solid #66758a;border-radius:6px;padding:10px;min-width:0}.label-fields input:disabled{opacity:.5}.session-meta{display:block;color:#a7b2c2;font-size:13px;margin-top:5px}#labelsNotice{color:#f6c797}#labelsNotice:empty{display:none}
-.signal-values .speed-unit{display:inline}
 .header-actions{flex-wrap:wrap;min-width:0}.language-picker{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:#a7b2c2}
 .language-picker select{font:inherit;color:#e8eef5;background:#111720;border:1px solid #66758a;border-radius:6px;padding:6px}
 body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([hidden]) ~ :is(section,details){display:none}
@@ -22,6 +21,7 @@ body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([h
 <link rel="stylesheet" href="/analysis.css">
 <script src="/locale-messages.js" defer></script>
 <script src="/locale.js" defer></script>
+<script src="/load-map.js" defer></script>
 <script src="/analysis.js" defer></script>
 <script src="/dashboard.js" defer></script>
 </head>
@@ -37,30 +37,80 @@ body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([h
 <p id="analysisNotice" role="status"></p><button id="analysisRetry" type="button" hidden data-ui>Retry analysis</button>
 <div id="analysisContent" hidden>
     <div class="analysis-plots">
-        <section class="analysis-card" aria-labelledby="trajectoryTitle">
+        <section class="analysis-card path-card" aria-labelledby="trajectoryTitle">
             <h3 id="trajectoryTitle" data-ui>Trajectory</h3>
             <div class="plot-frame map-frame">
                 <canvas id="trajectoryPlot" data-ui-aria-label aria-label="Recorded vehicle path"></canvas>
-                <span id="trajectoryCursor" class="map-marker" hidden></span>
+                <span id="trajectoryCursor" class="map-marker" aria-hidden="true" hidden><i class="cursor-load"></i></span>
                 <p id="trajectoryNotice" hidden></p>
             </div>
             <div id="trajectoryLegend" class="map-legend">
-                <span data-ui>Longitudinal · experimental</span>
-                <div class="map-scale"><span data-ui>Braking</span><span data-ui>Steady</span><span data-ui>Acceleration</span></div>
+                <div class="map-scale"><span data-ui>Braking · forward</span><span data-ui>Steady</span><span data-ui>Acceleration · rearward</span></div>
+                <div class="path-keys">
+                    <span><i class="axis-key"></i><span data-ui>Position</span></span>
+                    <span><i class="load-key"></i><span data-ui>Lateral load</span></span>
+                    <span><i class="slip-key"></i><span data-ui>Body slip ≥ 8°</span></span>
+                </div>
             </div>
         </section>
-        <section class="analysis-card" aria-labelledby="signalsTitle">
-            <h3 id="signalsTitle" data-ui>Speed &amp; pedals</h3>
-            <div class="signal-values">
-                <div class="speed-value"><span data-ui>Speed</span><strong id="analysisSpeed">—</strong> <span class="speed-unit" data-ui>km/h</span></div>
-                <div class="gas-value"><span data-ui>Throttle</span><strong id="analysisGas">—</strong> %</div>
-                <div class="brake-value"><span data-ui>Brake</span><strong id="analysisBrake">—</strong> %</div>
+        <section class="analysis-card tyres-card" aria-labelledby="tyresTitle">
+            <div class="card-heading"><h3 id="tyresTitle" data-ui>Tyres</h3>
+                <span class="steering-readout"><span data-ui>Steering input</span> <b id="analysisSteer">—</b></span></div>
+            <div class="tyre-grid">
+                    <div class="tyre-reading fl"><span class="wheel-label" data-ui>Front left</span>
+                        <span class="tyre-temp"><strong id="temp-fl">—</strong> °C</span>
+                        <span class="tyre-pressure"><i class="pressure-bar" id="bar-fl" aria-hidden="true"></i><strong id="pressure-fl">—</strong> psi</span></div>
+                    <div class="tyre-reading fr"><span class="wheel-label" data-ui>Front right</span>
+                        <span class="tyre-temp"><strong id="temp-fr">—</strong> °C</span>
+                        <span class="tyre-pressure"><i class="pressure-bar" id="bar-fr" aria-hidden="true"></i><strong id="pressure-fr">—</strong> psi</span></div>
+                    <div class="tyre-reading rl"><span class="wheel-label" data-ui>Rear left</span>
+                        <span class="tyre-temp"><strong id="temp-rl">—</strong> °C</span>
+                        <span class="tyre-pressure"><i class="pressure-bar" id="bar-rl" aria-hidden="true"></i><strong id="pressure-rl">—</strong> psi</span></div>
+                    <div class="tyre-reading rr"><span class="wheel-label" data-ui>Rear right</span>
+                        <span class="tyre-temp"><strong id="temp-rr">—</strong> °C</span>
+                        <span class="tyre-pressure"><i class="pressure-bar" id="bar-rr" aria-hidden="true"></i><strong id="pressure-rr">—</strong> psi</span></div>
+                <div class="chassis" aria-hidden="true">
+                    <i class="axle front"></i><i class="axle rear"></i><i class="shell"></i>
+                    <i class="tyre fl" id="wheel-fl"></i><i class="tyre fr" id="wheel-fr"></i>
+                    <i class="tyre rl" id="wheel-rl"></i><i class="tyre rr" id="wheel-rr"></i>
+                </div>
             </div>
-            <div class="plot-frame">
-                <canvas id="signalsPlot" data-ui-aria-label aria-label="Speed and pedal position over recording time"></canvas>
+            <p id="tyreHelp" class="analysis-note" data-ui>Tyre colour shows temperature. Blue bars show pressure. Both use this run’s range. Units and wheel order are provisional.</p>
+        </section>
+        <section class="analysis-card pedals-card" aria-labelledby="signalsTitle">
+            <div class="card-heading"><h3 id="signalsTitle" data-ui>Pedals</h3>
+                <div class="pedal-values">
+                    <span class="gas-value"><i></i><span data-ui>Throttle</span> <b id="analysisGas">—</b>%</span>
+                    <span class="brake-value"><i></i><span data-ui>Brake</span> <b id="analysisBrake">—</b>%</span>
+                </div>
+            </div>
+            <div class="plot-frame pedal-frame">
+                <canvas id="signalsPlot" data-ui-aria-label aria-label="Throttle and brake over recording time"></canvas>
                 <span id="signalsCursor" class="chart-marker" hidden></span>
+                <i id="gasCursor" class="pedal-dot" aria-hidden="true" hidden></i>
+                <i id="brakeCursor" class="pedal-dot" aria-hidden="true" hidden></i>
             </div>
         </section>
+        <aside class="instrument-rail" data-ui-aria-label aria-label="Vehicle instruments">
+            <section class="analysis-card speed-card" aria-labelledby="speedTitle">
+                <h3 id="speedTitle" data-ui>Speed</h3>
+                <div class="speed-reading"><strong id="analysisSpeed">—</strong> <span data-ui>km/h</span></div>
+                <div class="plot-frame speed-frame"><canvas id="speedPlot" data-ui-aria-label aria-label="Speed over recording time"></canvas>
+                    <span id="speedCursor" class="chart-marker" hidden></span></div>
+            </section>
+            <section class="analysis-card rose-card" aria-labelledby="roseTitle">
+                <h3 id="roseTitle" data-ui>G-force plot</h3>
+                <canvas id="rosePlot" data-ui-aria-label aria-label="Felt load relative to the car"></canvas>
+                <dl class="load-values"><div><dt id="longDirection" data-ui>Longitudinal</dt><dd id="analysisLong">—</dd></div>
+                    <div><dt id="latDirection" data-ui>Lateral</dt><dd id="analysisLat">—</dd></div></dl>
+                <p class="analysis-note" data-ui>Experimental scale</p>
+            </section>
+            <section class="analysis-card slip-card" aria-labelledby="slipTitle">
+                <h3 id="slipTitle" data-ui>Body slip</h3>
+                <div id="slipReading" class="slip-reading"><i class="slip-key"></i><strong id="analysisSlip">—</strong><span>°</span></div>
+                <p class="analysis-note" data-ui>Angle between body and travel above 18 km/h. Hatching starts at 8°.</p>
+            </section>
+        </aside>
     </div>
     <div class="scrubber">
         <label for="analysisTime" data-ui>Recording time</label>

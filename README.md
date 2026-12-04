@@ -41,9 +41,15 @@ See the [measurement guide / инструкция по измерению](docs/
 
 ## Review a recording / Разбор заезда
 
-After saving finishes, use the timeline to inspect speed and pedals at the same instant. Choose another completed run from the recording selector. A Channels run with positions also shows a map relative to its first observed position. The experimental trace turns red under acceleration, green near zero and blue under braking. Gaps and detected position jumps break the line. Starting a recording returns the dashboard to capture mode.
+The dashboard opens the latest completed recording. Move the timeline or select a point on the map or pedal chart to inspect the same instant across the instruments. Use the recording selector for older runs. Speed, throttle, brake and the steering input come from the primary CSV. The extra instruments use the optional Channels sidecar.
 
-После сохранения заезда панель показывает скорость и педали на общей шкале времени. Передвинь курсор или выбери другой заезд из истории. Для Channels с координатами рядом появится карта. Время отсчитывается от начала записи, координаты — от первой измеренной позиции. В обычном режиме и Baseline доступны графики скорости и педалей.
+The thin reference line follows the measured position from the first observed point. Rearward load under acceleration colours the path red, steady motion green and forward load under braking blue. The ribbon extends on the side of the felt lateral load shown by the G-force plot. Hatching marks a horizontal body slip angle of at least 8° at speeds of 18 km/h or more. This angle describes the direction of travel relative to the car's longitudinal axis. Individual tyre lock-up requires separate evidence.
+
+После сохранения заезда панель открывает последнюю запись. Двигай ползунок или щёлкни по траектории либо графику педалей. Все приборы покажут один момент. Другой заезд можно выбрать из истории. Скорость, газ, тормоз и положение руля берутся из основного CSV. Для карты, розы перегрузок, шин и угла увода нужна запись профиля **Channels** с соответствующими каналами.
+
+Тонкая линия показывает измеренную траекторию от первой доступной позиции. Красный цвет означает разгон, зелёный — движение с продольной перегрузкой около нуля, синий — замедление. Лента растёт в сторону боковой перегрузки, показанную на розе. Штриховка отмечает угол между продольной осью кузова и направлением движения от 8° при скорости от 18 км/ч. Это ориентир для разбора движения машины. Для определения блокировки отдельного колеса и момента отпускания тормоза нужна отдельная проверка.
+
+The front wheel drawing follows the steering command. Tyre colours run from cooler to warmer within the recording, and a blue bar at each wheel shows relative pressure. The displayed temperature and pressure units and FL/FR/RL/RR assignment are provisional for Rally 0.7. Missing samples and gaps have no reading.
 
 The saved history automatically includes the configured output, the normal `~/RaceLogger/recordings`
 directory and up to 256 run folders directly under `~/RaceLogger/measurements` (newest folder names first).
@@ -144,7 +150,7 @@ Settings: `--race-logger.auto-record.enabled` (default true), `--race-logger.aut
 JDK 25 and Maven 3.9+:
 ```sh
 mvn clean verify
-node --test src/test/js/dashboard.test.mjs
+node --test "src/test/js/*.test.mjs"
 java --enable-native-access=ALL-UNNAMED -jar target/race-logger-0.1.0-SNAPSHOT.jar
 ```
 Open http://127.0.0.1:8080/. Linux can start the server and inspect/export files, but native capture is Windows x64 only. Use --server.port=8090 to change the port and --race-logger.recording-directory=/your/path to change storage.
@@ -203,4 +209,4 @@ All POST endpoints require `X-Race-Logger: 1`. Recording commands are rejected o
 Sidecar schema version 2 includes the recording UUID, automatic/manual trigger, requested/start/end UTC timestamps, termination reason, capture settings and final `RecordingStatus` with packet gaps, queue drops and timing summaries. Its `recordingFile` descriptor adds readable filenames, date, daily sequence and labels with their origins. Version 1 remains readable without that descriptor. Sidecars are published by a same-directory atomic rename. Failure to save metadata marks the run FAILED and pauses automation; the existing CSV stays available. A missing sidecar after a crash is not evidence that the CSV is complete.
 
 ## Limitations
-Real-game captures have exercised automatic start and capture near 333 Hz. Offline trajectory and longitudinal colouring use experimental Rally 0.7 probe fields. Calibrated G values, tyre units, slip classification and EVO support require separate validation. Recording stops after five seconds without changed packets, one hour, debug manual stop, application exit, or the experimental all-zero heuristic after prior active telemetry. The heuristic can be disabled. See [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and [validation](docs/VALIDATION.md).
+Real-game captures have exercised automatic start and capture near 333 Hz. The offline cockpit uses experimental Rally 0.7 probe fields for trajectory, body attitude, loads and tyres. Absolute G scale, tyre units, wheel slip classification and EVO support require separate validation. Recording stops after five seconds without changed packets, one hour, debug manual stop, application exit, or the experimental all-zero heuristic after prior active telemetry. The heuristic can be disabled. See [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and [validation](docs/VALIDATION.md).

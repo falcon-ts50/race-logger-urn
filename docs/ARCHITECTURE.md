@@ -75,4 +75,25 @@ This handedness is checked against the Rally 0.7 calibration annotated by the dr
 then left. The previous projection rendered the first bend counterclockwise (about 125 degrees)
 and the second clockwise (about 91 degrees); the corrected projection restores their directions.
 This establishes display handedness for that capture, not geographic north or an EVO axis contract.
-Stored coordinates and analysis API values are unchanged.
+Stored coordinates retain their original axes. The overview appends optional steering to primary
+rows and optional body-relative load, heading, horizontal world velocity and slip to trajectory rows. Physics instruments have
+their own timestamped series so wheel values remain available even without a usable position.
+
+The body-forward unit vector in raw X/Z is (−sin heading, cos heading). A comparison against the
+world and local horizontal velocity vectors in the Rally recording supports this convention even in
+reverse. The raw longitudinal acceleration channel is positive under acceleration, so felt load
+points rearward on the rose. The lateral channel is positive for felt load to the driver's right.
+Both views use these same channels. Each ribbon cross-section starts on the measured line and
+ends on the corresponding side of the vehicle. An unavailable heading suppresses the ribbon.
+The cursor can still mark a measured position. Measured world velocity supplies the direction of
+travel independently of body heading, including in reverse.
+
+The experimental slip reading is the acute angle between the horizontal local velocity and the
+longitudinal body axis, atan2(|local X|, |local Z|). The absolute components handle reverse.
+Only observations with horizontal speed of at least 5 m/s qualify. The plotted hatching threshold
+of 8° is a display choice. A tyre can lock while the car still travels straight.
+
+Wheel pressures and core temperatures are candidate four-channel arrays. The UI assumes psi and
+Kelvin (displayed as °C), with FL, FR, RL, RR order. The temperature colour scale and pressure
+bars span their respective recorded ranges. No optimal operating range has been calibrated. Front-wheel rotation is a
+schematic projection of the normalized steering input.

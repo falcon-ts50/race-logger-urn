@@ -50,7 +50,7 @@ jobs:
         with:
           node-version: '24'
       - name: Verify dashboard lifecycle
-        run: node --test src/test/js/dashboard.test.mjs
+        run: node --test "src/test/js/*.test.mjs"
       - run: mvn --batch-mode --no-transfer-progress clean verify
       - name: Package portable Windows app
         if: runner.os == 'Windows'

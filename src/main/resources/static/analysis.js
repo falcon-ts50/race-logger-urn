@@ -6,7 +6,7 @@ function createRecordingAnalysis(request) {
     const margin = {left: 34, right: 9, top: 8, bottom: 23};
     let observed = null, indexRequest = null, recordingRequest = null;
     let retryAfterConflict = 0, conflictRetried = false;
-    let data = null, project = null, time = 0, resizeObserver = null;
+    let data = null, time = 0, resizeObserver = null;
     let entries = new Map();
     const entryKey = row => row.source ? row.source + '/' + row.id : row.id;
 
@@ -19,156 +19,199 @@ function createRecordingAnalysis(request) {
         return minutes + ':' + remainder;
     }
 
+    const map = createLoadMap();
+    const corners = ['fl', 'fr', 'rl', 'rr'];
+    let temperatureRange, pressureRange, startTime;
+
+    function wheelRange(rows, column) {
+        let min = Infinity, max = -Infinity;
+        for (const row of rows) {
+            for (const value of row[column] || []) {
+                if (Number.isFinite(value)) {
+                    min = Math.min(min, value);
+                    max = Math.max(max, value);
+                }
+            }
+        }
+        return {min, max};
+    }
+
+    function inRange(value, {min, max}) {
+        return max > min ? Math.max(0, Math.min(1, (value - min) / (max - min))) : .5;
+    }
+
     function surface(id) {
         const canvas = el(id);
         const {width, height} = canvas.getBoundingClientRect();
         if (!width || !height) return null;
         const scale = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.width = Math.round(width * scale);
-        canvas.height = Math.round(height * scale);
+        const pixelsX = Math.round(width * scale), pixelsY = Math.round(height * scale);
+        if (canvas.width !== pixelsX) canvas.width = pixelsX;
+        if (canvas.height !== pixelsY) canvas.height = pixelsY;
         const ctx = canvas.getContext('2d');
         ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+        ctx.clearRect(0, 0, width, height);
         return {ctx, width, height};
     }
 
-    // Blend through neutral green. Saturation is a display choice in raw Rally units.
-    function accelerationColor(raw) {
-        if (!Number.isFinite(raw)) return '#8995a6';
-        const neutral = [121, 219, 161];
-        const target = raw >= 0 ? [250, 120, 104] : [102, 166, 255];
-        const amount = Math.min(1, Math.abs(raw));
-        return 'rgb(' + neutral.map((v, i) => Math.round(v + (target[i] - v) * amount)).join(',') + ')';
-    }
-
-    function drawMap() {
-        const points = data.trajectory;
-        project = null;
-        if (!points.length) return;
-        const map = surface('trajectoryPlot');
-        if (!map) return;
-        const {ctx, width, height} = map;
-        let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
-        for (const [, x, z] of points) {
-            minX = Math.min(minX, x);
-            minZ = Math.min(minZ, z);
-            maxX = Math.max(maxX, x);
-            maxZ = Math.max(maxZ, z);
-        }
-        const scale = Math.min((width - 24) / Math.max(1, maxX - minX), (height - 24) / Math.max(1, maxZ - minZ));
-        const centreX = (minX + maxX) / 2, centreZ = (minZ + maxZ) / 2;
-        // Rally X/Z handedness: +X goes left and +Z up in this top-down view.
-        // The calibrated right/left turns are mirrored if only Z is inverted.
-        // Keep this projection shared by the trace and the time cursor; raw data stays unchanged.
-        project = (x, z) => [width / 2 - (x - centreX) * scale, height / 2 - (z - centreZ) * scale];
-        ctx.lineWidth = 2.5;
-        ctx.lineCap = 'round';
-        for (let i = 0; i < points.length; i++) {
-            const p = points[i], prev = points[i - 1];
-            const [x, y] = project(p[1], p[2]);
-            if (!prev || prev[4] !== p[4]) {
-                ctx.fillStyle = accelerationColor(p[3]);
-                ctx.beginPath();
-                ctx.arc(x, y, 1.25, 0, Math.PI * 2);
-                ctx.fill();
-                continue;
-            }
-            const [px, py] = project(prev[1], prev[2]);
-            ctx.strokeStyle = accelerationColor(p[3]);
-            ctx.beginPath();
-            ctx.moveTo(px, py);
-            ctx.lineTo(x, y);
-            ctx.stroke();
-        }
-    }
-
-    function drawSignals() {
+    function drawPedals() {
         const chart = surface('signalsPlot');
         if (!chart) return;
         const {ctx, width, height} = chart;
-        const duration = data.durationSeconds || 1;
         const plotWidth = Math.max(1, width - margin.left - margin.right);
         const bottom = height - margin.bottom;
-        const speedBase = margin.top + (bottom - margin.top) * .52;
-        const pedalTop = speedBase + 18;
-        const maxSpeed = data.samples.reduce((value, row) => Math.max(value, row[1]), 0);
-        const speedCeiling = Math.max(25, Math.ceil(maxSpeed / 25) * 25);
-        const x = seconds => margin.left + seconds / duration * plotWidth;
+        const x = seconds => margin.left + seconds / (data.durationSeconds || 1) * plotWidth;
+        const y = value => bottom - Math.max(0, Math.min(1, value)) * (bottom - margin.top);
         ctx.font = '11px system-ui, sans-serif';
-        ctx.fillStyle = '#a7b5c8';
-        ctx.strokeStyle = '#31404f';
+        ctx.fillStyle = '#485e53';
+        ctx.strokeStyle = '#cbd5cc';
         ctx.lineWidth = 1;
         ctx.textAlign = 'right';
-        for (const [y, label] of [[margin.top, String(speedCeiling)], [speedBase, '0'], [pedalTop, '100%'], [bottom, '0']]) {
+        for (const level of [0, .5, 1]) {
             ctx.beginPath();
-            ctx.moveTo(margin.left, y);
-            ctx.lineTo(width - margin.right, y);
+            ctx.moveTo(margin.left, y(level));
+            ctx.lineTo(width - margin.right, y(level));
             ctx.stroke();
-            ctx.fillText(label, margin.left - 5, y + 4);
+            ctx.fillText((level * 100) + '%', margin.left - 4, y(level) + 4);
         }
         for (const fraction of [0, .5, 1]) {
             ctx.textAlign = fraction === 0 ? 'left' : fraction === 1 ? 'right' : 'center';
             ctx.fillText(clock(data.durationSeconds * fraction), x(data.durationSeconds * fraction), height - 3);
         }
-        for (const [column, color] of [[1, '#e9f4ff'], [2, '#7de5ac'], [3, '#fda486']]) {
+        for (const [column, color] of [[2, '#168455'], [3, '#bb4738']]) {
             ctx.beginPath();
             ctx.strokeStyle = color;
             ctx.lineWidth = 1.6;
             let segment = null;
             for (const row of data.samples) {
-                const y = column === 1 ? speedBase - row[1] / speedCeiling * (speedBase - margin.top)
-                    : bottom - Math.max(0, Math.min(1, row[column])) * (bottom - pedalTop);
-                if (row[4] !== segment) ctx.moveTo(x(row[0]), y);
-                else ctx.lineTo(x(row[0]), y);
+                if (row[4] !== segment) ctx.moveTo(x(row[0]), y(row[column]));
+                else ctx.lineTo(x(row[0]), y(row[column]));
                 segment = row[4];
             }
             ctx.stroke();
         }
     }
 
-    // Find bracketing timestamps in the displayed data; interpolation is local to one segment.
-    function atTime(points, seconds, columns) {
-        let low = 0, high = points.length;
+    function drawSpeed() {
+        const chart = surface('speedPlot');
+        if (!chart || !data.samples.length) return;
+        const {ctx, width, height} = chart;
+        const max = Math.max(1, data.samples.reduce((peak, row) => Math.max(peak, row[1]), 0));
+        ctx.strokeStyle = '#477688';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        let segment = null;
+        for (const row of data.samples) {
+            const x = row[0] / (data.durationSeconds || 1) * width;
+            const y = height - 2 - row[1] / max * (height - 4);
+            if (segment !== row[4]) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+            segment = row[4];
+        }
+        ctx.stroke();
+    }
+
+    // A missing channel stays missing through interpolation, including individual wheels.
+    function mix(a, b, weight) {
+        return Number.isFinite(a) && Number.isFinite(b) ? a + weight * (b - a) : null;
+    }
+
+    function bracket(rows, seconds, segmentColumn) {
+        let low = 0, high = rows.length;
         while (low < high) {
             const mid = low + Math.floor((high - low) / 2);
-            if (points[mid][0] < seconds) low = mid + 1;
+            if (rows[mid][0] < seconds) low = mid + 1;
             else high = mid;
         }
-        const before = points[low - 1], after = points[low];
-        if (after && after[0] === seconds) return after.slice(1, columns + 1);
-        if (!before || !after || before[4] !== after[4]) return null;
-        const weight = (seconds - before[0]) / (after[0] - before[0]);
-        return before.slice(1, columns + 1).map((v, i) => v + weight * (after[i + 1] - v));
+        const before = rows[low - 1], after = rows[low];
+        if (after && after[0] === seconds) return {before: after, after, weight: 0};
+        if (!before || !after || before[segmentColumn] !== after[segmentColumn]) return null;
+        return {before, after, weight: (seconds - before[0]) / (after[0] - before[0])};
+    }
+
+    function valueAt(pair, column, wheel) {
+        if (!pair) return null;
+        const {before, after, weight} = pair;
+        if (wheel === undefined) return mix(before[column], after[column], weight);
+        return mix(before[column]?.[wheel], after[column]?.[wheel], weight);
+    }
+
+    function updateTyres(instruments, steer) {
+        el('analysisSteer').textContent = Number.isFinite(steer)
+            ? (steer > 0 ? '+' : '') + uiNumber(steer * 100, 0) + '%' : '—';
+        corners.forEach((corner, index) => {
+            const pressure = valueAt(instruments, 5, index);
+            const kelvin = valueAt(instruments, 6, index);
+            el('pressure-' + corner).textContent = uiNumber(pressure, 1);
+            const bar = el('bar-' + corner);
+            bar.hidden = !Number.isFinite(pressure);
+            if (!bar.hidden) bar.style.setProperty('--fill', Math.round(100 * inRange(pressure, pressureRange)) + '%');
+            el('temp-' + corner).textContent = Number.isFinite(kelvin) ? uiNumber(kelvin - 273.15, 1) : '—';
+            const wheel = el('wheel-' + corner);
+            // The display angle visualises input travel; road-wheel degrees are unavailable.
+            if (index < 2) wheel.style.transform = Number.isFinite(steer) ? 'rotate(' + (steer * 28) + 'deg)' : '';
+            let heat = '#c4cbc6';
+            if (Number.isFinite(kelvin)) {
+                heat = 'hsl(' + (210 - 188 * inRange(kelvin, temperatureRange)) + ' 68% 63%)';
+            }
+            wheel.style.setProperty('--heat', heat);
+        });
+    }
+
+    function showLoad(value, outputId, directionId, axis, positive, negative) {
+        const magnitude = Number.isFinite(value) ? Math.abs(value) : null;
+        el(outputId).textContent = uiNumber(magnitude, 2);
+        uiSetText(el(directionId), magnitude === null || magnitude < .005 ? axis : value > 0 ? positive : negative);
     }
 
     function seek(seconds) {
         if (!data) return;
-        time = Math.max(0, Math.min(data.durationSeconds, seconds));
+        time = Math.max(startTime, Math.min(data.durationSeconds, seconds));
         slider.value = String(time);
         el('analysisClock').textContent = clock(time, true);
         slider.setAttribute('aria-valuetext', clock(time, true));
-        const sample = atTime(data.samples, time, 3);
-        el('analysisSpeed').textContent = sample ? uiNumber(sample[0], 1) : '—';
-        el('analysisGas').textContent = sample ? Math.round(sample[1] * 100) : '—';
-        el('analysisBrake').textContent = sample ? Math.round(sample[2] * 100) : '—';
+
+        const primary = bracket(data.samples, time, 4);
+        const instruments = bracket(data.instruments || [], time, 1);
+        el('analysisSpeed').textContent = uiNumber(valueAt(primary, 1), 1);
+        updateTyres(instruments, valueAt(primary, 5));
+        const route = map.seek(time, el('trajectoryCursor'));
+        const longitudinal = route?.longitudinal ?? valueAt(instruments, 2);
+        const lateral = route?.lateral ?? valueAt(instruments, 3);
+        const slip = valueAt(instruments, 4);
+        showLoad(longitudinal, 'analysisLong', 'longDirection', 'Longitudinal', 'Rearward', 'Forward');
+        showLoad(lateral, 'analysisLat', 'latDirection', 'Lateral', 'Rightward', 'Leftward');
+        el('analysisSlip').textContent = uiNumber(slip, 1);
+        el('slipReading').setAttribute('data-slip', String(Number.isFinite(slip) && slip >= 8));
+        const rose = surface('rosePlot');
+        if (rose) map.rose(rose, longitudinal, lateral, {
+            front: uiText('Front'), back: uiText('Rear'), left: uiText('L'), right: uiText('R'), half: uiNumber(.5, 1)
+        });
         const marker = el('signalsCursor');
-        const width = el('signalsPlot').getBoundingClientRect().width;
+        const {width, height} = el('signalsPlot').getBoundingClientRect();
         marker.style.left = (margin.left + time / (data.durationSeconds || 1) * (width - margin.left - margin.right)) + 'px';
-        marker.hidden = false;
-        const position = atTime(data.trajectory, time, 2);
-        const dot = el('trajectoryCursor');
-        dot.hidden = !(position && project);
-        if (!dot.hidden) {
-            const [x, y] = project(...position);
-            dot.style.left = x + 'px';
-            dot.style.top = y + 'px';
+        for (const [id, cursorId, column] of [['analysisGas', 'gasCursor', 2], ['analysisBrake', 'brakeCursor', 3]]) {
+            const value = valueAt(primary, column);
+            el(id).textContent = Number.isFinite(value) ? uiNumber(value * 100, 0) : '—';
+            const dot = el(cursorId);
+            dot.hidden = !Number.isFinite(value);
+            if (!dot.hidden) {
+                dot.style.left = marker.style.left;
+                dot.style.top = (height - margin.bottom - Math.max(0, Math.min(1, value)) * (height - margin.bottom - margin.top)) + 'px';
+            }
         }
+        marker.hidden = !data.samples.length;
+        const speedMarker = el('speedCursor');
+        speedMarker.style.left = (100 * time / (data.durationSeconds || 1)) + '%';
+        speedMarker.hidden = marker.hidden;
     }
 
     function render() {
         if (!data) return;
         el('analysisDuration').textContent = clock(data.durationSeconds, true);
-        drawMap();
-        drawSignals();
+        map.draw(surface('trajectoryPlot'), data.trajectory, uiText('First position'), uiText('m'));
+        drawSpeed();
+        drawPedals();
         seek(time);
     }
 
@@ -176,11 +219,11 @@ function createRecordingAnalysis(request) {
         resizeObserver?.disconnect();
         resizeObserver = null;
         data = null;
-        project = null;
+        map.draw(null, []);
         el('analysisContent').hidden = true;
         el('trajectoryCursor').hidden = true;
         el('signalsCursor').hidden = true;
-        for (const id of ['signalsPlot', 'trajectoryPlot']) el(id).width = 0;
+        for (const id of ['signalsPlot', 'trajectoryPlot', 'rosePlot', 'speedPlot']) el(id).width = 0;
     }
 
     function cancel() {
@@ -224,9 +267,20 @@ function createRecordingAnalysis(request) {
                 + (selected.source ? '?source=' + encodeURIComponent(selected.source) : ''), 'GET', controller.signal);
             if (controller.signal.aborted) return;
             data = result;
-            time = data.samples[0]?.[0] ?? data.trajectory[0]?.[0] ?? 0;
+            const instruments = data.instruments || [];
+            startTime = data.samples[0]?.[0] ?? data.trajectory[0]?.[0] ?? instruments[0]?.[0] ?? 0;
+            // Capture streams open a few milliseconds apart. Start where they overlap when possible.
+            const firstCommon = Math.max(startTime, data.trajectory[0]?.[0] ?? startTime, instruments[0]?.[0] ?? startTime);
+            time = firstCommon - startTime <= .25 && (!data.samples.length || bracket(data.samples, firstCommon, 4))
+                ? firstCommon : startTime;
+            slider.min = String(startTime);
             slider.max = String(data.durationSeconds);
-            slider.disabled = data.durationSeconds === 0;
+            slider.disabled = data.durationSeconds <= startTime;
+            pressureRange = wheelRange(instruments, 5);
+            temperatureRange = wheelRange(instruments, 6);
+            uiSetText(el('tyreHelp'), instruments.length
+                ? 'Tyre colour shows temperature. Blue bars show pressure. Both use this run’s range. Units and wheel order are provisional.'
+                : 'Tyre pressure and temperature need a Channels recording.');
             uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
             el('trajectoryNotice').hidden = data.trajectory.length > 0;
             el('trajectoryLegend').hidden = !data.trajectory.length;
@@ -236,6 +290,8 @@ function createRecordingAnalysis(request) {
             resizeObserver = new ResizeObserver(render);
             resizeObserver.observe(el('signalsPlot'));
             resizeObserver.observe(el('trajectoryPlot'));
+            resizeObserver.observe(el('rosePlot'));
+            resizeObserver.observe(el('speedPlot'));
         } catch (error) {
             if (!controller.signal.aborted) {
                 clearPlots();
@@ -244,6 +300,38 @@ function createRecordingAnalysis(request) {
         } finally {
             if (recordingRequest === controller) recordingRequest = null;
         }
+    }
+
+    function historyOptionLabels(rows) {
+        const groups = new Map();
+        for (const row of rows) {
+            if (!groups.has(row.fileName)) groups.set(row.fileName, []);
+            groups.get(row.fileName).push(row);
+        }
+        const result = new Map();
+        for (const [name, group] of groups) {
+            if (group.length === 1) {
+                result.set(group[0], name);
+                continue;
+            }
+            const sources = group.map(row => {
+                const started = row.startedAt && new Date(row.startedAt);
+                const time = started && Number.isFinite(started.valueOf()) ? started.toLocaleTimeString('en-GB') : null;
+                return {row, time, path: (row.directory || '').split(/[\\/]+/).filter(Boolean)};
+            });
+            for (const source of sources) {
+                let prefix = source.time;
+                if (!prefix || sources.some(peer => peer !== source && peer.time === prefix)) {
+                    // Identical copies may share their timestamp; use the shortest distinguishing directory suffix.
+                    for (let n = 1; n <= source.path.length; n++) {
+                        prefix = source.path.slice(-n).join('/');
+                        if (!sources.some(peer => peer !== source && peer.path.slice(-n).join('/') === prefix)) break;
+                    }
+                }
+                result.set(source.row, prefix ? prefix + ' · ' + name : name);
+            }
+        }
+        return result;
     }
 
     async function refreshHistory(preferred) {
@@ -261,10 +349,12 @@ function createRecordingAnalysis(request) {
             if (controller.signal.aborted) return;
             entries = new Map(rows.map(row => [entryKey(row), row]));
             history.replaceChildren();
+            const labels = historyOptionLabels(rows);
             for (const row of rows) {
                 const option = document.createElement('option');
                 option.value = entryKey(row);
-                option.textContent = row.fileName + (row.directory ? ' — ' + row.directory : '');
+                option.textContent = labels.get(row);
+                option.title = row.directory ? row.fileName + ' — ' + row.directory : row.fileName;
                 history.append(option);
             }
             if (!rows.length) {
@@ -297,6 +387,12 @@ function createRecordingAnalysis(request) {
 
     history.onchange = () => { if (observed !== null && history.value) openRecording(history.value); };
     slider.oninput = () => seek(Number(slider.value));
+    el('trajectoryPlot').onclick = event => {
+        if (!data) return;
+        const rect = el('trajectoryPlot').getBoundingClientRect();
+        const picked = map.pick(event.clientX - rect.left, event.clientY - rect.top);
+        if (Number.isFinite(picked)) seek(picked);
+    };
     const signals = el('signalsPlot');
     function seekPointer(event) {
         if (!data) return;
