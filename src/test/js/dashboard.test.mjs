@@ -53,8 +53,11 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
             return {setTransform() {}, beginPath() {}, clearRect() {}, closePath() {}, measureText: label => ({width: 6 * label.length}),
                 moveTo: (x, y) => this.drawCommands.push(['moveTo', x, y]),
                 lineTo: (x, y) => this.drawCommands.push(['lineTo', x, y]),
+                save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, roundRect() {}, fillRect() {}, strokeRect() {},
                 stroke() {}, arc() {}, fill() {}, fillText() {}};
         }
+        setPointerCapture(id) {this.capturedPointer = id;}
+        hasPointerCapture(id) {return this.capturedPointer === id;}
         append(...items) {this.children.push(...items);}
         replaceChildren(...items) {this.children = items; this._text = '';}
         click() {if (this.download) downloads.push({name: this.download, blob: blobs.get(this.href)});}
@@ -699,7 +702,7 @@ test('cockpit starts at the first shared instant, scrubs all instruments, and bl
     assert.equal(p.el('temp-rr').textContent, '—');
 });
 
-test('Rally map preserves calibrated right/left turns and the cursor follows the same projection', async () => {
+test('fixed map scale and distance steps preserve handedness and share the instrument time cursor', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
     await p.respond(p.take('/api/analysis/sessions'), [descriptor('turns')]);
@@ -707,25 +710,37 @@ test('Rally map preserves calibrated right/left turns and the cursor follows the
     // Convention established by the driver's first right / second left calibration.
     const trajectory = [[0, 0, 0, 0, 0], [1, 10, 0, 0, 0], [2, 10, 10, 0, 0], [3, 20, 10, 0, 0]];
     await p.respond(p.take('/api/sessions/turns/analysis'), {...analysisData, durationSeconds: 3, trajectory});
-    const commands = p.el('trajectoryPlot').drawCommands;
     const cursor = p.el('trajectoryCursor'), slider = p.el('analysisTime');
-    const vertices = trajectory.map(row => {
+    const local = p.el('trajectoryPlot');
+    await p.click('mapWidth50');
+    assert.equal(p.el('mapWidth50')['aria-pressed'], 'true');
+    assert.equal(p.el('mapWidth100')['aria-pressed'], 'false');
+    assert.equal(slider.value, '0');
+    const firstPosition = [parseFloat(cursor.style.left), parseFloat(cursor.style.top)];
+    const {width, height} = local.getBoundingClientRect();
+    assert.deepEqual(firstPosition, [width / 2, height / 2]);
+    const scale = width / 50;
+    const vertices = trajectory.map(row => [width / 2 - row[1] * scale, height / 2 - row[2] * scale]);
+    assert.ok(local.drawCommands.some((cmd, i, commands) => cmd[0] === 'moveTo' && vertices.every(([x, y], step) =>
+        commands[i + step]?.[1] === x && commands[i + step]?.[2] === y)),
+        'fixed view draws the right then left turn with the preserved Rally projection');
+    for (const row of trajectory) {
         slider.value = String(row[0]);
         slider.oninput();
         assert.equal(cursor.hidden, false);
-        return [parseFloat(cursor.style.left), parseFloat(cursor.style.top)];
-    });
-    const turn = (a, b, c) => (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
-    // Screen Y increases downwards: positive signed turn is clockwise/right.
-    assert.ok(turn(...vertices.slice(0, 3)) > 0, 'first bend must be right on screen');
-    assert.ok(turn(...vertices.slice(1, 4)) < 0, 'second bend must be left on screen');
-    assert.ok(commands.some((cmd, i) => cmd[0] === 'moveTo' && vertices.every(([x, y], step) =>
-        commands[i + step]?.[1] === x && commands[i + step]?.[2] === y)),
-        'the plotted position trace must pass through the cursor positions in order');
-    slider.value = '1.5';
-    slider.oninput();
-    assert.equal(parseFloat(cursor.style.left), (vertices[1][0] + vertices[2][0]) / 2);
-    assert.equal(parseFloat(cursor.style.top), (vertices[1][1] + vertices[2][1]) / 2);
+        assert.deepEqual([parseFloat(cursor.style.left), parseFloat(cursor.style.top)], firstPosition);
+    }
+    assert.equal(p.el('distanceForward').disabled, true);
+    const distance = p.el('analysisDistance');
+    distance.value = '10';
+    distance.oninput();
+    assert.equal(slider.value, '1');
+    await p.click('distanceForward');
+    assert.equal(slider.value, '1.5');
+    assert.equal(p.el('analysisSpeed').textContent, '30.0');
+    distance.onkeydown({key: 'ArrowLeft', shiftKey: true, preventDefault() {}});
+    assert.equal(slider.value, '0');
+    assert.equal(p.el('distanceBack').disabled, true);
 });
 
 test('capture cancels an in-flight analysis and a late response cannot restore it', async () => {
@@ -745,6 +760,76 @@ test('capture cancels an in-flight analysis and a late response cannot restore i
     await p.respond(p.take('/api/sessions/new/analysis'), analysisData);
     assert.equal(p.el('analysisSession').value, 'new');
     assert.equal(p.el('analysisContent').hidden, false);
+});
+
+test('detail loads are bounded, reused within a time block, and canceled across jumps, sources and capture', async () => {
+    const p = page({honorAbort: false});
+    await p.ready({recording: status('IDLE')});
+    const sources = ['writer', 'archive'].map(source => ({...descriptor('same'), source}));
+    await p.respond(p.take('/api/analysis/sessions'), sources);
+    const measured = s => [s, 0, 2 * s, 0, 0, 0, 0, 1, 0, 0, 0, 2, 2 * s];
+    const trajectory = [0, 5, 10, 15, 20, 25, 30].map(measured);
+    const data = {...analysisData, durationSeconds: 30, trajectory};
+    await p.respond(p.take('/api/sessions/same/analysis?source=writer'), data);
+    const detail = (source, seconds) => '/api/sessions/same/analysis/trajectory?source=' + source + '&time=' + seconds;
+    const scrub = seconds => {
+        p.el('analysisTime').value = String(seconds);
+        p.el('analysisTime').oninput();
+    };
+    await p.advance(145);
+    const first = p.take(detail('writer', 0));
+    await p.respond(first, {trajectory, fromSeconds: 0, toSeconds: 10});
+    scrub(5);
+    await p.click('mapWidth200');
+    await p.advance(150);
+    assert.equal(p.requests.filter(r => r.url.includes('/analysis/trajectory?')).length, 1);
+    scrub(12);
+    scrub(22);
+    await p.advance(145);
+    assert.equal(p.requests.some(r => r.url === detail('writer', 12)), false, 'rapid scrubbing avoids intermediate IO');
+    const delayed = p.take(detail('writer', 22));
+    p.el('analysisSession').value = 'archive/same';
+    p.el('analysisSession').onchange();
+    assert.equal(delayed.signal.aborted, true);
+    await p.respond(p.take('/api/sessions/same/analysis?source=archive'), data);
+    await p.respond(delayed, {trajectory: [], fromSeconds: 20, toSeconds: 30});
+    assert.equal(p.el('analysisTime').value, '0');
+    await p.advance(145);
+    const pending = p.take(detail('archive', 0));
+    await p.fresh(status('RECORDING'));
+    assert.equal(pending.signal.aborted, true);
+    await p.respond(pending, {trajectory, fromSeconds: 0, toSeconds: 10});
+    assert.equal(p.el('analysisContent').hidden, true);
+    assert.equal(p.el('trajectoryOverview').width, 0);
+});
+
+test('native detail recovers a short segment missing from the overview and preserves true gaps', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.respond(p.take('/api/analysis/sessions'), [descriptor('cuts')]);
+    const row = (t, segment, distance) => [t, t, 0, 0, segment, 0, 1, 0, 0, 0, 1, 0, distance];
+    const overview = [row(10, 0, 0), row(15, 3, 1)];
+    await p.respond(p.take('/api/sessions/cuts/analysis'), {durationSeconds: 40,
+        samples: [[0, 10, 0, 0, 0], [40, 10, 0, 0, 0]], trajectory: overview});
+    const scrub = t => {
+        p.el('analysisTime').value = String(t);
+        p.el('analysisTime').oninput();
+    };
+    scrub(12.5);
+    assert.equal(p.el('trajectoryCursor').hidden, true);
+    await p.advance(150);
+    const request = p.take('/api/sessions/cuts/analysis/trajectory?time=12.5');
+    await p.respond(request, {fromSeconds: 10, toSeconds: 20,
+        trajectory: [overview[0], row(12, 2, 0), row(13, 2, 1), overview[1]]});
+    assert.equal(p.el('trajectoryNotice').hidden, true);
+    assert.equal(p.el('trajectoryCursor').hidden, false);
+    assert.equal(p.el('analysisDistance').value, '0.5');
+    scrub(14);
+    assert.equal(p.el('trajectoryNotice').hidden, false);
+    assert.equal(p.el('trajectoryCursor').hidden, true);
+    scrub(39);
+    await p.advance(200);
+    assert.equal(p.requests.filter(r => r.url.includes('/analysis/trajectory?')).length, 1);
 });
 
 test('a new completed recording supersedes a pending index even when polling missed capture', async () => {

@@ -1,8 +1,9 @@
-// Post-session review. Plots are drawn once per recording or resize; scrubbing only moves the cursors.
+// Post-session review. The local map follows the shared time cursor; the overview and charts are cached.
 function createRecordingAnalysis(request) {
     'use strict';
     const el = id => document.getElementById(id);
     const panel = el('analysisPanel'), history = el('analysisSession'), slider = el('analysisTime');
+    const distanceSlider = el('analysisDistance');
     const margin = {left: 34, right: 9, top: 8, bottom: 23};
     let observed = null, indexRequest = null, recordingRequest = null;
     let retryAfterConflict = 0, conflictRetried = false;
@@ -20,6 +21,9 @@ function createRecordingAnalysis(request) {
     }
 
     const map = createLoadMap();
+    const widths = [50, 100, 200];
+    let mapWidth = 100;
+    let detailUrl = null, detailWindow = null, detailPending = null, failedDetailBlock = null;
     const corners = ['fl', 'fr', 'rl', 'rr'];
     let temperatureRange, pressureRange, startTime;
 
@@ -164,6 +168,71 @@ function createRecordingAnalysis(request) {
         uiSetText(el(directionId), magnitude === null || magnitude < .005 ? axis : value > 0 ? positive : negative);
     }
 
+    function cancelDetail() {
+        if (!detailPending) return;
+        clearTimeout(detailPending.timer);
+        detailPending.controller.abort();
+        detailPending = null;
+    }
+
+    function requestDetail() {
+        const block = Math.floor(time / 10);
+        const cached = detailWindow && time >= detailWindow.fromSeconds && time < detailWindow.toSeconds;
+        if (!detailUrl || cached || time < data.trajectory[0][0] || time > data.trajectory.at(-1)[0]) {
+            cancelDetail();
+            el('detailFallback').hidden = true;
+            return;
+        }
+        el('detailFallback').hidden = failedDetailBlock !== block;
+        if (detailPending?.block === block) return;
+        cancelDetail();
+        if (failedDetailBlock === block) return;
+        const controller = new AbortController();
+        const url = detailUrl + 'time=' + encodeURIComponent(time);
+        const pending = {block, controller};
+        detailPending = pending;
+        // Quick jumps or a new capture cancel even the future request.
+        pending.timer = setTimeout(async () => {
+            try {
+                const result = await request(url, 'GET', controller.signal);
+                if (detailPending !== pending || controller.signal.aborted) return;
+                detailWindow = result;
+                failedDetailBlock = null;
+                detailPending = null;
+                seek(time);
+            } catch {
+                if (detailPending !== pending || controller.signal.aborted) return;
+                failedDetailBlock = block;
+                el('detailFallback').hidden = false;
+            } finally {
+                if (detailPending === pending) detailPending = null;
+            }
+        }, 140);
+    }
+
+    function updateMap() {
+        if (!data.trajectory.length) return null;
+        const detailRows = detailWindow && time >= detailWindow.fromSeconds && time < detailWindow.toSeconds
+            ? detailWindow.trajectory : null;
+        const route = map.render(surface('trajectoryPlot'), surface('trajectoryOverview'), time, mapWidth,
+            el('trajectoryCursor'), {start: uiText('First position'), end: uiText('Last position'), metres: uiText('m')}, detailRows);
+        el('mapClockValue').textContent = el('analysisClock').textContent;
+        const distance = route?.distance ?? map.distanceAtTime(time);
+        const total = map.totalDistance();
+        distanceSlider.value = String(distance ?? 0);
+        const displayed = uiNumber(route?.distance, 0) + ' / ' + uiNumber(total, 0) + ' ' + uiText('m');
+        el('distanceValue').textContent = displayed;
+        distanceSlider.setAttribute('aria-valuetext', displayed);
+        distanceSlider.disabled = !(total > 0);
+        el('distanceBack').disabled = !(distance > 0);
+        el('distanceForward').disabled = !Number.isFinite(distance) || distance >= total;
+        el('trajectoryNotice').hidden = Boolean(route);
+        if (!route) uiSetText(el('trajectoryNotice'), 'No position at this time.');
+        // An overview bucket containing several cuts can omit an entire short measured segment.
+        requestDetail();
+        return route;
+    }
+
     function seek(seconds) {
         if (!data) return;
         time = Math.max(startTime, Math.min(data.durationSeconds, seconds));
@@ -175,7 +244,7 @@ function createRecordingAnalysis(request) {
         const instruments = bracket(data.instruments || [], time, 1);
         el('analysisSpeed').textContent = uiNumber(valueAt(primary, 1), 1);
         updateTyres(instruments, valueAt(primary, 5));
-        const route = map.seek(time, el('trajectoryCursor'));
+        const route = updateMap();
         const longitudinal = route?.longitudinal ?? valueAt(instruments, 2);
         const lateral = route?.lateral ?? valueAt(instruments, 3);
         const slip = valueAt(instruments, 4);
@@ -209,7 +278,6 @@ function createRecordingAnalysis(request) {
     function render() {
         if (!data) return;
         el('analysisDuration').textContent = clock(data.durationSeconds, true);
-        map.draw(surface('trajectoryPlot'), data.trajectory, uiText('First position'), uiText('m'));
         drawSpeed();
         drawPedals();
         seek(time);
@@ -219,11 +287,16 @@ function createRecordingAnalysis(request) {
         resizeObserver?.disconnect();
         resizeObserver = null;
         data = null;
-        map.draw(null, []);
+        cancelDetail();
+        detailUrl = null;
+        detailWindow = null;
+        failedDetailBlock = null;
+        map.setRows([]);
+        el('detailFallback').hidden = true;
         el('analysisContent').hidden = true;
         el('trajectoryCursor').hidden = true;
         el('signalsCursor').hidden = true;
-        for (const id of ['signalsPlot', 'trajectoryPlot', 'rosePlot', 'speedPlot']) el(id).width = 0;
+        for (const id of ['signalsPlot', 'trajectoryPlot', 'trajectoryOverview', 'rosePlot', 'speedPlot']) el(id).width = 0;
     }
 
     function cancel() {
@@ -263,10 +336,21 @@ function createRecordingAnalysis(request) {
         el('analysisRetry').hidden = true;
         uiSetText(el('analysisNotice'), 'Loading recording…');
         try {
-            const result = await request('/api/sessions/' + encodeURIComponent(selected.id) + '/analysis'
+            const analysisUrl = '/api/sessions/' + encodeURIComponent(selected.id) + '/analysis';
+            const result = await request(analysisUrl
                 + (selected.source ? '?source=' + encodeURIComponent(selected.source) : ''), 'GET', controller.signal);
             if (controller.signal.aborted) return;
             data = result;
+            map.setRows(data.trajectory);
+            const hasPositions = data.trajectory.length > 0;
+            el('mapNavigation').hidden = !hasPositions;
+            el('mapWidthControls').hidden = !hasPositions;
+            el('mapClock').hidden = !hasPositions;
+            distanceSlider.max = String(map.totalDistance() || 0);
+            if (Number.isFinite(data.trajectory[0]?.[12])) {
+                detailUrl = analysisUrl + '/trajectory?'
+                    + (selected.source ? 'source=' + encodeURIComponent(selected.source) + '&' : '');
+            }
             const instruments = data.instruments || [];
             startTime = data.samples[0]?.[0] ?? data.trajectory[0]?.[0] ?? instruments[0]?.[0] ?? 0;
             // Capture streams open a few milliseconds apart. Start where they overlap when possible.
@@ -290,6 +374,7 @@ function createRecordingAnalysis(request) {
             resizeObserver = new ResizeObserver(render);
             resizeObserver.observe(el('signalsPlot'));
             resizeObserver.observe(el('trajectoryPlot'));
+            resizeObserver.observe(el('trajectoryOverview'));
             resizeObserver.observe(el('rosePlot'));
             resizeObserver.observe(el('speedPlot'));
         } catch (error) {
@@ -387,11 +472,47 @@ function createRecordingAnalysis(request) {
 
     history.onchange = () => { if (observed !== null && history.value) openRecording(history.value); };
     slider.oninput = () => seek(Number(slider.value));
-    el('trajectoryPlot').onclick = event => {
+    for (const width of widths) {
+        el('mapWidth' + width).onclick = () => {
+            mapWidth = width;
+            for (const option of widths) el('mapWidth' + option).setAttribute('aria-pressed', String(option === width));
+            if (data) updateMap();
+        };
+    }
+    function seekDistance(metres) {
         if (!data) return;
-        const rect = el('trajectoryPlot').getBoundingClientRect();
-        const picked = map.pick(event.clientX - rect.left, event.clientY - rect.top);
+        const selected = map.timeAtDistance(metres, time);
+        if (Number.isFinite(selected)) seek(selected);
+    }
+    function stepDistance(metres) {
+        const at = Number(distanceSlider.value);
+        seekDistance(Math.max(0, Math.min(map.totalDistance(), at + metres)));
+    }
+    distanceSlider.oninput = () => seekDistance(Number(distanceSlider.value));
+    distanceSlider.onkeydown = event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        stepDistance((event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 25 : 5));
+    };
+    el('distanceBack').onclick = () => stepDistance(-5);
+    el('distanceForward').onclick = () => stepDistance(5);
+    el('detailRetry').onclick = () => { failedDetailBlock = null; if (data) requestDetail(); };
+
+    function pickMap(event, overview) {
+        if (!data) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        const picked = map.pick(event.clientX - rect.left, event.clientY - rect.top, overview);
         if (Number.isFinite(picked)) seek(picked);
+    }
+    el('trajectoryPlot').onclick = event => pickMap(event, false);
+    const overview = el('trajectoryOverview');
+    overview.onpointerdown = event => {
+        if (!data || !event.isPrimary || event.button !== 0) return;
+        overview.setPointerCapture(event.pointerId);
+        pickMap(event, true);
+    };
+    overview.onpointermove = event => {
+        if (overview.hasPointerCapture(event.pointerId)) pickMap(event, true);
     };
     const signals = el('signalsPlot');
     function seekPointer(event) {

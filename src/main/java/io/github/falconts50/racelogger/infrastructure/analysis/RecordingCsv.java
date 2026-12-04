@@ -3,10 +3,12 @@ package io.github.falconts50.racelogger.infrastructure.analysis;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.channels.Channels;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
 /** The recorder emits unquoted ASCII columns. Cap a damaged row before allocating its text. */
 final class RecordingCsv implements Closeable {
@@ -17,8 +19,26 @@ final class RecordingCsv implements Closeable {
     private int offset;
     private int limit;
 
+    private long bytePosition;
+
     RecordingCsv(Path path) throws IOException {
-        input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
+        this(path, 0);
+    }
+
+    RecordingCsv(Path path, long start) throws IOException {
+        var channel = Files.newByteChannel(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+        try {
+            channel.position(start);
+            input = Channels.newInputStream(channel);
+            bytePosition = start;
+        } catch (IOException | RuntimeException e) {
+            channel.close();
+            throw e;
+        }
+    }
+
+    long bytePosition() {
+        return bytePosition;
     }
 
     String readLine() throws IOException {
@@ -38,9 +58,11 @@ final class RecordingCsv implements Closeable {
             if (count > row.length - size) throw new IOException("Recording CSV row exceeds the supported size.");
             System.arraycopy(buffer, offset, row, size, count);
             size += count;
+            bytePosition += count;
             offset = end;
             if (offset < limit) {
                 offset++;
+                bytePosition++;
                 break;
             }
         }

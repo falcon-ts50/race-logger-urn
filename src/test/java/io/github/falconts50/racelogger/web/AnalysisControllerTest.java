@@ -53,6 +53,7 @@ class AnalysisControllerTest {
 
         assertThat(controller.sessions()).extracting(AnalysisController.Session::id).containsExactly(recent, legacy);
         assertThat(controller.analysis(legacy, null).samples()).hasSize(1);
+        assertThat(controller.trajectory(legacy, null, 0).trajectory()).isEmpty();
         assertThat(controller.analysis(legacy, null).trajectory()).isEmpty();
         assertThatThrownBy(() -> controller.analysis(interrupted, null)).isInstanceOfSatisfying(ResponseStatusException.class,
                 e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
@@ -117,8 +118,22 @@ class AnalysisControllerTest {
         when(recorder.analysisCancellation()).thenReturn(() -> true);
         assertThatThrownBy(controller::sessions).isInstanceOfSatisfying(ResponseStatusException.class,
                 e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> controller.trajectory(UUID.randomUUID(), null, 0))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
         assertThatThrownBy(() -> controller.analysis(UUID.randomUUID(), null))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    @Test
+    void rejectsUnknownDetailSourcesAndInvalidTimes() {
+        var controller = controller(new CsvRecordingStore(directory.toString()));
+        when(recorder.analysisCancellation()).thenReturn(() -> false);
+        for (double time : new double[]{Double.NaN, Double.POSITIVE_INFINITY, -1}) {
+            assertThatThrownBy(() -> controller.trajectory(UUID.randomUUID(), null, time))
+                    .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        assertThatThrownBy(() -> controller.trajectory(UUID.randomUUID(), "unknown-source", 0))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
     }
 
     private AnalysisController controller(CsvRecordingStore store) {

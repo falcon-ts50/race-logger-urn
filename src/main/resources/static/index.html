@@ -38,10 +38,20 @@ body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([h
 <div id="analysisContent" hidden>
     <div class="analysis-plots">
         <section class="analysis-card path-card" aria-labelledby="trajectoryTitle">
-            <h3 id="trajectoryTitle" data-ui>Trajectory</h3>
+            <div class="card-heading map-heading"><h3 id="trajectoryTitle" data-ui>Trajectory</h3>
+                <div id="mapWidthControls" class="map-width" hidden>
+                    <span id="mapWidthLabel" data-ui>Window width</span>
+                    <div role="group" aria-labelledby="mapWidthLabel">
+                        <button id="mapWidth50" type="button" aria-pressed="false">50 <span data-ui>m</span></button>
+                        <button id="mapWidth100" type="button" aria-pressed="true">100 <span data-ui>m</span></button>
+                        <button id="mapWidth200" type="button" aria-pressed="false">200 <span data-ui>m</span></button>
+                    </div>
+                </div>
+            </div>
             <div class="plot-frame map-frame">
-                <canvas id="trajectoryPlot" data-ui-aria-label aria-label="Recorded vehicle path"></canvas>
+                <canvas id="trajectoryPlot" data-ui-aria-label aria-label="Local trajectory with a 4.5 m by 2 m car drawn to scale"></canvas>
                 <span id="trajectoryCursor" class="map-marker" aria-hidden="true" hidden><i class="cursor-load"></i></span>
+                <span id="mapClock" class="map-clock" aria-hidden="true" hidden><span data-ui>Recording time</span> <b id="mapClockValue"></b></span>
                 <p id="trajectoryNotice" hidden></p>
             </div>
             <div id="trajectoryLegend" class="map-legend">
@@ -51,6 +61,26 @@ body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([h
                     <span><i class="load-key"></i><span data-ui>Lateral load</span></span>
                     <span><i class="slip-key"></i><span data-ui>Body slip ≥ 8°</span></span>
                 </div>
+            </div>
+            <div id="mapNavigation" hidden>
+                <div class="distance-heading">
+                    <label for="analysisDistance" data-ui>Distance from first position</label>
+                    <output id="distanceValue" for="analysisDistance"></output>
+                </div>
+                <div class="distance-controls">
+                    <button id="distanceBack" type="button" data-ui-aria-label aria-label="Back 5 metres">−5 <span data-ui>m</span></button>
+                    <input id="analysisDistance" type="range" min="0" step="any" value="0">
+                    <button id="distanceForward" type="button" data-ui-aria-label aria-label="Forward 5 metres">+5 <span data-ui>m</span></button>
+                </div>
+                <div class="overview-heading">
+                    <h4 data-ui>Stage overview</h4>
+                    <span data-ui>Click or drag along the route</span>
+                </div>
+                <div class="plot-frame overview-frame">
+                    <canvas id="trajectoryOverview" data-ui-aria-label aria-label="Recorded route and the visible map window"></canvas>
+                </div>
+                <div id="detailFallback" hidden><span role="status" data-ui>Showing overview samples.</span>
+                    <button id="detailRetry" type="button" data-ui>Reload detailed path</button></div>
             </div>
         </section>
         <section class="analysis-card tyres-card" aria-labelledby="tyresTitle">

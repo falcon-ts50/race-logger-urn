@@ -43,9 +43,13 @@ See the [measurement guide / инструкция по измерению](docs/
 
 The dashboard opens the latest completed recording. Move the timeline or select a point on the map or pedal chart to inspect the same instant across the instruments. Use the recording selector for older runs. Speed, throttle, brake and the steering input come from the primary CSV. The extra instruments use the optional Channels sidecar.
 
+The main map follows the car with a fixed orientation. Its width defaults to **100 m**. Choose **50 m** to inspect an apex or **200 m** for a sequence of corners. The reference car measures **4.5 × 2 m** at every zoom level. Click or drag along the full-stage overview to move the viewing window. Use the distance slider or the **−5 m / +5 m** buttons for fine adjustments. With the distance slider focused, the arrow keys step 5 m and Shift + arrow steps 25 m. During a standstill, use the timeline to move between samples at the same position.
+
 The thin reference line follows the measured position from the first observed point. Rearward load under acceleration colours the path red, steady motion green and forward load under braking blue. The ribbon extends on the side of the felt lateral load shown by the G-force plot. Hatching marks a horizontal body slip angle of at least 8° at speeds of 18 km/h or more. This angle describes the direction of travel relative to the car's longitudinal axis. Individual tyre lock-up requires separate evidence.
 
 После сохранения заезда панель открывает последнюю запись. Двигай ползунок или щёлкни по траектории либо графику педалей. Все приборы покажут один момент. Другой заезд можно выбрать из истории. Скорость, газ, тормоз и положение руля берутся из основного CSV. Для карты, розы перегрузок, шин и угла увода нужна запись профиля **Channels** с соответствующими каналами.
+
+Основная карта следует за машиной и сохраняет ориентацию. По умолчанию окно охватывает **100 м по горизонтали**. Выбери **50 м** для разбора апекса или **200 м** для связки поворотов. Кузов условного автомобиля размером **4,5 × 2 м** масштабируется вместе с трассой. На обзорной карте внизу можно щёлкнуть по другому повороту или перетащить рамку вдоль трассы. Для точного перемещения есть ползунок пройденного пути и кнопки **−5 м / +5 м**. Когда фокус на ползунке пути, стрелки перемещают курсор на 5 м, а Shift со стрелкой — на 25 м. Для разбора остановки пользуйся шкалой времени.
 
 Тонкая линия показывает измеренную траекторию от первой доступной позиции. Красный цвет означает разгон, зелёный — движение с продольной перегрузкой около нуля, синий — замедление. Лента растёт в сторону боковой перегрузки, показанную на розе. Штриховка отмечает угол между продольной осью кузова и направлением движения от 8° при скорости от 18 км/ч. Это ориентир для разбора движения машины. Для определения блокировки отдельного колеса и момента отпускания тормоза нужна отдельная проверка.
 
@@ -190,6 +194,7 @@ The UI and diagnostics JSON expose requested delay, actual wait/read/sample inte
 | `GET /api/sessions/{id}/export` | CSV download |
 | `GET /api/analysis/sessions` | Completed recordings available for analysis, latest capture start first |
 | `GET /api/sessions/{id}/analysis?source={source}` | Time-aligned overview from a library source; omission keeps the current-output API |
+| `GET /api/sessions/{id}/analysis/trajectory?time={seconds}&source={source}` | Captured trajectory samples near the recording-relative cursor, with interval bounds and cumulative horizontal distance |
 | `GET /api/library/sessions` | Source-qualified recordings, directory origins, analysis eligibility and discovery warnings |
 | `POST /api/library/folders` | Register an existing local folder for read-only review (`{"path":"absolute local path"}`); requires local mutation guard |
 | `GET /api/library/{source}/sessions/{id}/export` | Download the CSV from this source, including legacy files |

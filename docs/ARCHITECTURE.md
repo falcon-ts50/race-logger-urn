@@ -79,6 +79,20 @@ Stored coordinates retain their original axes. The overview appends optional ste
 rows and optional body-relative load, heading, horizontal world velocity and slip to trajectory rows. Physics instruments have
 their own timestamped series so wheel values remain available even without a usable position.
 
+Trajectory rows also carry accumulated horizontal distance in metres. The reader sums X/Z
+displacements between consecutive valid positions in the same segment before downsampling.
+The distance increases in reverse, stays constant at a standstill and excludes the gap at a reset.
+The time cursor distinguishes multiple visits to one place and times spent at the same distance.
+
+The full-route overview provides context for a local camera with a fixed horizontal span of
+50, 100 or 200 metres. Both views keep the same orientation. The reference car uses a 4.5 m
+length and 2 m width in the local projection. Detailed trajectory reads use seek positions
+and decoder state saved during the overview scan so the local geometry uses the same origin,
+segment boundaries and distance as the full route. The server keeps seek indexes for the two
+most recently used recordings. Each detail response covers a ten-second cursor interval,
+with up to ten seconds of surrounding samples on either side. Starting a recording cancels
+analysis reads.
+
 The body-forward unit vector in raw X/Z is (−sin heading, cos heading). A comparison against the
 world and local horizontal velocity vectors in the Rally recording supports this convention even in
 reverse. The raw longitudinal acceleration channel is positive under acceleration, so felt load

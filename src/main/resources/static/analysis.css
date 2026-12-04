@@ -70,8 +70,8 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
 .plot-frame { position: relative; }
 .map-frame {
     flex: 1; min-height: 240px; margin: 12px 0 14px;
-    background: radial-gradient(circle, #cbd5cc .75px, transparent 1px) 0 0 / 18px 18px, #f1f4f0;
-    border-radius: 5px;
+    background: #f1f4f0;
+    border-radius: 5px; overflow: hidden;
 }
 .plot-frame canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 #trajectoryPlot, #signalsPlot { cursor: crosshair; touch-action: pan-y; }
@@ -80,21 +80,10 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
     margin: 0; padding: 16px; color: var(--muted); text-align: center; font-size: 14px;
 }
 .map-marker, .chart-marker { position: absolute; pointer-events: none; }
-.map-marker {
-    width: 9px; height: 9px; background: #fbfcf8; border: 2px solid #243d31;
-    border-radius: 50%; transform: translate(-50%, -50%);
-}
-.map-marker[data-heading="true"] {
-    width: 12px; height: 21px; border-radius: 4px 4px 3px 3px;
-    border: 1.5px solid #1c3629; box-shadow: 0 0 0 1px #f8fbf6;
-}
-.map-marker[data-heading="true"]::after {
-    content: ""; position: absolute; inset: 20% 13% 29%;
-    border-top: 4px solid #344e40; border-bottom: 2px solid #607867;
-    border-radius: 38% 38% 23% 23%;
-}
+.map-marker { width: 1px; height: 1px; }
 .map-marker[data-course="true"]::before {
-    content: ""; position: absolute; top: 50%; left: 50%; width: 10px; height: 54px;
+    content: ""; position: absolute; top: 50%; left: 50%; width: 10px;
+    height: calc(var(--car-half-length, 0px) + var(--car-half-length, 0px) + 25px);
     transform: translate(-50%, -50%) rotate(var(--course-angle));
     background: #173a2a;
     clip-path: polygon(50% 0, 100% 14%, 59% 11%, 59% 27%, 41% 27%, 41% 11%, 0 14%);
@@ -105,7 +94,8 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
     width: var(--load-length); height: 7px; margin-top: -3.5px; transform-origin: left center;
     background: #1b5645; clip-path: polygon(0 34%, 72% 34%, 72% 0, 100% 50%, 72% 100%, 72% 66%, 0 66%);
 }
-.map-marker[data-lateral="left"] .cursor-load { transform: rotate(180deg); }
+.map-marker[data-lateral="left"] .cursor-load { transform: rotate(180deg); left: calc(50% - var(--car-half-width, 0px)); }
+.map-marker[data-lateral="right"] .cursor-load { left: calc(50% + var(--car-half-width, 0px)); }
 .map-legend, .analysis-note, .steering-readout, .pedal-values, .load-values { color: var(--muted); font-size: 12px; }
 .map-scale {
     display: flex; justify-content: space-between; gap: 6px; margin-bottom: 10px; padding-top: 5px;
@@ -189,6 +179,35 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
 .pressure-bar {
     display: inline-block; width: 17px; height: 4px; border-radius: 1px;
     background: linear-gradient(to right, #347ca6 var(--fill, 0%), #d1dfdf var(--fill, 0%));
+}
+.map-width, .map-width > div, .distance-heading, .overview-heading, .distance-controls {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
+}
+.map-width, .distance-heading, .overview-heading, #detailFallback { color: var(--muted); font-size: 12px; }
+.map-width > div { gap: 0; padding: 2px; border: 1px solid var(--rule); border-radius: 6px; background: #edf2eb; }
+.map-width button, .distance-controls button, #detailRetry {
+    margin: 0; color: #20382b; font: inherit; padding: 5px 9px; border: 1px solid var(--rule);
+    border-radius: 4px; background: var(--surface); white-space: nowrap;
+}
+.map-width button { border: 0; background: transparent; }
+.map-width button[aria-pressed="true"] { background: #206647; color: white; }
+#mapNavigation { border-top: 1px solid var(--rule); margin-top: 10px; padding-top: 10px; }
+.distance-heading, .overview-heading { justify-content: space-between; }
+.distance-heading output, .overview-heading h4 { color: #1d392c; font-weight: 600; }
+.distance-controls { flex-wrap: nowrap; gap: 8px; margin: 5px 0 10px; }
+.distance-controls input { flex: 1; min-width: 45px; accent-color: #226d4a; }
+.overview-heading h4 { margin: 0; font-size: 13px; }
+.overview-frame { height: clamp(96px, 11vw, 156px); margin-top: 6px; background: #f1f4f0; border-radius: 5px; }
+#trajectoryOverview { cursor: crosshair; touch-action: none; }
+.map-clock {
+    position: absolute; top: 8px; right: 8px; padding: 3px 7px;
+    color: var(--muted); background: var(--surface); border: 1px solid var(--rule);
+    border-radius: 4px; font-size: 12px; pointer-events: none;
+}
+.map-clock b { color: #1d392c; }
+#detailFallback { margin-top: 6px; }
+@media (pointer: coarse) {
+    .map-width button, .distance-controls button, .distance-controls input, #detailRetry { min-height: 44px; }
 }
 @media (max-width: 880px) {
     .analysis-plots { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-template-areas: "path tyres" "path pedals" "rail rail"; }

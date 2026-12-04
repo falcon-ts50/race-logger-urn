@@ -9,6 +9,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -70,9 +71,10 @@ class RallyAnalysisReaderTest {
         assertThat(points.getLast().longitudinal()).isNull();
         var json = JsonMapper.builder().build().valueToTree(points.get(2));
         assertThat(json.isArray()).isTrue();
-        assertThat(json.size()).isEqualTo(12);
+        assertThat(json.size()).isEqualTo(13);
         assertThat(json.get(10).isNull()).isTrue();
         assertThat(json.get(11).isNull()).isTrue();
+        assertThat(json.get(12).asDouble()).isCloseTo(.2, offset(.00001));
         assertThat(json.get(3).isNull()).isTrue();
         assertThat(json.get(4).asInt()).isEqualTo(1);
     }
@@ -149,6 +151,83 @@ class RallyAnalysisReaderTest {
         assertThat(data.trajectory()).extracting(AnalysisData.TrackPoint::lateralFeltRight).contains(-.8f, .8f);
         assertThat(data.trajectory()).extracting(AnalysisData.TrackPoint::bodySlipDegrees).contains(45f);
         assertThat(data.instruments()).extracting(AnalysisData.InstrumentPoint::bodySlipDegrees).contains(45f);
+    }
+
+    @Test
+    void indexedDetailRecoversNativePositionsAndExactDistanceThroughReverseHoldsAndResets() throws Exception {
+        var primary = temp.resolve("extended.csv");
+        Files.writeString(primary, HEADER + "0,0,0,0,0,1,1000,0,9\n4000000000000,1,0,0,0,1,1000,0,9");
+        var probe = temp.resolve("probe.csv");
+        var expectedDistances = new ArrayList<Double>();
+        float z = 0;
+        double distance = 0;
+        // Unrelated early pages force the detail reader to resume at a nonzero file offset.
+        try (var out = Files.newBufferedWriter(probe)) {
+            out.write(PROBE_HEADER);
+            for (int i = 0; i < 2250; i++) {
+                long time = 1_000_000L + i * 100_000_000L;
+                out.write(physics(time, true, 9, .3f));
+                boolean reset = i == 500 || i == 1920;
+                boolean stationary = i >= 1870 && i < 1880;
+                float step = i == 0 || stationary ? 0 : (i < 1870 ? .25f : -.25f);
+                z += reset ? 100 : step;
+                if (!reset) distance += Math.abs(step);
+                expectedDistances.add(distance);
+                out.write(position(time + 1_000_000L, 11, z));
+            }
+        }
+        var reader = new RallyAnalysisReader();
+        var overviewChecks = new AtomicInteger();
+        var overview = reader.overview(primary, probe, () -> { overviewChecks.incrementAndGet(); return false; });
+        assertThat(overview.trajectory().getLast().distanceMetres()).isEqualTo(distance);
+        var detailChecks = new AtomicInteger();
+        var detail = reader.detail(primary, probe, 195, () -> { detailChecks.incrementAndGet(); return false; });
+        assertThat(detail.fromSeconds()).isEqualTo(190);
+        assertThat(detail.toSeconds()).isEqualTo(200);
+        assertThat(detail.trajectory()).hasSize(300); // context 180..210 s, including two sides of the reset
+        assertThat(detailChecks.get()).isLessThan(overviewChecks.get() / 2);
+        assertThat(overview.trajectory().stream().filter(p -> p.seconds() >= 180 && p.seconds() < 210).count())
+                .isLessThan(detail.trajectory().size());
+        for (var point : detail.trajectory()) {
+            int i = (int) Math.floor(point.seconds() * 10);
+            assertThat(point.distanceMetres()).isEqualTo(expectedDistances.get(i));
+            assertThat(point.segment()).isEqualTo(i >= 1920 ? 2 : 1);
+            assertThat(point.instrumentSegment()).isEqualTo(i); // 100 ms exceeds the physics continuity window
+            assertThat(point.longitudinal()).isEqualTo(.3f);
+        }
+    }
+
+    @Test
+    void detailBoundsExternallyGeneratedRatesAndRetainsBothEnds() throws Exception {
+        var primary = primary();
+        var probe = temp.resolve("dense-probe.csv");
+        try (var out = Files.newBufferedWriter(probe)) {
+            out.write(PROBE_HEADER);
+            out.write(physics(1, true, 0, .1f));
+            for (int i = 1; i <= 8300; i++) out.write(position(i * 1000L, 1, 2));
+        }
+        var reader = new RallyAnalysisReader();
+        var result = reader.detail(primary, probe, 0, () -> false).trajectory();
+        assertThat(result.size()).isBetween(2, 8192);
+        assertThat(result.getFirst().seconds()).isCloseTo(.000002, offset(1e-12));
+        assertThat(result.getLast().seconds()).isCloseTo(.008301, offset(1e-12));
+        assertThat(result).allMatch(point -> point.segment() == 0 && point.distanceMetres() == 0);
+    }
+
+    @Test
+    void coldOrChangedDetailRebuildsAndNoProbeNeedsNoTrack() throws Exception {
+        var primary = primary();
+        var probe = temp.resolve("detail.csv");
+        Files.writeString(probe, PROBE_HEADER + physics(1, true, 36, .2f) + position(1001, 9, 0));
+        var reader = new RallyAnalysisReader();
+        assertThat(reader.detail(primary, probe, 0, () -> false).trajectory()).hasSize(1);
+        Files.writeString(probe, position(20_000_000, 9, .25f), java.nio.file.StandardOpenOption.APPEND);
+        assertThat(reader.detail(primary, probe, 0, () -> false).trajectory()).hasSize(2)
+                .last().extracting(AnalysisData.TrackPoint::distanceMetres).isEqualTo(.25);
+        assertThat(reader.detail(primary, null, 0, () -> false).trajectory()).isEmpty();
+        var checks = new AtomicInteger();
+        assertThatThrownBy(() -> reader.detail(primary, probe, 0, () -> checks.incrementAndGet() == 2))
+                .isInstanceOf(CancellationException.class);
     }
 
     @Test

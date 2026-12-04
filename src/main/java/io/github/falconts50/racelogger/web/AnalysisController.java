@@ -15,6 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -30,7 +31,7 @@ public final class AnalysisController {
     private final RecordingService recorder;
     private final RecordingLibrary library;
     // Separate from the recorder lock: two browser tabs share one disk reader, capture never waits.
-    private final Object analysisReadLock = new Object();
+    private final RallyAnalysisReader reader = new RallyAnalysisReader();
 
     public record Session(UUID id, String fileName, Instant startedAt, String source, String directory) { }
 
@@ -57,9 +58,26 @@ public final class AnalysisController {
 
     @GetMapping("/sessions/{id}/analysis")
     public AnalysisData analysis(@PathVariable UUID id, @RequestParam(required = false) String source) {
+        return withRecording(id, source, reader::overview);
+    }
+
+    @GetMapping("/sessions/{id}/analysis/trajectory")
+    public RallyAnalysisReader.TrajectoryWindow trajectory(@PathVariable UUID id,
+            @RequestParam(required = false) String source, @RequestParam double time) {
+        if (!Double.isFinite(time) || time < 0 || time > Long.MAX_VALUE / 1e9)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid recording time");
+        return withRecording(id, source, (csv, probe, cancelled) -> reader.detail(csv, probe, time, cancelled));
+    }
+
+    @FunctionalInterface
+    private interface Read<T> {
+        T read(Path csv, Path probe, BooleanSupplier cancelled) throws IOException;
+    }
+
+    private <T> T withRecording(UUID id, String source, Read<T> read) {
         var cancelled = recorder.analysisCancellation();
         requireIdle(cancelled);
-        synchronized (analysisReadLock) {
+        synchronized (reader) {
             requireIdle(cancelled);
             try {
                 var selected = library.resolve(source);
@@ -70,7 +88,7 @@ public final class AnalysisController {
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No completed recording"));
                 var probe = probes.finalizedCsv(id, startedAt);
                 requireIdle(cancelled);
-                var data = RallyAnalysisReader.read(recordings.path(id), probe, cancelled);
+                var data = read.read(recordings.path(id), probe, cancelled);
                 requireIdle(cancelled);
                 return data;
             } catch (NoSuchFileException missing) {
