@@ -58,10 +58,11 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
         }
         setPointerCapture(id) {this.capturedPointer = id;}
         hasPointerCapture(id) {return this.capturedPointer === id;}
-        append(...items) {this.children.push(...items);}
+        append(...items) {for (const item of items) if (typeof item === 'object') item.parent = this; this.children.push(...items);}
+        focus() {document.activeElement = this;}
         replaceChildren(...items) {this.children = items; this._text = '';}
         click() {if (this.download) downloads.push({name: this.download, blob: blobs.get(this.href)});}
-        remove() {}
+        remove() {if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this);}
     }
     class Socket {
         closeCalls = [];
@@ -561,6 +562,11 @@ test('labels loading can be retried after failure and recovers when restored fro
     assert.equal(p.el('retryLabels').hidden, true);
 });
 
+const historyRows = p => p.el('analysisHistoryTable').children.flatMap(body => body.children).filter(row => row['data-key']);
+const historyRow = (p, key) => historyRows(p).find(row => row['data-key'] === key);
+const activeKey = p => historyRows(p).find(row => row['data-current'] === 'true')?.['data-key'];
+const choose = (p, key) => historyRow(p, key).onclick();
+
 const analysisData = {
     durationSeconds: 4,
     samples: [[0, 0, 0, 0, 0], [2, 40, 1, 0, 0], [3, 0, 0, 1, 1], [4, 8, 0, 0, 1]],
@@ -587,14 +593,97 @@ test('library opens copied UUIDs through their own sources and shows unavailable
     await p.respond(p.take('/api/analysis/sessions'), [{...descriptor('copied'), source: 'source-a', directory: 'C:/First'},
         {...descriptor('copied'), source: 'source-b', directory: 'C:/Second'}]);
     await p.respond(p.take('/api/sessions/copied/analysis?source=source-a'), analysisData);
-    const select = p.el('analysisSession');
-    assert.equal(select.children.length, 2);
-    assert.equal(select.children[0].textContent, 'First · ' + descriptor('copied').fileName);
-    assert.equal(select.children[1].textContent, 'Second · ' + descriptor('copied').fileName);
-    select.value = 'source-b/copied';
-    select.onchange();
+    assert.equal(historyRows(p).length, 2);
+    assert.equal(historyRow(p, 'source-a/copied').children[1].children[1].textContent, 'First');
+    assert.equal(historyRow(p, 'source-b/copied').children[1].children[1].textContent, 'Second');
+    choose(p, 'source-b/copied');
     await p.respond(p.take('/api/sessions/copied/analysis?source=source-b'), analysisData);
-    assert.equal(select.value, 'source-b/copied');
+    assert.equal(activeKey(p), 'source-b/copied');
+});
+
+test('history groups local days and keeps focus, language and the visited cursor for source-qualified rows', async () => {
+    const p = page({honorAbort: false});
+    await p.ready({recording: status('IDLE')});
+    const make = (source, startedAt, extra) => ({id: 'same', fileName: 'race.csv', source, startedAt,
+        track: '<Mountain>', car: 'Xsara', durationSeconds: 4, ...extra});
+    const latest = make('a', '2026-12-04T15:30:30Z', {hasTrajectory: true});
+    const older = make('b', '2026-12-03T15:30:30Z', {hasTrajectory: false});
+    await p.respond(p.take('/api/analysis/sessions'), [latest, older]);
+    await p.respond(p.take('/api/sessions/same/analysis?source=a'), analysisData);
+    assert.equal(p.el('analysisHistoryTable').children.length, 2);
+    assert.equal(p.el('analysisHistoryCount').textContent, '2 recordings');
+    assert.equal(historyRow(p, 'a/same').children[1].children[0].textContent, '<Mountain>');
+    assert.equal(historyRow(p, 'b/same').children[4].textContent, 'Speed & pedals');
+    const first = historyRow(p, 'a/same').children[0].children[0];
+    const second = historyRow(p, 'b/same').children[0].children[0];
+    first.onkeydown({key: 'ArrowDown', preventDefault() {}});
+    assert.equal(p.document.activeElement, second);
+    assert.equal(activeKey(p), 'a/same');
+    timeAt(p, 1.75);
+    choose(p, 'b/same');
+    const pending = p.take('/api/sessions/same/analysis?source=b');
+    assert.equal(p.el('analysisContent').hidden, false);
+    assert.equal(p.el('analysisClock').textContent, '0:01.75');
+    assert.equal(activeKey(p), 'a/same');
+    assert.equal(historyRow(p, 'b/same')['aria-busy'], 'true');
+    choose(p, 'a/same');
+    assert.equal(pending.signal.aborted, true);
+    await p.respond(pending, {...analysisData, trajectory: []});
+    assert.equal(p.el('analysisClock').textContent, '0:01.75');
+    choose(p, 'b/same');
+    await p.respond(p.take('/api/sessions/same/analysis?source=b'), {...analysisData, trajectory: []});
+    assert.equal(activeKey(p), 'b/same');
+    timeAt(p, 3.25);
+    choose(p, 'a/same');
+    await p.respond(p.take('/api/sessions/same/analysis?source=a'), analysisData);
+    assert.equal(p.el('analysisTime').value, '1.75');
+    choose(p, 'b/same');
+    await p.respond(p.take('/api/sessions/same/analysis?source=b'), {...analysisData, trajectory: []});
+    assert.equal(p.el('analysisTime').value, '3.25');
+    const requests = p.requests.length;
+    p.selectLanguage('ru');
+    assert.equal(p.requests.length, requests);
+    assert.equal(p.el('analysisHistoryCount').textContent, '2 записи');
+    assert.equal(historyRow(p, 'a/same').children[4].textContent, 'С траекторией');
+    assert.equal(p.document.activeElement, historyRow(p, 'b/same').children[0].children[0]);
+    assert.equal(p.el('analysisClock').textContent, '0:03,25');
+    choose(p, 'b/same');
+    assert.equal(p.requests.length, requests, 'selecting the currently displayed recording is free');
+    const refresh = p.click('refreshLibrary');
+    await p.respond(p.take('/api/library/sessions'), {recordings: [], warnings: []});
+    await refresh;
+    await p.respond(p.take('/api/analysis/sessions'), [latest, older]);
+    assert.equal(p.requests.filter(r => r.url.endsWith('/analysis?source=b')).length, 3);
+    assert.equal(activeKey(p), 'b/same');
+    assert.equal(p.el('analysisTime').value, '3.25');
+});
+
+test('an unreadable first recording leaves its siblings selectable; subsequent failures retain the displayed run', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    const entries = [descriptor('bad'), descriptor('good')];
+    await p.respond(p.take('/api/analysis/sessions'), entries);
+    await p.respond(p.take('/api/sessions/bad/analysis'), {}, 500);
+    assert.equal(activeKey(p), undefined);
+    assert.equal(p.el('analysisCurrent').hidden, true);
+    assert.equal(p.el('analysisHistory').hidden, false);
+    assert.equal(p.el('analysisRetry').hidden, false);
+    assert.equal(historyRow(p, 'good').children[4].textContent, '—');
+    choose(p, 'good');
+    await p.respond(p.take('/api/sessions/good/analysis'), analysisData);
+    timeAt(p, 3);
+    const label = p.el('analysisCurrent').textContent;
+    choose(p, 'bad');
+    await p.respond(p.take('/api/sessions/bad/analysis'), {}, 500);
+    assert.equal(activeKey(p), 'good');
+    assert.equal(p.el('analysisClock').textContent, '0:03.00');
+    assert.equal(p.el('analysisCurrent').textContent, label);
+    assert.equal(p.el('analysisContent').hidden, false);
+    const retry = p.click('analysisRetry');
+    await p.respond(p.take('/api/sessions/bad/analysis'), {...analysisData, trajectory: []});
+    await retry;
+    assert.equal(activeKey(p), 'bad');
+    assert.equal(historyRow(p, 'bad').children[4].textContent, 'Speed & pedals');
 });
 
 test('folder selection sends only a read-library path and late success cannot reopen shutdown UI', async () => {
@@ -634,7 +723,7 @@ test('completed history opens newest once; time controls both charts without bri
     const [latest, older] = [descriptor('latest'), descriptor('older')];
     await p.respond(p.take('/api/analysis/sessions'), [latest, older]);
     await p.respond(p.take('/api/sessions/latest/analysis'), analysisData);
-    assert.equal(p.el('analysisSession').value, 'latest');
+    assert.equal(activeKey(p), 'latest');
     assert.equal(p.el('analysisContent').hidden, false);
     const slider = p.el('analysisTime');
     slider.value = '1';
@@ -651,9 +740,7 @@ test('completed history opens newest once; time controls both charts without bri
     await p.fresh(status('IDLE'));
     assert.equal(p.requests.filter(r => r.url === '/api/analysis/sessions').length, 1);
     assert.equal(p.requests.filter(r => r.url.endsWith('/analysis')).length, 1);
-    const select = p.el('analysisSession');
-    select.value = 'older';
-    select.onchange();
+    choose(p, 'older');
     await p.respond(p.take('/api/sessions/older/analysis'), {...analysisData, trajectory: []});
     assert.equal(p.el('trajectoryNotice').hidden, false);
     assert.match(p.el('trajectoryNotice').textContent, /No position data/);
@@ -673,7 +760,7 @@ test('cockpit starts at the first shared instant, scrubs all instruments, and bl
         [1, 2, -.2, null, null, null, null]
     ];
     await p.respond(p.take('/api/sessions/fresh/analysis'), {durationSeconds: 1.01, samples, instruments, trajectory: []});
-    assert.equal(p.el('analysisSession').children[0].textContent, descriptor('fresh').fileName);
+    assert.equal(historyRows(p)[0].children[1].children[0].textContent, descriptor('fresh').fileName);
     assert.equal(p.el('analysisSpeed').textContent, '24.4');
     assert.equal(p.el('analysisLong').textContent, '0.20');
     assert.equal(p.el('analysisLat').textContent, '0.10');
@@ -758,7 +845,7 @@ test('capture cancels an in-flight analysis and a late response cannot restore i
     await p.fresh(status('COMPLETED'));
     await p.respond(p.take('/api/analysis/sessions'), [descriptor('new'), descriptor('old')]);
     await p.respond(p.take('/api/sessions/new/analysis'), analysisData);
-    assert.equal(p.el('analysisSession').value, 'new');
+    assert.equal(activeKey(p), 'new');
     assert.equal(p.el('analysisContent').hidden, false);
 });
 
@@ -788,8 +875,7 @@ test('detail loads are bounded, reused within a time block, and canceled across 
     await p.advance(145);
     assert.equal(p.requests.some(r => r.url === detail('writer', 12)), false, 'rapid scrubbing avoids intermediate IO');
     const delayed = p.take(detail('writer', 22));
-    p.el('analysisSession').value = 'archive/same';
-    p.el('analysisSession').onchange();
+    choose(p, 'archive/same');
     assert.equal(delayed.signal.aborted, true);
     await p.respond(p.take('/api/sessions/same/analysis?source=archive'), data);
     await p.respond(delayed, {trajectory: [], fromSeconds: 20, toSeconds: 30});
@@ -939,8 +1025,7 @@ test('pedal detail failures retain the visible interval; stale samples cannot le
     timeAt(p, 30);
     await p.advance(145);
     const delayed = p.take(pedalUrl(24, 36));
-    p.el('analysisSession').value = 'external/rival';
-    p.el('analysisSession').onchange();
+    choose(p, 'external/rival');
     assert.equal(delayed.signal.aborted, true);
     await p.respond(p.take('/api/sessions/rival/analysis?source=external'), straightPass);
     await p.respond(delayed, {fromSeconds: 0, toSeconds: 50, samples: []});
@@ -956,8 +1041,7 @@ test('pedal detail failures retain the visible interval; stale samples cannot le
 test('a missing position clears scoped pedals; recordings without positions keep the full timeline', async () => {
     const p = page();
     await openPass(p);
-    p.el('analysisSession').value = 'external/rival';
-    p.el('analysisSession').onchange();
+    choose(p, 'external/rival');
     const trajectory = straightPass.trajectory.filter(r => r[0] <= 5 || r[0] >= 15)
         .map(r => r[0] < 15 ? r : r.map((x, col) => col === 4 ? 1 : x));
     await p.respond(p.take('/api/sessions/rival/analysis?source=external'), {...straightPass, trajectory});
@@ -969,8 +1053,7 @@ test('a missing position clears scoped pedals; recordings without positions keep
     assert.equal(p.el('pedalNotice').textContent, 'No position at this time.');
     await p.advance(200);
     assert.equal(p.requests.filter(r => r.url.includes('/analysis/pedals?')).length, 0);
-    p.el('analysisSession').value = 'writer/stage';
-    p.el('analysisSession').onchange();
+    choose(p, 'writer/stage');
     await p.respond(p.take('/api/sessions/stage/analysis?source=writer'), {...straightPass, trajectory: []});
     timeAt(p, 10);
     assert.equal(p.el('signalsPlot')['aria-description'], 'From 0:00.00 to 0:50.00.');
@@ -992,7 +1075,7 @@ test('a new completed recording supersedes a pending index even when polling mis
     await p.respond(oldList, [descriptor('old')]);
     assert.equal(p.requests.some(r => r.url === '/api/sessions/old/analysis'), false);
     await p.respond(p.take('/api/sessions/newer/analysis'), analysisData);
-    assert.equal(p.el('analysisSession').value, 'newer');
+    assert.equal(activeKey(p), 'newer');
 });
 
 test('a conflict from a capture missed between status polls gets one automatic retry', async () => {
@@ -1037,7 +1120,7 @@ test('changing language keeps the selected recording and cursor, and translates 
     slider.oninput();
     const requestCount = p.requests.length;
     p.selectLanguage('ru');
-    assert.equal(p.el('analysisSession').value, 'recorded');
+    assert.equal(activeKey(p), 'recorded');
     assert.equal(slider.value, '1.25');
     assert.equal(p.el('analysisSpeed').textContent, '25,0');
     assert.equal(p.el('analysisClock').textContent, '0:01,25');

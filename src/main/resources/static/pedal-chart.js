@@ -193,5 +193,5 @@ function createPedalChart(callbacks) {
         release(event);
     };
     canvas.onpointercancel = canvas.onlostpointercapture = release;
-    return {update, reset};
+    return {update, reset, cancelPending};
 }
