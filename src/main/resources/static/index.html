@@ -2,22 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Race Logger | AC Rally</title>
-<style>
-:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#111720;color:#e8eef5}
-body{max-width:980px;margin:40px auto;padding:0 20px}header{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}
-h1{font-size:28px;margin:0}h2,summary{font-size:17px;font-weight:650}.muted{color:#a7b2c2}.panel{background:#1b2431;border:1px solid #334155;border-radius:12px;padding:20px;margin-top:18px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:12px}.metric{padding:14px;background:#111720;border-radius:8px}.metric strong{display:block;font-size:26px;margin-top:8px;font-variant-numeric:tabular-nums}
-button{font:inherit;padding:10px 18px;border:0;border-radius:7px;background:#a4e1bc;color:#14251c;cursor:pointer;margin-right:8px}button#stop{background:#f6b6ad;color:#341a16}button:disabled{opacity:.4;cursor:default}
-button#exit{background:transparent;color:#e8eef5;border:1px solid #66758a;margin:0}.header-actions{display:flex;gap:18px;align-items:center}.automation strong{color:#a4e1bc}.automation p{margin:8px 0 16px}
-a,.download-link{color:#9ed5ff}.download-link{background:none;border:0;padding:0;margin:0 0 0 14px;text-decoration:underline;font-size:14px}#notice,#downloadsNotice,#presenceMessage{color:#f6c797}#notice:empty,#downloadsNotice:empty,#presenceMessage:empty{display:none}
-ul{overflow-wrap:anywhere;padding-left:22px}li{margin:12px 0}summary{cursor:pointer}details[open]>summary{margin-bottom:20px}#shutdownPanel{border-color:#a4e1bc}[hidden]{display:none!important}
-.label-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;margin:16px 0}.label-fields label{display:flex;flex-direction:column;gap:8px}.label-fields input{font:inherit;color:inherit;background:#111720;border:1px solid #66758a;border-radius:6px;padding:10px;min-width:0}.label-fields input:disabled{opacity:.5}.session-meta{display:block;color:#a7b2c2;font-size:13px;margin-top:5px}#labelsNotice{color:#f6c797}#labelsNotice:empty{display:none}
-.header-actions{flex-wrap:wrap;min-width:0}.language-picker{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:#a7b2c2}
-.language-picker select{font:inherit;color:#e8eef5;background:#111720;border:1px solid #66758a;border-radius:6px;padding:6px}
-body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([hidden]) ~ :is(section,details){display:none}
-@media(max-width:600px){body{margin:20px auto}.header-actions{gap:10px}}
-</style>
+<title>race-logger-urn | AC Rally</title>
+<link rel="icon" href="/favicon.ico">
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/dashboard.css">
 <link rel="stylesheet" href="/analysis.css">
 <script src="/locale-messages.js" defer></script>
 <script src="/locale.js" defer></script>
@@ -28,13 +16,28 @@ body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([h
 <script src="/dashboard.js" defer></script>
 </head>
 <body>
-<header><div><h1>Race Logger</h1><p class="muted" data-ui>Assetto Corsa Rally / Local telemetry</p></div><div class="header-actions"><label class="language-picker" for="interfaceLanguage"><span data-ui>Language</span> <select id="interfaceLanguage"><option lang="en" value="en">English</option><option lang="ru" value="ru">Русский</option></select></label><strong id="state" data-ui>Connecting...</strong><button id="exit" disabled data-ui>Exit application</button></div></header>
+<header>
+    <div><h1 class="brand-wordmark"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">race-logger-<span class="brand-signature">urn</span></span></h1>
+        <p class="muted" data-ui>Assetto Corsa Rally / Local telemetry</p></div>
+    <div class="header-actions">
+        <label class="language-picker" for="interfaceLanguage"><span data-ui>Language</span>
+            <select id="interfaceLanguage"><option lang="en" value="en">English</option><option lang="ru" value="ru">Русский</option></select></label>
+        <fieldset class="theme-switch" id="themeSwitch">
+            <legend class="visually-hidden" data-ui>Colour theme</legend>
+            <label><input type="radio" name="theme" value="auto" checked><span data-ui>Auto</span></label>
+            <label><input type="radio" name="theme" value="light"><span data-ui>Light</span></label>
+            <label><input type="radio" name="theme" value="dark"><span data-ui>Dark</span></label>
+        </fieldset>
+        <strong id="state" data-ui>Connecting...</strong>
+        <button id="exit" disabled data-ui>Exit application</button>
+    </div>
+</header>
 <p id="applicationMessage" class="muted" data-ui>Connecting to the application.</p><p id="presenceMessage" role="status"></p>
 <section id="shutdownPanel" class="panel" hidden aria-live="polite"><h2 id="shutdownTitle" data-ui>Closing application</h2><p id="shutdownMessage"></p></section>
 <section id="analysisPanel" class="panel analysis" hidden aria-labelledby="analysisTitle">
-<div class="analysis-heading">
-    <h2 id="analysisTitle" data-ui>Session analysis</h2>
-    <span id="analysisCurrent" aria-live="polite" aria-atomic="true" hidden></span>
+<div class="analysis-heading" aria-live="polite" aria-atomic="true">
+    <h2 id="analysisTitle" class="stage-heading">Session analysis</h2>
+    <span id="analysisCurrent" class="stage-meta" hidden></span>
 </div>
 <p id="analysisNotice" role="status"></p><button id="analysisRetry" type="button" hidden data-ui>Retry analysis</button>
 <div id="analysisContent" hidden>

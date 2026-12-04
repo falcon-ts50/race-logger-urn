@@ -63,6 +63,10 @@ const uiRussian = Object.assign(Object.create(null), {
     "Could not open folder ({reason}). Use an existing absolute local path; wait until recording has finished.": "Не удалось открыть папку ({reason}). Укажи полный путь к существующей локальной папке и дождись завершения записи.",
     "Could not refresh the recording library.": "Не удалось обновить историю записей.",
     "Language": "Язык",
+    "Colour theme": "Тема оформления",
+    "Auto": "Авто",
+    "Light": "Светлая",
+    "Dark": "Тёмная",
     "Assetto Corsa Rally / Local telemetry": "Assetto Corsa Rally / Локальная телеметрия",
     "Connecting...": "Подключение…",
     "Exit application": "Выйти из приложения",
@@ -154,8 +158,8 @@ const uiRussian = Object.assign(Object.create(null), {
     'Automatic recording: ON': 'Автозапись включена',
     'Automatic recording: PAUSED': 'Автозапись приостановлена',
     'Retry exit': 'Повторить выход',
-    'Closing the last Race Logger tab closes the application after {seconds} seconds. Keep a tab open while playing; it can stay in the background.':
-        'После закрытия последней вкладки Race Logger приложение завершит работу через {seconds} с. Во время игры оставь вкладку открытой. Её можно свернуть.',
+    'Closing the last race-logger-urn tab closes the application after {seconds} seconds. Keep a tab open while playing; it can stay in the background.':
+        'После закрытия последней вкладки race-logger-urn приложение завершит работу через {seconds} с. Во время игры оставь вкладку открытой. Её можно свернуть.',
     'Server mode: closing this tab leaves the server running. Use Exit application to stop it.':
         'В серверном режиме сервер продолжает работать после закрытия вкладки. Чтобы остановить его, нажми «Выйти из приложения».',
     'Application controls unavailable. Reconnecting…': 'Управление приложением недоступно. Восстанавливаем связь…',

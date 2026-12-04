@@ -1,10 +1,13 @@
-# Race Logger
+# race-logger-urn
 
-Race Logger records Assetto Corsa Rally telemetry on Windows x64 and saves it as CSV. The local dashboard shows recording status while you drive and opens the latest completed recording for review after capture.
+race-logger-urn records Assetto Corsa Rally telemetry on Windows x64 and saves it as CSV. The “urn” in its name comes from the author’s nickname. The local dashboard shows recording status while you drive and opens the latest completed recording for review after capture.
 
 [English](#quick-start-windows-x64) · [Русский](#быстрый-старт-windows-x64)
 
-[![Race Logger session analysis: trajectory, tyres, pedals, speed, G-force and body slip](docs/images/session-analysis.png)](docs/images/session-analysis.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-analysis-dark.png">
+  <img src="docs/images/session-analysis.png" alt="race-logger-urn analysing the Elatia–Zeli stage in Greece, with the trajectory, tyres, pedals, speed, G-force and body slip at 0:51.73">
+</picture>
 
 ## Quick start (Windows x64)
 
@@ -13,32 +16,34 @@ Race Logger records Assetto Corsa Rally telemetry on Windows x64 and saves it as
 3. The dashboard opens in your browser. If it does not, open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) yourself.
 4. Start Assetto Corsa Rally and enter a driving session. Recording starts automatically. After the run, find the CSV in the dashboard history or in `%USERPROFILE%\RaceLogger\recordings`.
 
-You can switch back to the game or minimize the browser. Closing the last Race Logger tab finishes the recording and exits the app after a short delay.
+You can switch back to the game or minimize the browser. Closing the last race-logger-urn tab finishes the recording and exits the app after a short delay.
 
-The dashboard uses your browser's preferred language where available. Use the language selector in the header to switch between English and Русский. Your choice is saved in this browser. To stop the server from the page, choose **Exit application** and wait for the confirmation that you can close the tab.
+The dashboard uses your browser's preferred language where available. Use the language selector in the header to switch between English and Русский. **Auto** follows your system colour scheme. Select **Light** or **Dark** to override it. The browser remembers both settings. To stop the server from the page, choose **Exit application** and wait for the confirmation that you can close the tab.
 
 ### If Chrome blocks the download
 
 Chrome may block the Windows ZIP containing `RaceLogger.exe`. Press **Ctrl+J** to see the warning for your download. Google lists uncommon or unfamiliar files as one possible reason. The exact trigger for this build is unknown. [Chrome download warnings](https://support.google.com/chrome/answer/6261569?hl=en)
 
-Once you launch Race Logger, it looks for saved runs in the default and configured recording folders, measurement run folders, and any local folders you explicitly add. This is how the dashboard builds its recording history. You can review the code and change how your fork finds recordings. [Folder discovery](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/RecordingLibrary.java) · [CSV listing](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/CsvRecordingStore.java)
+Once you launch race-logger-urn, it looks for saved runs in the default and configured recording folders, measurement run folders, and any local folders you explicitly add. This is how the dashboard builds its recording history. You can review the code and change how your fork finds recordings. [Folder discovery](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/RecordingLibrary.java) · [CSV listing](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/CsvRecordingStore.java)
 
 ## Быстрый старт (Windows x64)
+
+«urn» в названии проекта — отсылка к одному из ников автора.
 
 1. Открой [GitHub Releases](https://github.com/falcon-ts50/race-logger-urn/releases). В разделе **Assets** скачай ZIP с `Windows-x64` в имени (не **Source code**).
 2. Распакуй **весь ZIP** в одну папку и запусти из неё `RaceLogger.exe`. Установщика нет, Java уже в архиве.
 3. Панель откроется в браузере. Если она не открылась, зайди на [http://127.0.0.1:8080/](http://127.0.0.1:8080/) вручную.
 4. Запусти Assetto Corsa Rally и начни заезд. Запись включится автоматически. После заезда CSV можно найти в истории на панели или в папке `%USERPROFILE%\RaceLogger\recordings`.
 
-Можно переключаться в игру и сворачивать браузер. Если закрыть последнюю вкладку Race Logger, программа допишет запись и завершится после небольшой паузы.
+Можно переключаться в игру и сворачивать браузер. Если закрыть последнюю вкладку race-logger-urn, программа допишет запись и завершится после небольшой паузы.
 
-Панель подбирает язык по настройкам браузера. В шапке можно переключиться между русским и английским. Браузер запомнит выбор. Чтобы завершить работу кнопкой на странице, нажми **Выйти из приложения** и дождись сообщения, что вкладку можно закрыть.
+Панель подбирает язык по настройкам браузера. В шапке можно переключиться между русским и английским. Режим **Авто** следует системной теме. Рядом можно выбрать **Светлая** или **Тёмная**. Браузер запомнит язык и тему. Чтобы завершить работу кнопкой на странице, нажми **Выйти из приложения** и дождись сообщения, что вкладку можно закрыть.
 
 ### Если Chrome блокирует скачивание
 
 Chrome может заблокировать скачивание ZIP-архива с `RaceLogger.exe`. Нажми **Ctrl+J**, чтобы увидеть предупреждение для своей загрузки. По данным Google, одна из возможных причин — редкий или незнакомый файл. Точная причина для этой сборки неизвестна. [Справка Chrome о блокировке загрузок](https://support.google.com/chrome/answer/6261569?hl=ru)
 
-Чтобы показать историю заездов, Race Logger после запуска ищет записи в стандартной и настроенной папках записей, в папках измерительных заездов и в локальных папках, которые ты добавил вручную. Можно изучить этот код и изменить правила поиска в своём форке. [Выбор папок](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/RecordingLibrary.java) · [Поиск записей CSV](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/CsvRecordingStore.java)
+Чтобы показать историю заездов, race-logger-urn после запуска ищет записи в стандартной и настроенной папках записей, в папках измерительных заездов и в локальных папках, которые ты добавил вручную. Можно изучить этот код и изменить правила поиска в своём форке. [Выбор папок](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/RecordingLibrary.java) · [Поиск записей CSV](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/CsvRecordingStore.java)
 
 ## Measurement profiles / Измерение нагрузки и новых каналов
 
@@ -107,11 +112,11 @@ it is not needed just to inspect another folder.
 
 `RaceLogger.exe` runs in the background without opening a console. When the server is ready, it tries to open Google Chrome, then falls back to the system browser and logs the dashboard URL.
 
-Control the application from its dashboard. Closing the last connected dashboard page starts a short shutdown grace period, after which the server stops recording, drains the CSV queue and exits. A page refresh or another connected dashboard tab keeps the application running. Other browser tabs do not count as Race Logger pages. If no dashboard connects after startup, the unused application exits after the startup timeout.
+Control the application from its dashboard. Closing the last connected dashboard page starts a short shutdown grace period, after which the server stops recording, drains the CSV queue and exits. A page refresh or another connected dashboard tab keeps the application running. Other browser tabs do not count as race-logger-urn pages. If no dashboard connects after startup, the unused application exits after the startup timeout.
 
 Logs are saved by default to `%USERPROFILE%\RaceLogger\logs\race-logger.log`, with rotation so they do not grow indefinitely. For startup troubleshooting, run **RaceLoggerDebug.exe** instead. This optional launcher opens a console and enables the dashboard's debug controls; it uses the same recordings, logs and server port. Close an existing instance before switching launchers.
 
-Automatic recording is enabled by default. Launch Race Logger before or during the game, enter a driving session, and recording starts when fresh physics packets show an idling engine or a moving car. No CSV is created while waiting for the game or inactive telemetry. When a session ends, the file is closed and the app waits for the next session. The dashboard shows the detection state and lets you enable or disable automation.
+Automatic recording is enabled by default. Launch race-logger-urn before or during the game, enter a driving session, and recording starts when fresh physics packets show an idling engine or a moving car. No CSV is created while waiting for the game or inactive telemetry. When a session ends, the file is closed and the app waits for the next session. The dashboard shows the detection state and lets you enable or disable automation.
 
 When debug controls are enabled, **Stop recording pauses automation**, so it cannot immediately restart the same session. Use **Enable auto recording** to resume detection. **Start recording** starts a manual recording and also pauses automation. Disabling automation by itself leaves any current recording running.
 

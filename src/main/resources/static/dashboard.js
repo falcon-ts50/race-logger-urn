@@ -70,7 +70,7 @@
         if (value.shuttingDown) observeShutdown(value);
         else if (exitPhase === 'none') {
             uiSetText(el('applicationMessage'), value.desktopMode
-                ? 'Closing the last Race Logger tab closes the application after {seconds} seconds. Keep a tab open while playing; it can stay in the background.'
+                ? 'Closing the last race-logger-urn tab closes the application after {seconds} seconds. Keep a tab open while playing; it can stay in the background.'
                 : 'Server mode: closing this tab leaves the server running. Use Exit application to stop it.',
                 {seconds: value.closeGraceSeconds});
         }
