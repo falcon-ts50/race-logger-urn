@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.data.Offset.offset;
 
 class RallyAnalysisReaderTest {
     private static final String HEADER = "elapsed_ns,packet_id,gas,brake,fuel,gear_raw,rpm,steering_raw,speed_kmh\r\n";
@@ -28,14 +29,15 @@ class RallyAnalysisReaderTest {
         var input = new StringBuilder(HEADER);
         for (int i = 0; i < 30_000; i++) {
             long time = i * 1_000_000L + (i >= 20_000 ? 1_000_000_000L : 0);
-            input.append(time).append(",1,0,").append(i == 7501 ? 1 : 0).append(",0,1,1400,0,18\r\n");
+            input.append(time).append(",1,0,").append(i == 7501 ? 1 : 0).append(",0,1,1400,").append(i == 7510 ? -.93 : 0).append(",18\r\n");
         }
         Files.writeString(primary, input);
         var data = RallyAnalysisReader.read(primary, null, () -> false);
-        assertThat(data.samples()).hasSizeLessThanOrEqualTo(8192);
+        assertThat(data.samples()).hasSizeLessThanOrEqualTo(10 * RallyAnalysisReader.CHART_BUCKETS);
         assertThat(data.samples()).anyMatch(p -> p[0] == 7.501 && p[3] == 1.0);
-        assertThat(data.samples().getFirst()).containsExactly(0, 18, 0, 0, 0);
-        assertThat(data.samples().getLast()).containsExactly(30.999, 18, 0, 0, 1);
+        assertThat(data.samples()).anyMatch(p -> p[0] == 7.51 && p[5] == -.93);
+        assertThat(data.samples().getFirst()).containsExactly(0, 18, 0, 0, 0, 0);
+        assertThat(data.samples().getLast()).containsExactly(30.999, 18, 0, 0, 1, 0);
         assertThat(data.durationSeconds()).isEqualTo(30.999);
         assertThat(data.trajectory()).isEmpty();
     }
@@ -68,9 +70,114 @@ class RallyAnalysisReaderTest {
         assertThat(points.getLast().longitudinal()).isNull();
         var json = JsonMapper.builder().build().valueToTree(points.get(2));
         assertThat(json.isArray()).isTrue();
-        assertThat(json.size()).isEqualTo(5);
+        assertThat(json.size()).isEqualTo(12);
+        assertThat(json.get(10).isNull()).isTrue();
+        assertThat(json.get(11).isNull()).isTrue();
         assertThat(json.get(3).isNull()).isTrue();
         assertThat(json.get(4).asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void decodesFreshCarAxesTiresAndBodySlipIndependentlyOfWheelspin() throws Exception {
+        var page = ByteBuffer.allocate(800).order(ByteOrder.LITTLE_ENDIAN);
+        page.putFloat(28, 36);
+        page.putFloat(32, 9);    // world travel differs from the nose on this reverse slide
+        page.putFloat(40, 3);
+        page.putFloat(44, -.7f); // right corner, felt left
+        page.putFloat(52, .3f);  // forward acceleration, felt rearward
+        page.putFloat(208, (float) (Math.PI / 2)); // nose points down the negative raw X axis
+        page.putFloat(568, 3);
+        page.putFloat(576, -9); // reverse at the same angle of body slip
+        for (int i = 0; i < 4; i++) {
+            page.putFloat(88 + 4 * i, 26 + i);
+            page.putFloat(152 + 4 * i, 298 + i);
+            page.putFloat(640 + 4 * i, 75); // wheel slip ratio isn't body slip
+        }
+        page.putFloat(92, Float.NaN);
+        page.putFloat(160, 0);
+        var probe = temp.resolve("channels.csv");
+        var rows = new StringBuilder(PROBE_HEADER);
+        rows.append(snapshot(1_000_000, "physics", true, page.array()));
+        rows.append(position(2_000_000, 5, 7));
+        page.putFloat(568, 0.1f);
+        page.putFloat(576, 0.2f);
+        rows.append(snapshot(21_000_000, "physics", true, page.array()));
+        rows.append(position(22_000_000, 5, 7));
+        Files.writeString(probe, rows);
+
+        var data = RallyAnalysisReader.read(primary(), probe, () -> false);
+        var track = data.trajectory().getFirst();
+        var instruments = data.instruments().getFirst();
+        assertThat(track.instrumentSegment()).isEqualTo(instruments.segment());
+        assertThat(track.forwardX()).isEqualTo(-1f);
+        assertThat(track.worldVx()).isEqualTo(9f);
+        assertThat(track.worldVz()).isEqualTo(3f);
+        var trackJson = JsonMapper.builder().build().valueToTree(track);
+        assertThat(trackJson.get(10).asDouble()).isEqualTo(9);
+        assertThat(trackJson.get(11).asDouble()).isEqualTo(3);
+        assertThat(track.forwardZ()).isCloseTo(0f, offset(1e-6f));
+        assertThat(track.lateralFeltRight()).isEqualTo(-.7f);
+        assertThat(track.longitudinal()).isEqualTo(.3f);
+        assertThat(track.bodySlipDegrees()).isCloseTo(18.435f, offset(.001f));
+        assertThat(instruments.bodySlipDegrees()).isEqualTo(track.bodySlipDegrees());
+        assertThat(instruments.pressureRaw()).containsExactly(26f, null, 28f, 29f);
+        assertThat(instruments.temperatureRaw()).containsExactly(298f, 299f, null, 301f);
+        assertThat(data.instruments().getLast().bodySlipDegrees()).isNull();
+        var json = JsonMapper.builder().build().valueToTree(instruments);
+        assertThat(json.isArray()).isTrue();
+        assertThat(json.get(3).asDouble()).isCloseTo(-.7, offset(1e-5));
+        assertThat(json.get(5).get(1).isNull()).isTrue();
+    }
+
+    @Test
+    void retainsBothLateralExtremesAndAShortBodySlideInsideOneDisplayBucket() throws Exception {
+        var file = temp.resolve("long.csv");
+        Files.writeString(file, HEADER + "0,1,0,0,0,1,1400,0,36\n2100000000000,2,0,1,0,1,1400,0,36");
+        var rows = new StringBuilder(PROBE_HEADER);
+        var page = ByteBuffer.allocate(800).order(ByteOrder.LITTLE_ENDIAN);
+        page.putFloat(28, 36);
+        page.putFloat(576, 10);
+        for (int i = 0; i < 40; i++) {
+            long time = 1_000_000L + i * 20_000_000L;
+            page.putFloat(44, i == 10 ? -.8f : i == 20 ? .8f : 0);
+            page.putFloat(568, i == 25 ? 10 : 0);
+            rows.append(snapshot(time, "physics", true, page.array()));
+            rows.append(position(time + 1_000_000, 0, .2f * i));
+        }
+        var data = RallyAnalysisReader.read(file, Files.writeString(temp.resolve("probe.csv"), rows), () -> false);
+        assertThat(data.trajectory()).hasSizeLessThanOrEqualTo(7);
+        assertThat(data.trajectory()).extracting(AnalysisData.TrackPoint::lateralFeltRight).contains(-.8f, .8f);
+        assertThat(data.trajectory()).extracting(AnalysisData.TrackPoint::bodySlipDegrees).contains(45f);
+        assertThat(data.instruments()).extracting(AnalysisData.InstrumentPoint::bodySlipDegrees).contains(45f);
+    }
+
+    @Test
+    void physicsWithoutPositionsStillSuppliesInstrumentsAndSplitsUnusableIntervals() throws Exception {
+        var empty = ByteBuffer.allocate(800).order(ByteOrder.LITTLE_ENDIAN);
+        empty.putInt(0, 123456);
+        var probe = temp.resolve("probe.csv");
+        Files.writeString(probe, PROBE_HEADER
+                + physics(1_000_000, true, 10, .5f)
+                + snapshot(21_000_000, "physics", true, empty.array())
+                + physics(41_000_000, true, 10, -.5f)
+                + physics(61_000_000, false, 10, 99f)
+                + physics(81_000_000, true, 10, .5f)
+                + physics(181_000_000, true, 10, -.5f));
+        var data = RallyAnalysisReader.read(primary(), probe, () -> false);
+        assertThat(data.trajectory()).isEmpty();
+        assertThat(data.instruments()).extracting(AnalysisData.InstrumentPoint::segment).containsExactly(0, 1, 2, 3);
+        assertThat(data.instruments().getFirst().pressureRaw()).isNull();
+        assertThat(data.instruments().getFirst().temperatureRaw()).isNull();
+    }
+
+    @Test
+    void csvOnlyRecordingsExposeSteeringWhenAvailable() throws Exception {
+        var file = temp.resolve("old.csv");
+        Files.writeString(file, HEADER + "0,1,0,0,0,1,1400,-0.45,18\n200000000,2,0,1,0,1,1400,NaN,18");
+        var data = RallyAnalysisReader.read(file, null, () -> false);
+        assertThat(data.samples().getFirst()).containsExactly(0, 18, 0, 0, 0, -.45);
+        assertThat(data.samples().getLast()).containsExactly(.2, 18, 0, 1, 0);
+        assertThat(data.instruments()).isEmpty();
     }
 
     @Test

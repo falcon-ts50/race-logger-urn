@@ -1,5 +1,7 @@
 package io.github.falconts50.racelogger.infrastructure.analysis;
 
+import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.InstrumentPoint;
+import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.LoadReading;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.TrackPoint;
 
 import java.io.IOException;
@@ -8,6 +10,7 @@ import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
@@ -20,17 +23,27 @@ final class RallyTrajectoryReader {
     private static final double PHYSICS_MAX_AGE_SECONDS = 0.06;
     private static final int TRACK_BUCKETS = 2048;
     private static final int POSITION_X = 256, POSITION_Z = 264;
-    private static final int SPEED_KMH = 28, LONGITUDINAL = 52;
+    private static final ByteBuffer EMPTY_PHYSICS = ByteBuffer.allocate(800 - Integer.BYTES).asReadOnlyBuffer();
+    private static final int SPEED_KMH = 28, WORLD_VX = 32, WORLD_VZ = 40, LATERAL = 44, LONGITUDINAL = 52;
+    private static final int PRESSURE = 88, CORE_TEMPERATURE = 152, HEADING = 208;
+    private static final int LOCAL_X = 568, LOCAL_Z = 576;
+    private static final double MIN_SLIP_SPEED_MPS = 5.0;
 
-    private record Physics(double time, float speed, Float longitudinal) {}
+    record Channels(List<TrackPoint> trajectory, List<InstrumentPoint> instruments) {}
+
+    private record Physics(InstrumentPoint point, float speed, Float forwardX, Float forwardZ,
+                           Float worldVx, Float worldVz) {}
     private record Position(double time, double x, double z, double speedKmh) {}
 
     private RallyTrajectoryReader() {}
 
-    static List<TrackPoint> read(Path path, double duration, List<double[]> primary,
-                                 BooleanSupplier cancelled) throws IOException {
+    static Channels read(Path path, double duration, List<double[]> primary,
+                         BooleanSupplier cancelled) throws IOException {
         Physics physics = null;
         var track = new Track(duration);
+        var instruments = new DisplayBuckets<InstrumentPoint>(duration);
+        int physicsSegment = 0;
+        double previousPhysicsTime = -1;
         double lastTime = -1;
         int row = 0;
         try (var csv = new RecordingCsv(path)) {
@@ -58,8 +71,17 @@ final class RallyTrajectoryReader {
                 if (raw.length != expected) throw new IOException("Incomplete channel page.");
                 ByteBuffer bytes = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
                 if (isPhysics) {
-                    float acceleration = bytes.getFloat(LONGITUDINAL);
-                    physics = new Physics(t, bytes.getFloat(SPEED_KMH), Float.isFinite(acceleration) ? acceleration : null);
+                    // Some session transitions return a correctly sized page containing just the counter.
+                    if (bytes.slice(Integer.BYTES, raw.length - Integer.BYTES).mismatch(EMPTY_PHYSICS) == -1) {
+                        physics = null;
+                        continue;
+                    }
+                    boolean cut = previousPhysicsTime >= 0
+                            && (physics == null || t - previousPhysicsTime > PHYSICS_MAX_AGE_SECONDS);
+                    if (cut) physicsSegment++;
+                    physics = decodePhysics(bytes, t, physicsSegment);
+                    instruments.add(physics.point(), cut);
+                    previousPhysicsTime = t;
                 } else {
                     float x = bytes.getFloat(POSITION_X), z = bytes.getFloat(POSITION_Z);
                     if (!Float.isFinite(x) || !Float.isFinite(z)) {
@@ -67,17 +89,48 @@ final class RallyTrajectoryReader {
                         continue;
                     }
                     // Physics is sampled before graphics; the two page counters are independent.
-                    boolean fresh = physics != null && t - physics.time() <= PHYSICS_MAX_AGE_SECONDS;
+                    boolean fresh = physics != null && t - physics.point().seconds() <= PHYSICS_MAX_AGE_SECONDS;
                     double speed = fresh && Float.isFinite(physics.speed()) && physics.speed() >= 0
                             ? physics.speed() : nearbyPrimarySpeed(primary, t);
-                    Double longitudinal = fresh && physics.longitudinal() != null ? physics.longitudinal().doubleValue() : null;
-                    track.add(new Position(t, x, z, speed), longitudinal);
+                    track.add(new Position(t, x, z, speed), fresh ? physics : null);
                 }
             }
         }
         checkCancelled(cancelled);
-        track.flush();
-        return track.output;
+        return new Channels(track.points.finish(), instruments.finish());
+    }
+
+    private static Physics decodePhysics(ByteBuffer bytes, double time, int segment) {
+        float heading = bytes.getFloat(HEADING);
+        // In raw Rally X/Z, zero heading looks along +Z; positive steering rotates the nose towards −X.
+        Float forwardX = Float.isFinite(heading) ? (float) -Math.sin(heading) : null;
+        Float forwardZ = Float.isFinite(heading) ? (float) Math.cos(heading) : null;
+        float vx = bytes.getFloat(LOCAL_X), vz = bytes.getFloat(LOCAL_Z);
+        Float slip = Float.isFinite(vx) && Float.isFinite(vz) && Math.hypot(vx, vz) >= MIN_SLIP_SPEED_MPS
+                ? (float) Math.toDegrees(Math.atan2(Math.abs(vx), Math.abs(vz))) : null;
+        // Local +X points to the driver's left in the recorded Rally layout. Acceleration left means felt load right.
+        var point = new InstrumentPoint(time, segment, finite(bytes.getFloat(LONGITUDINAL)),
+                finite(bytes.getFloat(LATERAL)), slip, wheels(bytes, PRESSURE), wheels(bytes, CORE_TEMPERATURE));
+        return new Physics(point, bytes.getFloat(SPEED_KMH), forwardX, forwardZ,
+                finite(bytes.getFloat(WORLD_VX)), finite(bytes.getFloat(WORLD_VZ)));
+    }
+
+    private static Float finite(float value) {
+        return Float.isFinite(value) ? value : null;
+    }
+
+    private static Float[] wheels(ByteBuffer bytes, int offset) {
+        var values = new Float[4];
+        boolean hasReading = false;
+        for (int i = 0; i < values.length; i++) {
+            float value = bytes.getFloat(offset + i * Float.BYTES);
+            if (Float.isFinite(value) && value > 0) {
+                values[i] = value;
+                hasReading = true;
+            }
+        }
+        // A zero-filled optional array cannot establish four real tire readings.
+        return hasReading ? values : null;
     }
 
     private static double nearbyPrimarySpeed(List<double[]> primary, double time) {
@@ -103,57 +156,94 @@ final class RallyTrajectoryReader {
     }
 
     private static final class Track {
-        private final List<TrackPoint> output = new ArrayList<>();
-        private final double duration;
+        private final DisplayBuckets<TrackPoint> points;
         private double originX, originZ;
-        private int segment, currentBucket = -1;
+        private int segment;
+        private boolean started;
         private Position previous;
-        private TrackPoint first, beforeCut, afterCut, last;
 
         Track(double duration) {
-            this.duration = duration;
+            points = new DisplayBuckets<>(duration);
         }
 
         void interrupt() {
             previous = null;
         }
 
-        void add(Position position, Double longitudinal) {
+        void add(Position position, Physics physics) {
             boolean cut = false;
-            if (currentBucket < 0) {
+            if (!started) {
                 originX = position.x();
                 originZ = position.z();
+                started = true;
             } else if (previous == null || discontinuous(previous, position)) {
                 segment++;
                 cut = true;
             }
             previous = position;
-            int nextBucket = bucket(position.time(), duration, TRACK_BUCKETS);
+            var point = new TrackPoint(position.time(), position.x() - originX, position.z() - originZ,
+                    physics == null ? null : physics.point().longitudinal(), segment,
+                    physics == null ? null : physics.point().lateralFeltRight(),
+                    physics == null ? null : physics.forwardX(), physics == null ? null : physics.forwardZ(),
+                    physics == null ? null : physics.point().bodySlipDegrees(),
+                    physics == null ? null : physics.point().segment(),
+                    physics == null ? null : physics.worldVx(), physics == null ? null : physics.worldVz());
+            points.add(point, cut);
+        }
+    }
+
+    /** Retain load/slide peaks and both sides of a cut using at most seven real rows per bucket. */
+    private static final class DisplayBuckets<T extends LoadReading> {
+        private final List<T> output = new ArrayList<>();
+        private final double duration;
+        private int currentBucket = -1;
+        private final List<T> candidates = new ArrayList<>(7);
+        private T first, beforeCut, afterCut, last, peakSlip, left, right;
+
+        DisplayBuckets(double duration) {
+            this.duration = duration;
+        }
+
+        void add(T point, boolean cut) {
+            int nextBucket = bucket(point.seconds(), duration, TRACK_BUCKETS);
             if (currentBucket != nextBucket) {
                 flush();
                 currentBucket = nextBucket;
             }
-            var point = new TrackPoint(position.time(), position.x() - originX, position.z() - originZ,
-                    longitudinal, segment);
             if (first == null) first = point;
             else if (cut) {
-                // Keep both sides of the last cut in each bucket. Segment IDs also protect all retained edges.
                 beforeCut = last;
                 afterCut = point;
+            }
+            Float slip = point.bodySlipDegrees(), lateral = point.lateralFeltRight();
+            if (slip != null && (peakSlip == null || slip > peakSlip.bodySlipDegrees())) peakSlip = point;
+            if (lateral != null) {
+                if (left == null || lateral < left.lateralFeltRight()) left = point;
+                if (right == null || lateral > right.lateralFeltRight()) right = point;
             }
             last = point;
         }
 
-        void flush() {
-            append(first);
-            append(beforeCut);
-            append(afterCut);
-            append(last);
-            first = beforeCut = afterCut = last = null;
+        List<T> finish() {
+            flush();
+            return output;
         }
 
-        private void append(TrackPoint point) {
-            if (point != null && (output.isEmpty() || output.getLast() != point)) output.add(point);
+        private void flush() {
+            if (first == null) return;
+            candidates.add(first);
+            if (beforeCut != null) candidates.add(beforeCut);
+            if (afterCut != null) candidates.add(afterCut);
+            if (peakSlip != null) candidates.add(peakSlip);
+            if (left != null) candidates.add(left);
+            if (right != null) candidates.add(right);
+            candidates.add(last);
+            candidates.sort(Comparator.comparingDouble(LoadReading::seconds));
+            for (T point : candidates) {
+                if (output.isEmpty() || output.getLast() != point) output.add(point);
+            }
+            candidates.clear();
+            first = beforeCut = afterCut = last = peakSlip = left = right = null;
         }
     }
 }
