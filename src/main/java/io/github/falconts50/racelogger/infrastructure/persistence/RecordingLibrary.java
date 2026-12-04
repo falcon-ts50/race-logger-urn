@@ -24,7 +24,7 @@ import java.util.function.BooleanSupplier;
 public final class RecordingLibrary {
     private static final int MAX_RUNS = 256;
     private static final int MAX_MANUAL = 32;
-    private final Path configured, standard, measurements;
+    private final Path configured, standard, evo, measurements;
     private final Source current;
     private final Map<Path, Source> cache = new LinkedHashMap<>();
     private final Map<Path, Source> manual = new LinkedHashMap<>();
@@ -41,6 +41,7 @@ public final class RecordingLibrary {
                             @Value("${user.home}") String home) {
         this.configured = Path.of(configured).toAbsolutePath().normalize();
         standard = Path.of(home, "RaceLogger", "recordings").toAbsolutePath().normalize();
+        evo = Path.of(home, "RaceLogger", "evo", "recordings").toAbsolutePath().normalize();
         measurements = Path.of(home, "RaceLogger", "measurements").toAbsolutePath().normalize();
         current = new Source(key(this.configured), this.configured, store, probes);
     }
@@ -73,6 +74,7 @@ public final class RecordingLibrary {
         try { currentKey = configured.toRealPath(); } catch (IOException ignored) { /* Not created yet. */ }
         sources.put(currentKey, current);
         discover(standard, sources, warnings);
+        discover(evo, sources, warnings);
         if (Files.isDirectory(measurements, LinkOption.NOFOLLOW_LINKS)) {
             try (var runs = Files.list(measurements)) {
                 // Bounded discovery, one level only. Never follow run-directory symlinks.

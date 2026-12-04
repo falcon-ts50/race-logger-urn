@@ -6,6 +6,7 @@ import io.github.falconts50.racelogger.infrastructure.simulator.acr.RallyChannel
 import io.github.falconts50.racelogger.infrastructure.persistence.ProbeRecordingStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -20,7 +21,7 @@ import java.util.UUID;
 public final class ProbeRecorder {
     private final ProbeSettings settings;
     private final ChannelsSettings channels;
-    private final ProbeSourceFactory sources;
+    private final @Nullable ProbeSourceFactory sources;
     private final ProbeRecordingStore store;
     private volatile Status latest = Status.idle("WAITING");
 
@@ -38,13 +39,15 @@ public final class ProbeRecorder {
                                 Instant endedAt, int intervalMillis, int queueCapacity,
                                 List<ProbePage> pages, Status status) { }
 
-    public boolean compactEnabled() { return channels.enabled() && !settings.enabled(); }
+    public boolean rawEnabled() { return sources != null && settings.enabled(); }
 
-    public Status status() { return settings.enabled() || compactEnabled() ? latest : Status.idle("DISABLED"); }
+    public boolean compactEnabled() { return sources != null && channels.enabled() && !settings.enabled(); }
+
+    public Status status() { return rawEnabled() || compactEnabled() ? latest : Status.idle("DISABLED"); }
 
     /** Null is the disabled/failure path: no per-frame probe work is then required. */
     public Session open(UUID id) {
-        if (!settings.enabled() && !compactEnabled()) return null;
+        if (!rawEnabled() && !compactEnabled()) return null;
         ProbeRecordingStore.Output output = null;
         ProbeSource source = null;
         try {

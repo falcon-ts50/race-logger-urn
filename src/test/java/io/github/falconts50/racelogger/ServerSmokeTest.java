@@ -31,7 +31,7 @@ class ServerSmokeTest {
             var ui = client.send(HttpRequest.newBuilder(URI.create(base + "/")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(ui.statusCode()).isEqualTo(200);
-            assertThat(ui.body()).contains("<title>race-logger-urn | AC Rally</title>", "Automatic recording");
+            assertThat(ui.body()).contains("<title>race-logger-urn</title>", "Automatic recording");
             assertThat(ui.headers().firstValue("X-Frame-Options")).contains("DENY");
             var script = client.send(HttpRequest.newBuilder(URI.create(base + "/dashboard.js")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
@@ -40,7 +40,7 @@ class ServerSmokeTest {
             var status = client.send(HttpRequest.newBuilder(URI.create(base + "/api/status")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(status.statusCode()).isEqualTo(200);
-            assertThat(status.body()).contains("IDLE", "captureSupported", "autoRecording", "\"enabled\":false");
+            assertThat(status.body()).contains("IDLE", "Assetto Corsa Rally", "captureSupported", "autoRecording", "\"enabled\":false");
             var measurement = client.send(HttpRequest.newBuilder(URI.create(base + "/api/measurement")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(measurement.statusCode()).isEqualTo(200);

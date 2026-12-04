@@ -7,7 +7,7 @@ import java.util.List;
 
 /** Times are recording-relative seconds. Primary rows end with segment and optional steering command. */
 public record AnalysisData(double durationSeconds, List<double[]> samples, List<TrackPoint> trajectory,
-                           String trajectoryNotice, List<InstrumentPoint> instruments) {
+                           String trajectoryNotice, List<InstrumentPoint> instruments, boolean nativeWheelSpeeds) {
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     @JsonPropertyOrder({"seconds", "rpm", "candidates"})
     public record WheelPoint(double seconds, Double[] rpm, Boolean[] candidates) { }

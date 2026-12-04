@@ -20,6 +20,8 @@ You can switch back to the game or minimize the browser. Closing the last race-l
 
 The dashboard uses your browser's preferred language where available. Use the language selector in the header to switch between English and Русский. **Auto** follows your system colour scheme. Select **Light** or **Dark** to override it. The browser remembers both settings. To stop the server from the page, choose **Exit application** and wait for the confirmation that you can close the tab.
 
+**Assetto Corsa EVO (experimental)** has its own launcher. In a Windows build that includes `RaceLoggerEvo.exe`, run it for EVO and look for **Assetto Corsa EVO** in the dashboard header. It records speed, pedals and four wheel angular speeds for braking analysis. [EVO setup and first driving test](docs/EVO.md)
+
 ### If Chrome blocks the download
 
 Chrome may block the Windows ZIP containing `RaceLogger.exe`. Press **Ctrl+J** to see the warning for your download. Google lists uncommon or unfamiliar files as one possible reason. The exact trigger for this build is unknown. [Chrome download warnings](https://support.google.com/chrome/answer/6261569?hl=en)
@@ -38,6 +40,8 @@ Once you launch race-logger-urn, it looks for saved runs in the default and conf
 Можно переключаться в игру и сворачивать браузер. Если закрыть последнюю вкладку race-logger-urn, программа допишет запись и завершится после небольшой паузы.
 
 Панель подбирает язык по настройкам браузера. В шапке можно переключиться между русским и английским. Режим **Авто** следует системной теме. Рядом можно выбрать **Светлая** или **Тёмная**. Браузер запомнит язык и тему. Чтобы завершить работу кнопкой на странице, нажми **Выйти из приложения** и дождись сообщения, что вкладку можно закрыть.
+
+**Для Assetto Corsa EVO** в экспериментальной сборке есть отдельный `RaceLoggerEvo.exe`. Запусти его и проверь, что в шапке панели указано **Assetto Corsa EVO**. Для разбора торможения пишутся скорость, педали и угловые скорости четырёх колёс. [Как запустить EVO и проверить первый заезд](docs/EVO.md#первый-заезд)
 
 ### Если Chrome блокирует скачивание
 

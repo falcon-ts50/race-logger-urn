@@ -34,7 +34,7 @@ public final class AnalysisController {
     private final RallyAnalysisReader reader = new RallyAnalysisReader();
 
     public record Session(UUID id, String fileName, Instant startedAt, String source, String directory,
-                          String track, String car, Double durationSeconds, Boolean hasTrajectory) { }
+                          String track, String car, Double durationSeconds, Boolean hasTrajectory, boolean nativeWheelSpeeds) { }
 
     @GetMapping("/analysis/sessions")
     public List<Session> sessions() throws IOException {
@@ -47,10 +47,11 @@ public final class AnalysisController {
                 var labels = descriptor.metadata();
                 var probe = source.probes().finalizedGraphicsCsv(descriptor.id(), completed.startedAt());
                 double elapsed = completed.recording().elapsedSeconds();
+                var channels = RallyAnalysisReader.historyChannels(source.recordings().path(descriptor.id()), probe, cancelled);
                 result.add(new Session(descriptor.id(), descriptor.fileName(), completed.startedAt(),
                         source.id(), source.directory().toString(), labels.track(), labels.car(),
                         Double.isFinite(elapsed) && elapsed > 0 ? elapsed : null,
-                        RallyAnalysisReader.hasTrajectory(probe, cancelled)));
+                        channels.hasTrajectory(), channels.nativeWheelSpeeds()));
             });
         } catch (CancellationException interrupted) { throw busy(); }
         result.sort(Comparator.comparing(Session::startedAt).reversed().thenComparing(Session::fileName)

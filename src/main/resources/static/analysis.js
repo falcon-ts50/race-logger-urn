@@ -183,8 +183,9 @@ function createRecordingAnalysis(request) {
         const block = Math.floor(time / 10);
         const cached = detailWindow && time >= detailWindow.fromSeconds && time < detailWindow.toSeconds;
         const inSeries = rows => rows?.length && time >= rows[0][0] && time <= rows.at(-1)[0];
-        if (!detailUrl || cached || (loadingKey && loadingKey !== activeKey) ||
-                (!inSeries(data.trajectory) && !inSeries(data.instruments))) {
+        const inDetailSeries = inSeries(data.trajectory) || inSeries(data.instruments)
+            || (data.nativeWheelSpeeds && inSeries(data.samples));
+        if (!detailUrl || cached || (loadingKey && loadingKey !== activeKey) || !inDetailSeries) {
             cancelDetail();
             el('detailFallback').hidden = true;
             return;
@@ -372,7 +373,7 @@ function createRecordingAnalysis(request) {
             const instruments = data.instruments || [];
             const sourceQuery = selected.source ? 'source=' + encodeURIComponent(selected.source) + '&' : '';
             const detailedPath = Number.isFinite(data.trajectory[0]?.[12]);
-            if (detailedPath || instruments.length) detailUrl = analysisUrl + '/trajectory?' + sourceQuery;
+            if (detailedPath || instruments.length || data.nativeWheelSpeeds) detailUrl = analysisUrl + '/trajectory?' + sourceQuery;
             if (detailedPath) pedals.reset(analysisUrl + '/pedals?' + sourceQuery);
             startTime = data.samples[0]?.[0] ?? data.trajectory[0]?.[0] ?? instruments[0]?.[0] ?? 0;
             // Capture streams open a few milliseconds apart. Start where they overlap when possible.
@@ -385,7 +386,9 @@ function createRecordingAnalysis(request) {
             slider.disabled = data.durationSeconds <= startTime;
             pressureRange = wheelRange(instruments, 5);
             temperatureRange = wheelRange(instruments, 6);
-            uiSetText(el('tyreHelp'), instruments.length
+            uiSetText(el('tyreHelp'), data.nativeWheelSpeeds
+                ? 'Each wheel shows signed RPM. EVO lock-up assessment requires calibration.'
+                : instruments.length
                 ? 'Colour shows temperature and blue bars show pressure within this run. An amber outline marks possible lock-up under straight braking. Units and wheel order are provisional.'
                 : 'Tyre pressure and temperature are unavailable for this recording.');
             uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');

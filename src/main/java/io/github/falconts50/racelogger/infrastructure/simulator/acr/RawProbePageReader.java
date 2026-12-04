@@ -1,6 +1,7 @@
 package io.github.falconts50.racelogger.infrastructure.simulator.acr;
 
 import io.github.falconts50.racelogger.application.measurement.ProbeSnapshot;
+import io.github.falconts50.racelogger.infrastructure.simulator.PhysicsPrefix;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;

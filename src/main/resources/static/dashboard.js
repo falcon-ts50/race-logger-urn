@@ -213,6 +213,10 @@
         state = recording.state;
         analysis.recordingChanged(recording);
         supported = data.captureSupported;
+        if (data.simulator) {
+            uiSetText(el('simulatorCaption'), '{simulator} / Local telemetry', {simulator: data.simulator});
+            document.title = 'race-logger-urn | ' + data.simulator;
+        }
         automation(data.autoRecording);
         uiSetText(el('state'), state);
         setServerMessage(el('message'), supported ? recording.message

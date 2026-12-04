@@ -1,4 +1,4 @@
-package io.github.falconts50.racelogger.infrastructure.simulator.acr;
+package io.github.falconts50.racelogger.infrastructure.simulator;
 
 import io.github.falconts50.racelogger.domain.TelemetryUnavailableException;
 
@@ -16,7 +16,7 @@ import java.nio.charset.StandardCharsets;
 import static java.lang.foreign.ValueLayout.*;
 import static java.lang.foreign.MemoryLayout.PathElement.groupElement;
 
-final class WindowsMapping implements AutoCloseable {
+public final class WindowsMapping implements AutoCloseable {
     private static final int FILE_MAP_READ = 0x0004;
     private static final int ERROR_FILE_NOT_FOUND = 2;
     private static final Linker LINKER = Linker.nativeLinker();
@@ -45,7 +45,7 @@ final class WindowsMapping implements AutoCloseable {
         this.handle = handle;
         this.address = address;
         this.callState = callState;
-        this.data = address.reinterpret(size, arena, null);
+        this.data = address.reinterpret(size, arena, null).asReadOnly();
     }
 
     private static MethodHandle bind(String name, FunctionDescriptor descriptor) {
@@ -54,7 +54,7 @@ final class WindowsMapping implements AutoCloseable {
                 Linker.Option.captureCallState("GetLastError"));
     }
 
-    static WindowsMapping open(String name, long size) throws Throwable {
+    public static WindowsMapping open(String name, long size) throws Throwable {
         if (size <= 0) throw new IllegalArgumentException("Invalid mapping size");
         Arena arena = Arena.ofConfined();
         MemorySegment handle = MemorySegment.NULL;
@@ -82,7 +82,7 @@ final class WindowsMapping implements AutoCloseable {
         }
     }
 
-    MemorySegment data() {
+    public MemorySegment data() {
         if (closed) throw new IllegalStateException("Mapping closed");
         return data;
     }
