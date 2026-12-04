@@ -13,11 +13,12 @@
     --selected-bg: #e1eee6;
     --link: #245f80;
     --amber: #94580b;
-    --gas: #147746;
-    --brake: #b13e32;
+    --stop: #b13e32;
     --load-decel: #316bb2;
     --load-neutral: #33814f;
     --load-accel: #c04b3c;
+    --gas: var(--load-accel);
+    --brake: var(--load-decel);
     --chart-grid: #c1cdc4;
     --chart-axis: #2c3c36;
     --chart-window: rgba(23, 108, 88, .16);
@@ -50,8 +51,7 @@
     --selected-bg: #29453e;
     --link: #9acdec;
     --amber: #f3b861;
-    --gas: #69d690;
-    --brake: #ff8d76;
+    --stop: #ff8d76;
     --load-decel: #75aff7;
     --load-neutral: #6abe8b;
     --load-accel: #f07f6a;
@@ -98,7 +98,7 @@ button {
     background: var(--accent); color: var(--on-accent); cursor: pointer; margin-right: 8px;
 }
 button:disabled, input:disabled { opacity: .5; cursor: default; }
-#stop { color: var(--brake); border-color: var(--brake); background: var(--surface); }
+#stop { color: var(--stop); border-color: var(--stop); background: var(--surface); }
 #exit, .language-picker select, .label-fields input, #folderPath {
     font: inherit; color: var(--ink); border: 1px solid var(--control-rule); border-radius: 5px;
     background: var(--surface);
