@@ -14,12 +14,55 @@ a,.download-link{color:#9ed5ff}.download-link{background:none;border:0;padding:0
 ul{overflow-wrap:anywhere;padding-left:22px}li{margin:12px 0}summary{cursor:pointer}details[open]>summary{margin-bottom:20px}#shutdownPanel{border-color:#a4e1bc}[hidden]{display:none!important}
 .label-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;margin:16px 0}.label-fields label{display:flex;flex-direction:column;gap:8px}.label-fields input{font:inherit;color:inherit;background:#111720;border:1px solid #66758a;border-radius:6px;padding:10px;min-width:0}.label-fields input:disabled{opacity:.5}.session-meta{display:block;color:#a7b2c2;font-size:13px;margin-top:5px}#labelsNotice{color:#f6c797}#labelsNotice:empty{display:none}
 </style>
+<link rel="stylesheet" href="/analysis.css">
+<script src="/analysis.js" defer></script>
 <script src="/dashboard.js" defer></script>
 </head>
 <body>
 <header><div><h1>Race Logger</h1><p class="muted">Assetto Corsa Rally / Local telemetry</p></div><div class="header-actions"><strong id="state">Connecting...</strong><button id="exit" disabled>Exit application</button></div></header>
 <p id="applicationMessage" class="muted">Connecting to the application.</p><p id="presenceMessage" role="status"></p>
 <section id="shutdownPanel" class="panel" hidden aria-live="polite"><h2 id="shutdownTitle">Closing application</h2><p id="shutdownMessage"></p></section>
+<section id="analysisPanel" class="panel analysis" hidden aria-labelledby="analysisTitle">
+<div class="analysis-heading">
+    <h2 id="analysisTitle">Session analysis</h2>
+    <label id="analysisHistory" hidden>Recording <select id="analysisSession"></select></label>
+</div>
+<p id="analysisNotice" role="status"></p><button id="analysisRetry" type="button" hidden>Retry analysis</button>
+<div id="analysisContent" hidden>
+    <div class="analysis-plots">
+        <section class="analysis-card" aria-labelledby="trajectoryTitle">
+            <h3 id="trajectoryTitle">Trajectory</h3>
+            <div class="plot-frame map-frame">
+                <canvas id="trajectoryPlot" aria-label="Recorded vehicle path"></canvas>
+                <span id="trajectoryCursor" class="map-marker" hidden></span>
+                <p id="trajectoryNotice" hidden></p>
+            </div>
+            <div id="trajectoryLegend" class="map-legend">
+                <span>Longitudinal · experimental</span>
+                <div class="map-scale"><span>Braking</span><span>Steady</span><span>Acceleration</span></div>
+            </div>
+        </section>
+        <section class="analysis-card" aria-labelledby="signalsTitle">
+            <h3 id="signalsTitle">Speed &amp; pedals</h3>
+            <div class="signal-values">
+                <div class="speed-value"><span>Speed</span><strong id="analysisSpeed">—</strong> km/h</div>
+                <div class="gas-value"><span>Throttle</span><strong id="analysisGas">—</strong> %</div>
+                <div class="brake-value"><span>Brake</span><strong id="analysisBrake">—</strong> %</div>
+            </div>
+            <div class="plot-frame">
+                <canvas id="signalsPlot" aria-label="Speed and pedal position over recording time"></canvas>
+                <span id="signalsCursor" class="chart-marker" hidden></span>
+            </div>
+        </section>
+    </div>
+    <div class="scrubber">
+        <label for="analysisTime">Recording time</label>
+        <output id="analysisClock" for="analysisTime"></output>
+        <input id="analysisTime" type="range" min="0" step="0.01" value="0">
+        <span id="analysisDuration"></span>
+    </div>
+</div>
+</section>
 <section class="panel"><h2>Automatic recording</h2>
 <div class="automation"><strong id="autoState">Checking session detection</strong><p id="autoMessage" aria-live="polite">Waiting for the local server.</p><button id="toggleAuto" disabled>Enable automatic recording</button>
 <p class="muted">Recording starts when a session becomes active and finishes when the session ends. Pausing automation leaves the current recording running until it finishes.</p></div>

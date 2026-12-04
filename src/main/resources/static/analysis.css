@@ -1,0 +1,137 @@
+.analysis {
+    --chart-bg: #101822;
+    --chart-rule: #31404f;
+    --chart-secondary: #a7b5c8;
+    --speed: #e9f4ff;
+    --throttle: #7de5ac;
+    --brake: #fda486;
+    padding: clamp(16px, 2.5vw, 26px);
+}
+.analysis-heading, .analysis-heading label, .map-legend {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.analysis-heading { flex-wrap: wrap; }
+.analysis-heading h2 { margin: 0; font-size: 23px; letter-spacing: -.025em; }
+.analysis-heading label, .map-legend, .scrubber { font-size: 13px; color: var(--chart-secondary); }
+.analysis-heading label { min-width: 0; }
+.analysis-heading select {
+    min-width: 0;
+    max-width: min(52vw, 470px);
+    padding: 6px 8px;
+    border: 1px solid #53667b;
+    border-radius: 5px;
+    background: var(--chart-bg);
+    color: #eef3fc;
+    font: inherit;
+}
+.analysis-plots {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    gap: 12px;
+    margin-top: 18px;
+}
+.analysis-card {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 15px;
+    border-radius: 9px;
+    background: var(--chart-bg);
+    border: 1px solid var(--chart-rule);
+}
+.analysis-card h3 { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
+.plot-frame { position: relative; }
+.map-frame {
+    flex: 1;
+    min-height: 190px;
+    background-image: radial-gradient(circle, #2c3b49 .8px, transparent 1px);
+    background-size: 18px 18px;
+    border-radius: 4px;
+}
+.plot-frame canvas { display: block; width: 100%; }
+#trajectoryPlot { position: absolute; inset: 0; height: 100%; }
+#signalsPlot { height: 175px; cursor: crosshair; touch-action: pan-y; }
+#trajectoryNotice {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    margin: 0;
+    padding: 16px;
+    text-align: center;
+    color: var(--chart-secondary);
+    background: var(--chart-bg);
+    font-size: 14px;
+}
+.map-marker, .chart-marker { position: absolute; pointer-events: none; }
+.map-marker {
+    width: 9px;
+    height: 9px;
+    transform: translate(-50%, -50%);
+    background: white;
+    border: 2px solid #111720;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px white;
+}
+.chart-marker { top: 8px; bottom: 23px; width: 1px; background: #fff9; }
+.map-legend { margin-top: 12px; flex-wrap: wrap; font-size: 11px; }
+.map-scale {
+    flex: 1;
+    max-width: 180px;
+    min-width: 130px;
+    display: flex;
+    justify-content: space-between;
+    gap: 4px;
+    padding-top: 6px;
+    background: linear-gradient(90deg,#66a6ff,#79dba1,#fa7868) top / 100% 2px no-repeat;
+}
+.signal-values { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px; margin-bottom: 12px; }
+.signal-values div { font-size: 11px; color: var(--chart-secondary); }
+.signal-values span { display: block; margin-bottom: 2px; }
+.signal-values strong, .scrubber { font-variant-numeric: tabular-nums; }
+.signal-values strong { font-size: clamp(18px, 2.4vw, 25px); font-weight: 600; }
+.speed-value strong { color: var(--speed); }
+.gas-value strong { color: var(--throttle); }
+.brake-value strong { color: var(--brake); }
+.scrubber {
+    border-top: 1px solid var(--chart-rule);
+    margin-top: 16px;
+    padding-top: 14px;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+}
+.scrubber output { color: #f4f7fa; }
+.scrubber input { flex: 1; min-width: 50px; accent-color: #a4e1bc; }
+#analysisNotice { margin: 10px 0 0; color: var(--chart-secondary); font-size: 14px; }
+#analysisNotice:empty { display: none; }
+#analysisRetry { margin-top: 10px; }
+@media (max-width: 680px) {
+    .analysis-plots { grid-template-columns: 1fr; }
+    .analysis-heading label { width: 100%; justify-content: flex-start; }
+    .analysis-heading select { max-width: 100%; flex: 1; }
+    .scrubber { flex-wrap: wrap; gap: 6px; }
+    .scrubber label { flex-basis: 100%; }
+}
+
+/* A Baseline recording uses the full panel width for its available signals. */
+.analysis-plots:has(#trajectoryNotice:not([hidden])) { grid-template-columns: 1fr; }
+.analysis-card:has(#trajectoryNotice:not([hidden])) {
+    order: 1;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+}
+.analysis-card:has(#trajectoryNotice:not([hidden])) h3 { margin: 0; }
+.map-frame:has(#trajectoryNotice:not([hidden])) { min-height: 0; background: none; }
+.map-frame:has(#trajectoryNotice:not([hidden])) canvas { display: none; }
+#trajectoryNotice:not([hidden]) {
+    position: static;
+    display: block;
+    padding: 0;
+    text-align: start;
+    background: none;
+}

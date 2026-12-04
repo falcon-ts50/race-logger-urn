@@ -56,8 +56,7 @@ second, and stores raw process CPU time-derived utilization, working set/private
 capture counters. Browser/game load is outside that measurement. It uses the same packaged
 application for both profiles and never kills the recorder.
 
-Future analysis consumes finalized recordings with bounded memory. Recording mode suspends
-analysis work, including background processing, and keeps the existing light dashboard.
-Independent physics/graphics/static time axes must be correlated by capture timestamps rather
-than equal packet IDs. SQLite metadata, binary recordings and frontend framework changes
-remain deferred until measured needs justify them.
+The local analysis view reads finalized recordings on demand and returns a bounded overview.
+Main CSV timestamps align speed and pedals with the optional physics and graphics probe on the
+recording's monotonic clock. A missing probe leaves the speed and pedal traces available.
+Discontinuities split the trace within the recording. A new capture takes priority over analysis.

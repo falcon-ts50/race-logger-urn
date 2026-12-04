@@ -17,9 +17,9 @@ cancels analysis work and takes priority. Shared page-lifetime connections remai
 
 1. **Combined baseline and channel investigation (stages 0 + 1).** The opt-in measurement build
    provides baseline/channels profiles, a 1 Hz process sampler and bounded 50 Hz raw physics/graphics
-   probing. The primary CSV format remains the baseline. Code and synthetic checks prepare the
-   experiment; actual CPU/RAM, field units, axes and Rally compatibility are pending the user's
-   control captures. See [measurement instructions](MEASUREMENT.md) and [raw probe contract](PROBE-CHANNELS.md).
+   probing. The first Rally 0.7 controls support an experimental offline position trace and
+   longitudinal colour. Calibration of lateral load, per-wheel fields and slip remains open.
+   See [measurement instructions](MEASUREMENT.md) and [raw probe contract](PROBE-CHANNELS.md).
 2. **Extended recording schema.** Record verified channels, simulator/build identity, separate
    timestamps and availability. Keep old CSVs readable and recheck recording overhead.
 3. **Recording/analysis lifecycle.** Server-authoritative mode switching, cancellation through

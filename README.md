@@ -1,6 +1,6 @@
 # Race Logger
 
-Race Logger records Assetto Corsa Rally telemetry on Windows x64 and saves it as CSV. Use the local browser dashboard to check recording status and download your runs.
+Race Logger records Assetto Corsa Rally telemetry on Windows x64 and saves it as CSV. The local dashboard shows recording status while you drive and opens the latest completed recording for review after capture.
 
 [English](#quick-start-windows-x64) · [Русский](#быстрый-старт-windows-x64)
 
@@ -34,7 +34,20 @@ See the [measurement guide / инструкция по измерению](docs/
 **Measure-Channels.cmd**. По умолчанию каждый прогон длится 5 минут и сохраняет отдельную папку
 в `%USERPROFILE%\\RaceLogger\\measurements`. Приложение завершает запись штатно.
 Обычный **RaceLogger.exe** запускается без диагностического опроса.
-Значения новых каналов проверяются на реальном заезде; этот режим ещё не является аналитической панелью.
+
+## Review a recording / Разбор заезда
+
+After saving finishes, use the timeline to inspect speed and pedals at the same instant. Choose another completed run from the recording selector. A Channels run with positions also shows a map relative to its first observed position. The experimental trace turns red under acceleration, green near zero and blue under braking. Gaps and detected position jumps break the line. Starting a recording returns the dashboard to capture mode.
+
+После сохранения заезда панель показывает скорость и педали на общей шкале времени. Передвинь курсор или выбери другой заезд из истории. Для Channels с координатами рядом появится карта. Время отсчитывается от начала записи, координаты — от первой измеренной позиции. В обычном режиме и Baseline доступны графики скорости и педалей.
+
+To review an older measurement ZIP, extract it, keep the entire run's `recordings` folder (including `.sessions` and the sidecars), and point the new executable at that folder. Close any running logger first. For example, in PowerShell, replace the path with the extracted folder on your computer.
+
+Чтобы посмотреть старый измерительный ZIP, распакуй его и укажи новой сборке папку `recordings` конкретного запуска. Сохрани вложенную `.sessions`, основной CSV и файлы диагностики рядом с ним. Закрой запущенный логгер и подставь свой путь в команду PowerShell.
+
+```powershell
+.\RaceLogger.exe "--race-logger.recording-directory=D:\Rally\run\recordings" --race-logger.auto-record.enabled=false
+```
 
 ## Windows portable version: advanced usage
 
@@ -152,6 +165,8 @@ The UI and diagnostics JSON expose requested delay, actual wait/read/sample inte
 | `GET /api/sessions` | UUIDs of finished CSVs |
 | `GET /api/sessions/details` | Readable filenames, dates, sequence, labels and origins, newest first |
 | `GET /api/sessions/{id}/export` | CSV download |
+| `GET /api/analysis/sessions` | Completed recordings available for analysis, latest capture start first |
+| `GET /api/sessions/{id}/analysis` | Time-aligned overview of speed, pedals and optional Channels trajectory |
 | `GET /api/sessions/{id}/diagnostics` | Persisted JSON download; 404 for older/missing sidecars |
 | `GET /api/application` | Desktop/debug settings, connected page count and shutdown state |
 | `WS /api/application/presence` | Same-origin page lifetime connection and shutdown notification |
@@ -165,4 +180,4 @@ All POST endpoints require `X-Race-Logger: 1`. Recording commands are rejected o
 Sidecar schema version 2 includes the recording UUID, automatic/manual trigger, requested/start/end UTC timestamps, termination reason, capture settings and final `RecordingStatus` with packet gaps, queue drops and timing summaries. Its `recordingFile` descriptor adds readable filenames, date, daily sequence and labels with their origins. Version 1 remains readable without that descriptor. Sidecars are published by a same-directory atomic rename. Failure to save metadata marks the run FAILED and pauses automation; the existing CSV stays available. A missing sidecar after a crash is not evidence that the CSV is complete.
 
 ## Limitations
-Real-game captures have exercised automatic start and capture near 333 Hz. Exact field units, broader game-version compatibility, edge-case session transitions and the new desktop lifetime still need validation on the target setup. Live values exist during recording only. Recording stops after five seconds without changed packets, one hour, debug manual stop, application exit, or the experimental all-zero heuristic after prior active telemetry. The latter is not authoritative session status and can be disabled. The WebSocket currently manages page lifetime only; graphics coordinates and advanced analysis are not implemented. See [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and [validation](docs/VALIDATION.md).
+Real-game captures have exercised automatic start and capture near 333 Hz. Offline trajectory and longitudinal colouring use experimental Rally 0.7 probe fields. Calibrated G values, tyre units, slip classification and EVO support require separate validation. Recording stops after five seconds without changed packets, one hour, debug manual stop, application exit, or the experimental all-zero heuristic after prior active telemetry. The heuristic can be disabled. See [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and [validation](docs/VALIDATION.md).

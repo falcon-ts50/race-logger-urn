@@ -13,6 +13,7 @@
     let labelsLoaded = false, labelsPending = false, labelsRevision = 0, labelsController;
     const dirtyLabelFields = new Set();
     let sessionDescriptors = new Map();
+    const analysis = createRecordingAnalysis(request);
 
     function currentRefresh(revision) {
         return pageAvailable && exitPhase === 'none' && pendingCommand === null && revision === commandRevision;
@@ -171,6 +172,7 @@
         const recording = data.recording, diagnostics = recording.diagnostics;
         lastStatus = data;
         state = recording.state;
+        analysis.recordingChanged(recording);
         supported = data.captureSupported;
         automation(data.autoRecording);
         el('state').textContent = state;
@@ -223,6 +225,7 @@
             if (!currentRefresh(revision)) return;
             supported = false;
             state = 'OFFLINE';
+            analysis.hide();
             el('state').textContent = state;
             el('message').textContent = 'No connection to the local server. Reconnecting…';
             buttons();
@@ -237,6 +240,7 @@
                 || (debug && application?.debugControls !== true)) return;
         const revision = ++commandRevision;
         pendingCommand = revision;
+        if (path === '/api/recording/start') analysis.hide();
         buttons();
         el(noticeId).textContent = '';
         try {
@@ -254,6 +258,7 @@
     function manual(action) {
         return mutate('/api/recording/' + action, recording => {
             state = recording.state;
+            analysis.recordingChanged(recording);
             el('state').textContent = state;
             el('message').textContent = recording.message;
             sessionRefresh = 0;
@@ -262,6 +267,7 @@
     }
 
     function stopReadRequests() {
+        analysis.hide();
         clearTimeout(refreshTimer);
         clearTimeout(applicationTimer);
         refreshController?.abort();

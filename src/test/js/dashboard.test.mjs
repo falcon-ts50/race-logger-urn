@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const script = fs.readFileSync(new URL('../../main/resources/static/dashboard.js', import.meta.url), 'utf8');
+const script = ['analysis.js', 'dashboard.js'].map(file =>
+    fs.readFileSync(new URL('../../main/resources/static/' + file, import.meta.url), 'utf8')).join('\n');
 const html = fs.readFileSync(new URL('../../main/resources/static/index.html', import.meta.url), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
@@ -36,6 +37,7 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080'} =
     let now = 10000, timerId = 0, closeCalls = 0;
     class Element {
         children = [];
+        style = {};
         disabled = false;
         hidden = false;
         open = false;
@@ -44,6 +46,10 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080'} =
         get textContent() {return this._text;}
         set textContent(value) {this._text = String(value); this.children = [];}
         setAttribute(name, value) {this[name] = value;}
+        getBoundingClientRect() {return {left: 0, top: 0, width: 400, height: 160};}
+        getContext() {
+            return {setTransform() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {}, fillText() {}};
+        }
         append(...items) {this.children.push(...items);}
         replaceChildren(...items) {this.children = items; this._text = '';}
         click() {if (this.download) downloads.push({name: this.download, blob: blobs.get(this.href)});}
@@ -65,6 +71,7 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080'} =
     const document = {getElementById: el, createElement: () => new Element(), body: new Element(),
         visibilityState: 'visible', addEventListener(name, callback) {listeners.set(name, callback);}};
     const context = vm.createContext({console, Blob, AbortController, WebSocket: Socket,
+        ResizeObserver: class {observe() {} disconnect() {}},
         Date: class extends Date {static now() {return now;}}, document, location: {protocol, host},
         window: {addEventListener(name, callback) {listeners.set(name, callback);}, close() {closeCalls++;}},
         URL: {createObjectURL(blob) {const url = 'blob:' + blobs.size; blobs.set(url, blob); return url;}, revokeObjectURL() {}},
@@ -488,4 +495,88 @@ test('labels loading can be retried after failure and recovers when restored fro
     assert.equal(p.el('trackLabel').value, 'Fresh track');
     assert.equal(p.el('applyLabels').disabled, false);
     assert.equal(p.el('retryLabels').hidden, true);
+});
+
+const analysisData = {
+    durationSeconds: 4,
+    samples: [[0, 0, 0, 0, 0], [2, 40, 1, 0, 0], [3, 0, 0, 1, 1], [4, 8, 0, 0, 1]],
+    trajectory: [[0, 0, 0, null, 0], [2, 0, 12, .4, 0], [3, 10, 30, -.8, 1], [4, 10, 32, 0, 1]]
+};
+
+test('completed history opens newest once; time controls both charts without bridging a reset', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    const [latest, older] = [descriptor('latest'), descriptor('older')];
+    await p.respond(p.take('/api/analysis/sessions'), [latest, older]);
+    await p.respond(p.take('/api/sessions/latest/analysis'), analysisData);
+    assert.equal(p.el('analysisSession').value, 'latest');
+    assert.equal(p.el('analysisContent').hidden, false);
+    const slider = p.el('analysisTime');
+    slider.value = '1';
+    slider.oninput();
+    assert.equal(p.el('analysisSpeed').textContent, '20.0');
+    assert.equal(p.el('analysisGas').textContent, '50');
+    assert.equal(p.el('trajectoryCursor').hidden, false);
+    slider.value = '2.5';
+    slider.oninput();
+    assert.equal(p.el('analysisClock').textContent, '0:02.50');
+    assert.equal(p.el('analysisSpeed').textContent, '—');
+    assert.equal(p.el('trajectoryCursor').hidden, true);
+    await p.fresh(status('IDLE'));
+    assert.equal(p.requests.filter(r => r.url === '/api/analysis/sessions').length, 1);
+    assert.equal(p.requests.filter(r => r.url.endsWith('/analysis')).length, 1);
+    const select = p.el('analysisSession');
+    select.value = 'older';
+    select.onchange();
+    await p.respond(p.take('/api/sessions/older/analysis'), {...analysisData, trajectory: []});
+    assert.equal(p.el('trajectoryNotice').hidden, false);
+    assert.match(p.el('trajectoryNotice').textContent, /No position data/);
+    assert.equal(p.el('analysisContent').hidden, false);
+    assert.equal(p.el('analysisSpeed').textContent, '0.0');
+    assert.equal(p.el('trajectoryCursor').hidden, true);
+});
+
+test('capture cancels an in-flight analysis and a late response cannot restore it', async () => {
+    const p = page({honorAbort: false});
+    await p.ready({recording: status('COMPLETED')});
+    await p.respond(p.take('/api/analysis/sessions'), [descriptor('old')]);
+    const old = p.take('/api/sessions/old/analysis');
+    await p.fresh(status('STARTING'));
+    assert.equal(old.signal.aborted, true);
+    for (const state of ['RECORDING', 'STOPPING']) await p.fresh(status(state));
+    await p.respond(old, analysisData);
+    assert.equal(p.el('analysisPanel').hidden, true);
+    assert.equal(p.el('analysisContent').hidden, true);
+    assert.equal(p.requests.filter(r => r.url === '/api/analysis/sessions').length, 1);
+    await p.fresh(status('COMPLETED'));
+    await p.respond(p.take('/api/analysis/sessions'), [descriptor('new'), descriptor('old')]);
+    await p.respond(p.take('/api/sessions/new/analysis'), analysisData);
+    assert.equal(p.el('analysisSession').value, 'new');
+    assert.equal(p.el('analysisContent').hidden, false);
+});
+
+test('a new completed recording supersedes a pending index even when polling missed capture', async () => {
+    const p = page({honorAbort: false});
+    await p.ready({recording: status('COMPLETED')});
+    const oldList = p.take('/api/analysis/sessions');
+    const newStatus = status('COMPLETED');
+    newStatus.recording.recordingId = 'newer';
+    await p.fresh(newStatus);
+    assert.equal(oldList.signal.aborted, true);
+    await p.respond(p.take('/api/analysis/sessions'), [descriptor('newer')]);
+    await p.respond(oldList, [descriptor('old')]);
+    assert.equal(p.requests.some(r => r.url === '/api/sessions/old/analysis'), false);
+    await p.respond(p.take('/api/sessions/newer/analysis'), analysisData);
+    assert.equal(p.el('analysisSession').value, 'newer');
+});
+
+test('a conflict from a capture missed between status polls gets one automatic retry', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.respond(p.take('/api/analysis/sessions'), [], 409);
+    for (let i = 0; i < 5; i++) await p.fresh(status('IDLE'));
+    await p.respond(p.take('/api/analysis/sessions'), [], 409);
+    for (let i = 0; i < 10; i++) await p.fresh(status('IDLE'));
+    assert.equal(p.requests.filter(r => r.url === '/api/analysis/sessions').length, 2);
+    assert.equal(p.el('analysisRetry').hidden, false);
 });

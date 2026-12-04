@@ -1,5 +1,6 @@
 package io.github.falconts50.racelogger.infrastructure.persistence;
 
+import io.github.falconts50.racelogger.application.measurement.ProbeRecorder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -8,8 +9,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Instant;
 import java.util.UUID;
 
 /** Diagnostic siblings of an already-created primary CSV; existing files are never claimed. */
@@ -26,9 +29,8 @@ public final class ProbeRecordingStore {
     public Output create(UUID id) throws IOException {
         Path primary = recordings.path(id);
         String name = primary.getFileName().toString();
-        String stem = name.substring(0, name.length() - 4);
-        Path csv = primary.resolveSibling(stem + "-probe.csv");
-        Path summary = primary.resolveSibling(stem + "-probe.json");
+        Path csv = sibling(primary, "-probe.csv");
+        Path summary = sibling(primary, "-probe.json");
         // Claim the sidecar first; a pre-existing probe file must never be overwritten.
         Files.createFile(summary);
         try {
@@ -37,6 +39,33 @@ public final class ProbeRecordingStore {
             try { Files.deleteIfExists(summary); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
         }
+    }
+
+    private static Path sibling(Path primary, String suffix) {
+        String name = primary.getFileName().toString();
+        return primary.resolveSibling(name.substring(0, name.length() - 4) + suffix);
+    }
+
+    /** Partial or unclaimed probe files must not prevent the primary channels from being viewed. */
+    public Path finalizedCsv(UUID id, Instant startedAt) {
+        Path primary = recordings.path(id);
+        Path csv = sibling(primary, "-probe.csv");
+        Path summary = sibling(primary, "-probe.json");
+        if (!Files.isRegularFile(csv, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(summary, LinkOption.NOFOLLOW_LINKS)) return null;
+        try (var input = Files.newInputStream(summary, LinkOption.NOFOLLOW_LINKS)) {
+            var report = MAPPER.readValue(input, ProbeRecorder.Report.class);
+            if (report == null || report.schemaVersion() != 1 || !id.toString().equals(report.recordingId())
+                    || !startedAt.equals(report.recordingStartedAt()) || report.endedAt() == null
+                    || !primary.getFileName().toString().equals(report.primaryFileName())) return null;
+            var status = report.status();
+            if (status != null && id.toString().equals(status.recordingId())
+                    && csv.getFileName().toString().equals(status.fileName()) && status.written() > 0
+                    && ("COMPLETED".equals(status.state()) || "LIMIT_REACHED".equals(status.state()))) return csv;
+        } catch (IOException | JacksonException unreadable) {
+            // Optional diagnostics may be unavailable even for a successfully finalized primary CSV.
+        }
+        return null;
     }
 
     public void finish(Output output, Object report) throws IOException {
