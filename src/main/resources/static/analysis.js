@@ -56,7 +56,10 @@ function createRecordingAnalysis(request) {
         }
         const scale = Math.min((width - 24) / Math.max(1, maxX - minX), (height - 24) / Math.max(1, maxZ - minZ));
         const centreX = (minX + maxX) / 2, centreZ = (minZ + maxZ) / 2;
-        project = (x, z) => [width / 2 + (x - centreX) * scale, height / 2 - (z - centreZ) * scale];
+        // Rally X/Z handedness: +X goes left and +Z up in this top-down view.
+        // The calibrated right/left turns are mirrored if only Z is inverted.
+        // Keep this projection shared by the trace and the time cursor; raw data stays unchanged.
+        project = (x, z) => [width / 2 - (x - centreX) * scale, height / 2 - (z - centreZ) * scale];
         ctx.lineWidth = 2.5;
         ctx.lineCap = 'round';
         for (let i = 0; i < points.length; i++) {

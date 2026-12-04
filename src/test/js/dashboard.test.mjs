@@ -44,12 +44,16 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
         open = false;
         value = '';
         _text = '';
+        drawCommands = [];
         get textContent() {return this._text;}
         set textContent(value) {this._text = String(value); this.children = [];}
         setAttribute(name, value) {this[name] = value;}
         getBoundingClientRect() {return {left: 0, top: 0, width: 400, height: 160};}
         getContext() {
-            return {setTransform() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {}, fillText() {}};
+            return {setTransform() {}, beginPath() {},
+                moveTo: (x, y) => this.drawCommands.push(['moveTo', x, y]),
+                lineTo: (x, y) => this.drawCommands.push(['lineTo', x, y]),
+                stroke() {}, arc() {}, fill() {}, fillText() {}};
         }
         append(...items) {this.children.push(...items);}
         replaceChildren(...items) {this.children = items; this._text = '';}
@@ -650,6 +654,36 @@ test('completed history opens newest once; time controls both charts without bri
     assert.equal(p.el('analysisContent').hidden, false);
     assert.equal(p.el('analysisSpeed').textContent, '0.0');
     assert.equal(p.el('trajectoryCursor').hidden, true);
+});
+
+test('Rally map preserves calibrated right/left turns and the cursor follows the same projection', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.respond(p.take('/api/analysis/sessions'), [descriptor('turns')]);
+    // Synthetic Rally X/Z route: +X -> +Z is right; +Z -> +X is left.
+    // Convention established by the driver's first right / second left calibration.
+    const trajectory = [[0, 0, 0, 0, 0], [1, 10, 0, 0, 0], [2, 10, 10, 0, 0], [3, 20, 10, 0, 0]];
+    await p.respond(p.take('/api/sessions/turns/analysis'), {...analysisData, durationSeconds: 3, trajectory});
+    const commands = p.el('trajectoryPlot').drawCommands;
+    const vertices = [commands.find(c => c[0] === 'moveTo').slice(1),
+        ...commands.filter(c => c[0] === 'lineTo').map(c => c.slice(1))];
+    assert.equal(vertices.length, 4);
+    const turn = (a, b, c) => (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+    // Screen Y increases downwards: positive signed turn is clockwise/right.
+    assert.ok(turn(...vertices.slice(0, 3)) > 0, 'first bend must be right on screen');
+    assert.ok(turn(...vertices.slice(1, 4)) < 0, 'second bend must be left on screen');
+    const cursor = p.el('trajectoryCursor'), slider = p.el('analysisTime');
+    for (let i = 0; i < vertices.length; i++) {
+        slider.value = String(i);
+        slider.oninput();
+        assert.equal(cursor.hidden, false);
+        assert.equal(parseFloat(cursor.style.left), vertices[i][0]);
+        assert.equal(parseFloat(cursor.style.top), vertices[i][1]);
+    }
+    slider.value = '1.5';
+    slider.oninput();
+    assert.equal(parseFloat(cursor.style.left), (vertices[1][0] + vertices[2][0]) / 2);
+    assert.equal(parseFloat(cursor.style.top), (vertices[1][1] + vertices[2][1]) / 2);
 });
 
 test('capture cancels an in-flight analysis and a late response cannot restore it', async () => {
