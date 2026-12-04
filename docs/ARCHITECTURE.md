@@ -40,4 +40,24 @@ Diagnostics schema 2 embeds the recording-file descriptor, including raw labels 
 
 Loopback-only Tomcat, Host validation, same-origin WebSockets, frame embedding denial and a custom mutation header mitigate cross-site browser requests. Not a network service or a security boundary against local processes. CSV/sidecar export accepts UUIDs only and rejects symbolic links. Files may be partial; a successfully published sidecar records the capture result but does not promise fsync-level durability.
 
-Future: simulator adapters -> collector -> bounded queue -> binary recording writer / downsampled WebSocket -> analysis API -> bundled browser UI. Independent physics/graphics/static time axes; correlate by capture timestamps, not packet IDs. Verify real sampling rate and record packet gaps and schema versions. SQLite metadata and React/ECharts are deferred until the initial pipeline is validated.
+The optional measurement probe is disabled by default. When enabled, the existing collector
+opens additional bounded physics/graphics views and copies them at a requested 20 ms cadence.
+Owned byte arrays enter a separate 512-slot SPSC queue; its writer performs Base64 serialization
+and disk I/O. Both native views close on the collector thread. Optional startup finishes before
+the shared capture clock begins. Probe sampling continues while physics packets are frozen.
+At stop, the primary CSV flushes before waiting for optional probe drain; probe atomic summary
+publication finishes before the primary recording's final diagnostics. A probe failure is
+visible through its status/report and does not invalidate the main CSV. Duration and snapshot
+limits stop only the probe. Raw prefixes and candidate packet stability are exploratory data,
+not a validated simulator schema. See [probe contract](PROBE-CHANNELS.md).
+
+The Windows measurement harness samples only its PID-verified RaceLogger process, once per
+second, and stores raw process CPU time-derived utilization, working set/private bytes and
+capture counters. Browser/game load is outside that measurement. It uses the same packaged
+application for both profiles and never kills the recorder.
+
+Future analysis consumes finalized recordings with bounded memory. Recording mode suspends
+analysis work, including background processing, and keeps the existing light dashboard.
+Independent physics/graphics/static time axes must be correlated by capture timestamps rather
+than equal packet IDs. SQLite metadata, binary recordings and frontend framework changes
+remain deferred until measured needs justify them.

@@ -5,6 +5,7 @@ import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostic
 import io.github.falconts50.racelogger.application.timing.PollingTimerFactory;
 import io.github.falconts50.racelogger.configuration.AutoRecordingSettings;
 import io.github.falconts50.racelogger.configuration.CaptureSettings;
+import io.github.falconts50.racelogger.application.measurement.ProbeRecorder;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
@@ -30,6 +31,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 @Timeout(15)
 class AutoRecordingServiceTest {
@@ -359,7 +361,7 @@ class AutoRecordingServiceTest {
         Fixture(FakeSimulator source, Path directory, PollingTimerFactory timers, boolean automaticEnabled) {
             store = new CsvRecordingStore(directory.toString());
             recordings = new RecordingService(source, store, timers,
-                    new CaptureSettings(CaptureSettings.TimerMode.JAVA_PARK, 500, 8192, 1), new RecordingLabelsService());
+                    new CaptureSettings(CaptureSettings.TimerMode.JAVA_PARK, 500, 8192, 1), new RecordingLabelsService(), mock(ProbeRecorder.class));
             automatic = new AutoRecordingService(recordings, source,
                     new AutoRecordingSettings(automaticEnabled, 20, 100));
         }

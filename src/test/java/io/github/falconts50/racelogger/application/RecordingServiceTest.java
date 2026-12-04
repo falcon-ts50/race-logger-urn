@@ -1,6 +1,12 @@
 package io.github.falconts50.racelogger.application;
 
 import io.github.falconts50.racelogger.configuration.CaptureSettings;
+import io.github.falconts50.racelogger.infrastructure.persistence.ProbeRecordingStore;
+import io.github.falconts50.racelogger.application.measurement.ProbeSnapshot;
+import io.github.falconts50.racelogger.application.measurement.ProbePage;
+import io.github.falconts50.racelogger.application.measurement.ProbeSource;
+import io.github.falconts50.racelogger.configuration.ProbeSettings;
+import io.github.falconts50.racelogger.application.measurement.ProbeRecorder;
 import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
 import io.github.falconts50.racelogger.infrastructure.timing.JavaPollingTimer;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
@@ -10,12 +16,14 @@ import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
 import io.github.falconts50.racelogger.domain.TelemetryUnavailableException;
 import io.github.falconts50.racelogger.infrastructure.persistence.CsvRecordingStore;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -24,10 +32,12 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
 
 class RecordingServiceTest {
@@ -60,7 +70,7 @@ class RecordingServiceTest {
             }
         };
         var store = new CsvRecordingStore(temp.toString());
-        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
+        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
             var start = service.start();
             UUID id = UUID.fromString(start.recordingId());
@@ -131,7 +141,7 @@ class RecordingServiceTest {
             }
         };
         var store = new CsvRecordingStore(temp.toString());
-        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings(), labels);
+        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings(), labels, mock(ProbeRecorder.class));
         try {
             var id = UUID.fromString(service.start().recordingId());
             assertThat(entered.await(3, TimeUnit.SECONDS)).isTrue();
@@ -168,7 +178,7 @@ class RecordingServiceTest {
             }
         };
         var store = new CsvRecordingStore(temp.toString());
-        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
+        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
             var id = UUID.fromString(service.start().recordingId());
             await(() -> service.status().samples() >= 5);
@@ -188,7 +198,7 @@ class RecordingServiceTest {
         var service = new RecordingService(new TelemetrySourceFactory() {
             @Override public boolean supported() { return true; }
             @Override public TelemetrySource open() throws IOException { throw new TelemetryUnavailableException("Game not running"); }
-        }, store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
+        }, store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
             service.start();
             await(() -> service.status().state() == RecordingStatus.State.FAILED);
@@ -212,7 +222,7 @@ class RecordingServiceTest {
             if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("Diagnostics gate timed out");
             return invocation.callRealMethod();
         }).when(store).saveDiagnostics(any(UUID.class), any(SessionDiagnostics.class));
-        var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
+        var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
             UUID id = UUID.fromString(service.start().recordingId());
             await(() -> service.status().samples() >= 5);
@@ -238,7 +248,7 @@ class RecordingServiceTest {
     @Test
     void savesFailureReasonAndFinalCountersForAPartialCapture() throws Exception {
         var store = new CsvRecordingStore(temp.toString());
-        var service = new RecordingService(advancingSource(10), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
+        var service = new RecordingService(advancingSource(10), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
             UUID id = UUID.fromString(service.start().recordingId());
             await(() -> !service.busy());
@@ -257,7 +267,7 @@ class RecordingServiceTest {
     @Test
     void shutdownDrainsTheRecordingAndPersistsApplicationShutdownAsItsReason() throws Exception {
         var store = new CsvRecordingStore(temp.toString());
-        var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
+        var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         UUID id = UUID.fromString(service.start().recordingId());
         try {
             await(() -> service.status().samples() >= 5);
@@ -276,7 +286,7 @@ class RecordingServiceTest {
         var store = spy(new CsvRecordingStore(temp.toString()));
         doThrow(new IOException("Test diagnostics storage failure")).when(store)
                 .saveDiagnostics(any(UUID.class), any(SessionDiagnostics.class));
-        var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService());
+        var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
             UUID id = UUID.fromString(service.start().recordingId());
             await(() -> service.status().samples() >= 5);
@@ -321,4 +331,163 @@ class RecordingServiceTest {
         while (!condition.getAsBoolean() && System.nanoTime() < deadline) Thread.sleep(10);
         assertThat(condition.getAsBoolean()).isTrue();
     }
+    @Test
+    void optionalProbeFailureDoesNotFailPrimaryCaptureAndClosesOnCollector() throws Exception {
+        var store = new CsvRecordingStore(temp.toString());
+        var probeClosed = new AtomicBoolean();
+        var probeReads = new java.util.concurrent.atomic.AtomicInteger();
+        var probes = new ProbeRecorder(
+                new ProbeSettings(true, 20, 10, 100),
+                () -> {
+                    Thread owner = Thread.currentThread();
+                    return new ProbeSource() {
+                        @Override public List<ProbePage> pages() {
+                            return List.of(new ProbePage(
+                                    "physics", "synthetic", 4, true, null));
+                        }
+                        @Override public List<ProbeSnapshot> read()
+                                throws IOException {
+                            assertThat(Thread.currentThread()).isSameAs(owner);
+                            probeReads.incrementAndGet();
+                            throw new IOException("Synthetic optional probe failure");
+                        }
+                        @Override public void close() {
+                            assertThat(Thread.currentThread()).isSameAs(owner);
+                            probeClosed.set(true);
+                        }
+                    };
+                }, new ProbeRecordingStore(store));
+        var service = new RecordingService(advancingSource(0), store,
+                () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), probes);
+        try {
+            UUID id = UUID.fromString(service.start().recordingId());
+            await(() -> service.status().samples() >= 5 && probeClosed.get());
+            service.stop();
+            await(() -> !service.busy());
+            assertThat(service.status().state()).isEqualTo(RecordingStatus.State.COMPLETED);
+            assertThat(probeReads.get()).isEqualTo(1);
+            assertThat(probes.status().state()).isEqualTo("FAILED");
+            assertThat(store.readDiagnostics(id).recording().state()).isEqualTo(RecordingStatus.State.COMPLETED);
+            assertThat(Files.readAllLines(store.path(id)).size()).isGreaterThan(5);
+            assertThat(Files.readString(temp.resolve(probes.status().fileName().replace(".csv", ".json"))))
+                    .contains("Synthetic optional probe failure", "FAILED");
+        } finally { service.shutdown(); }
+    }
+
+
+    @Test
+    @Timeout(15)
+    void optionalProbeStartupDoesNotConsumeThePrimaryStaleTimeout() throws Exception {
+        var store = new CsvRecordingStore(temp.toString());
+        var probes = mock(ProbeRecorder.class);
+        var opened = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            // Longer than the primary five-second stale-source limit.
+            Thread.sleep(5100);
+            opened.countDown();
+            return null;
+        }).when(probes).open(any(UUID.class));
+        var service = new RecordingService(advancingSource(0), store,
+                () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), probes);
+        try {
+            UUID id = UUID.fromString(service.start().recordingId());
+            assertThat(opened.await(8, TimeUnit.SECONDS)).isTrue();
+            await(() -> service.status().samples() >= 5);
+            service.stop();
+            await(() -> !service.busy());
+            assertThat(service.status().state()).isEqualTo(RecordingStatus.State.COMPLETED);
+            assertThat(store.readDiagnostics(id).recording().samples()).isGreaterThanOrEqualTo(5);
+        } finally { service.shutdown(); }
+    }
+
+    @Test
+    void primaryCsvIsFlushedBeforeWaitingForOptionalProbeOutput() throws Exception {
+        var store = new CsvRecordingStore(temp.toString());
+        var probes = mock(ProbeRecorder.class);
+        var probe = mock(ProbeRecorder.Session.class);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doReturn(probe).when(probes).open(any(UUID.class));
+        doAnswer(invocation -> {
+            entered.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("Probe drain gate timed out");
+            return null;
+        }).when(probe).close();
+        var service = new RecordingService(advancingSource(0), store,
+                () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), probes);
+        try {
+            UUID id = UUID.fromString(service.start().recordingId());
+            await(() -> service.status().samples() >= 5);
+            service.stop();
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(service.active(id)).isTrue();
+            assertThat(service.status().state()).isEqualTo(RecordingStatus.State.STOPPING);
+            // STOPPING snapshots predate the writer drain; captured minus drops is the final row count.
+            var capture = service.status().diagnostics();
+            assertThat(Files.readAllLines(store.path(id)))
+                    .hasSize((int) (capture.capturedSamples() - capture.queueDrops()) + 1);
+            assertThat(Files.exists(store.diagnosticsPath(id))).isFalse();
+            release.countDown();
+            await(() -> !service.busy());
+            assertThat(service.status().state()).isEqualTo(RecordingStatus.State.COMPLETED);
+            assertThat(Files.exists(store.diagnosticsPath(id))).isTrue();
+        } finally {
+            release.countDown();
+            service.shutdown();
+        }
+    }
+
+    @Test
+    void diagnosticGraphicsSamplingContinuesWhilePhysicsPacketIsFrozen() throws Exception {
+        var store = new CsvRecordingStore(temp.toString());
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        var closed = new AtomicBoolean();
+        var probes = new ProbeRecorder(new ProbeSettings(true, 20, 10, 100),
+                () -> {
+                    Thread owner = Thread.currentThread();
+                    return new ProbeSource() {
+                        @Override public List<ProbePage> pages() {
+                            return List.of(new ProbePage("graphics", "synthetic", 4, true, null));
+                        }
+                        @Override public List<ProbeSnapshot> read() {
+                            assertThat(Thread.currentThread()).isSameAs(owner);
+                            int packet = reads.incrementAndGet();
+                            long now = System.nanoTime();
+                            return List.of(new ProbeSnapshot("graphics", now, now, packet, packet,
+                                    true, new byte[] {(byte) packet, 0, 0, 0}));
+                        }
+                        @Override public void close() {
+                            assertThat(Thread.currentThread()).isSameAs(owner);
+                            closed.set(true);
+                        }
+                    };
+                }, new ProbeRecordingStore(store));
+        var frozenPhysics = new TelemetrySourceFactory() {
+            @Override public boolean supported() { return true; }
+            @Override public TelemetrySource open() {
+                return new TelemetrySource() {
+                    @Override public TelemetryFrame read() {
+                        return new TelemetryFrame(42, 0, 0, 20, 1, 1000, 0, 0);
+                    }
+                    @Override public void close() { }
+                };
+            }
+        };
+        var service = new RecordingService(frozenPhysics, store,
+                () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), probes);
+        try {
+            service.start();
+            await(() -> reads.get() >= 3);
+            service.stop();
+            await(() -> !service.busy());
+            assertThat(service.status().state()).isEqualTo(RecordingStatus.State.COMPLETED);
+            assertThat(service.status().samples()).isEqualTo(1);
+            assertThat(probes.status().written()).isGreaterThanOrEqualTo(3);
+            assertThat(probes.status().state()).isEqualTo("COMPLETED");
+            assertThat(closed.get()).isTrue();
+            assertThat(Files.readAllLines(temp.resolve(probes.status().fileName())))
+                    .hasSize((int) probes.status().written() + 1);
+        } finally { service.shutdown(); }
+    }
+
 }

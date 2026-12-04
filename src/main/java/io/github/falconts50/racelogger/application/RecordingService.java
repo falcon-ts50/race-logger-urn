@@ -1,5 +1,6 @@
 package io.github.falconts50.racelogger.application;
 
+import io.github.falconts50.racelogger.application.measurement.ProbeRecorder;
 import io.github.falconts50.racelogger.application.diagnostics.CaptureDiagnostics;
 import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
 import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics.TerminationReason;
@@ -36,6 +37,7 @@ public final class RecordingService {
     private final PollingTimerFactory timerFactory;
     private final CaptureSettings settings;
     private final RecordingLabelsService labels;
+    private final ProbeRecorder probes;
     private volatile RecordingStatus status = RecordingStatus.idle();
     private volatile boolean stopRequested;
     private volatile TerminationReason requestedStopReason = TerminationReason.MANUAL_STOP;
@@ -122,10 +124,13 @@ public final class RecordingService {
                 if (!stopRequested) {
                     var metadata = metadata(source).withOverrides(namingLabels.track(), namingLabels.car());
                     output = AsyncCsvWriter.open(store, id, settings.queueCapacity(), requestedAt, metadata);
+                    ProbeRecorder.Session probe = null;
                     try (var writer = output) {
+                        probe = probes.open(id);
                         startedAt = Instant.now();
                         long start = System.nanoTime();
                         run.begin(start);
+                        if (probe != null) probe.begin(start, startedAt);
                         long lastPublish = start;
                         try {
                             publish(run.snapshot(RECORDING, id, "Recording", writer, start));
@@ -158,6 +163,9 @@ public final class RecordingService {
                                         break;
                                     }
                                 }
+                                // Graphics may keep changing while the physics packet is frozen.
+                                // A missing/inconsistent prefix has no reliable reference packet ID.
+                                if (probe != null) probe.sample(run.sampleTime(now), frame == null ? null : frame.packetId());
                                 if (now - lastPublish >= 50_000_000L) {
                                     publish(run.snapshot(RECORDING, id, "Recording", writer, now));
                                     lastPublish = now;
@@ -174,7 +182,11 @@ public final class RecordingService {
                             synchronized (this) {
                                 status = run.snapshot(STOPPING, id, "Draining CSV queue", writer, now);
                             }
+                            if (probe != null) probe.finishCapture();
                         }
+                    } finally {
+                        // Flush/close the primary CSV before waiting for optional diagnostic output.
+                        if (probe != null) probe.close();
                     }
                 }
             }
