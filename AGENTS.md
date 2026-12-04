@@ -1,5 +1,11 @@
 # Development instructions
 
+## Shared project handoff
+
+For work continued from another session, read the [project handoff journal](https://github.com/falcon-ts50/race-logger-urn/issues/10) and its latest comments. With a GitHub CLI checkout, run `gh issue view 10 --repo falcon-ts50/race-logger-urn --comments` to read the handoff.
+
+When urn asks to pass information to the other agent, append a dated comment with the decision or verified result, the relevant branch/PR or commit, and the next action or open question. Keep earlier entries so simultaneous work stays visible. Keep raw recordings, credentials and personal details out of the journal.
+
 ## Branch names and task order
 
 - Start each new task from the current `main` on a branch named `feature/YYYY-MM-DD-NN-short-description`.
