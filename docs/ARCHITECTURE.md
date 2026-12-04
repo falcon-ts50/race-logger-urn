@@ -69,3 +69,10 @@ an arbitrary filesystem path, and retain active-recording and finalized-sidecar 
 Main CSV timestamps align speed and pedals with the optional physics and graphics probe on the
 recording's monotonic clock. A missing probe leaves the speed and pedal traces available.
 Discontinuities split the trace within the recording. A new capture takes priority over analysis.
+The Rally top-down view projects +X to screen-left and +Z to screen-up, with uniform scale and
+the same projection for the trace and time cursor. Inverting only Z mirrors the driving directions.
+This handedness is checked against the Rally 0.7 calibration annotated by the driver: first right,
+then left. The previous projection rendered the first bend counterclockwise (about 125 degrees)
+and the second clockwise (about 91 degrees); the corrected projection restores their directions.
+This establishes display handedness for that capture, not geographic north or an EVO axis contract.
+Stored coordinates and analysis API values are unchanged.
