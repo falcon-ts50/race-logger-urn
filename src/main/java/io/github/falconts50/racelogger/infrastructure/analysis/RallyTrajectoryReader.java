@@ -7,6 +7,7 @@ import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.Trac
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -29,7 +30,13 @@ final class RallyTrajectoryReader {
     private static final int LOCAL_X = 568, LOCAL_Z = 576;
     private static final double MIN_SLIP_SPEED_MPS = 5.0;
 
-    record Channels(List<TrackPoint> trajectory, List<InstrumentPoint> instruments) {}
+    record Channels(List<TrackPoint> trajectory, List<InstrumentPoint> instruments, Index index) {}
+    private record Checkpoint(long offset, Decoder state) {}
+    record Index(List<Checkpoint> checkpoints, Speeds speeds) {}
+    private static final int MAX_CHECKPOINTS = 256;
+    static final int DETAIL_BLOCK_SECONDS = 10;
+    // Even the fastest supported probe (200 Hz) fits natively within a 30 second detail window.
+    private static final int MAX_DETAIL_ROWS = 8192;
 
     private record Physics(InstrumentPoint point, float speed, Float forwardX, Float forwardZ,
                            Float worldVx, Float worldVz) {}
@@ -39,65 +46,185 @@ final class RallyTrajectoryReader {
 
     static Channels read(Path path, double duration, List<double[]> primary,
                          BooleanSupplier cancelled) throws IOException {
-        Physics physics = null;
-        var track = new Track(duration);
+        var track = new DisplayBuckets<TrackPoint>(duration);
         var instruments = new DisplayBuckets<InstrumentPoint>(duration);
-        int physicsSegment = 0;
-        double previousPhysicsTime = -1;
-        double lastTime = -1;
-        int row = 0;
+        var speeds = new Speeds(primary);
+        var decoder = new Decoder();
+        var checkpoints = new ArrayList<Checkpoint>();
+        long stride = Math.max(256 * 1024, 1 + Files.size(path) / MAX_CHECKPOINTS);
         try (var csv = new RecordingCsv(path)) {
             if (!PROBE_HEADER.equals(csv.readLine())) throw new IOException("Unsupported channel capture header.");
+            long nextOffset = csv.bytePosition();
             String line;
-            while ((line = csv.readLine()) != null) {
+            int row = 0;
+            while (true) {
                 if ((row++ & 63) == 0) checkCancelled(cancelled);
-                String[] f = line.split(",", -1);
-                if (f.length != 10) throw new IOException("Invalid channel capture row.");
-                boolean isPhysics = "physics".equals(f[2]);
-                if (!isPhysics && !"graphics".equals(f[2])) continue;
-                long start = Long.parseLong(f[3]), end = Long.parseLong(f[4]);
-                if (start < 0 || end < start) throw new IOException("Invalid channel read interval.");
-                double t = (start + (end - start) * 0.5) / NANOS_PER_SECOND;
-                if (t < lastTime) throw new IOException("Unordered channel timestamps.");
-                lastTime = t;
-                if (!"true".equals(f[7])) {
-                    if (isPhysics) physics = null;
-                    else track.interrupt();
-                    continue;
+                if (csv.bytePosition() >= nextOffset && checkpoints.size() < MAX_CHECKPOINTS) {
+                    checkpoints.add(new Checkpoint(csv.bytePosition(), new Decoder(decoder)));
+                    nextOffset = csv.bytePosition() + stride;
                 }
-                int expected = isPhysics ? 800 : 1588;
-                if (Integer.parseInt(f[8]) != expected) throw new IOException("Unknown channel page layout.");
-                byte[] raw = Base64.getDecoder().decode(f[9]);
-                if (raw.length != expected) throw new IOException("Incomplete channel page.");
-                ByteBuffer bytes = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
-                if (isPhysics) {
-                    // Some session transitions return a correctly sized page containing just the counter.
-                    if (bytes.slice(Integer.BYTES, raw.length - Integer.BYTES).mismatch(EMPTY_PHYSICS) == -1) {
-                        physics = null;
-                        continue;
-                    }
-                    boolean cut = previousPhysicsTime >= 0
-                            && (physics == null || t - previousPhysicsTime > PHYSICS_MAX_AGE_SECONDS);
-                    if (cut) physicsSegment++;
-                    physics = decodePhysics(bytes, t, physicsSegment);
-                    instruments.add(physics.point(), cut);
-                    previousPhysicsTime = t;
-                } else {
-                    float x = bytes.getFloat(POSITION_X), z = bytes.getFloat(POSITION_Z);
-                    if (!Float.isFinite(x) || !Float.isFinite(z)) {
-                        track.interrupt();
-                        continue;
-                    }
-                    // Physics is sampled before graphics; the two page counters are independent.
-                    boolean fresh = physics != null && t - physics.point().seconds() <= PHYSICS_MAX_AGE_SECONDS;
-                    double speed = fresh && Float.isFinite(physics.speed()) && physics.speed() >= 0
-                            ? physics.speed() : nearbyPrimarySpeed(primary, t);
-                    track.add(new Position(t, x, z, speed), fresh ? physics : null);
+                line = csv.readLine();
+                if (line == null) break;
+                switch (decoder.decode(line, speeds)) {
+                    case TrackPoint point -> track.add(point);
+                    case InstrumentPoint point -> instruments.add(point);
+                    case null -> { /* unstable or unrelated page */ }
                 }
             }
         }
         checkCancelled(cancelled);
-        return new Channels(track.points.finish(), instruments.finish());
+        return new Channels(track.finish(), instruments.finish(), new Index(List.copyOf(checkpoints), speeds));
+    }
+
+    static RallyAnalysisReader.TrajectoryWindow detail(Path path, Index index, double time,
+                                                       BooleanSupplier cancelled) throws IOException {
+        double from = blockStart(time);
+        double start = Math.max(0, from - DETAIL_BLOCK_SECONDS), end = from + 2 * DETAIL_BLOCK_SECONDS;
+        // Pick a checkpoint strictly before the window (several pages may have the same timestamp).
+        Checkpoint first = index.checkpoints().getFirst();
+        for (var candidate : index.checkpoints()) {
+            if (candidate.state().time >= start) break;
+            first = candidate;
+        }
+        var decoder = new Decoder(first.state());
+        var nativePoints = new ArrayList<TrackPoint>();
+        DisplayBuckets<TrackPoint> overflow = null;
+        try (var csv = new RecordingCsv(path, first.offset())) {
+            int row = 0;
+            String line;
+            while ((line = csv.readLine()) != null) {
+                if ((row++ & 63) == 0) checkCancelled(cancelled);
+                var reading = decoder.decode(line, index.speeds());
+                if (decoder.time > end) break;
+                if (!(reading instanceof TrackPoint point) || point.seconds() < start) continue;
+                if (nativePoints.size() == MAX_DETAIL_ROWS && overflow == null) {
+                    // Damaged or externally generated full-rate captures still have bounded output.
+                    overflow = new DisplayBuckets<>(start, end - start, 1024);
+                    nativePoints.forEach(overflow::add);
+                    nativePoints.clear();
+                }
+                if (overflow == null) nativePoints.add(point);
+                else overflow.add(point);
+            }
+        }
+        checkCancelled(cancelled);
+        return new RallyAnalysisReader.TrajectoryWindow(from, from + DETAIL_BLOCK_SECONDS,
+                overflow == null ? nativePoints : overflow.finish());
+    }
+
+    static double blockStart(double time) {
+        return Math.floor(time / DETAIL_BLOCK_SECONDS) * DETAIL_BLOCK_SECONDS;
+    }
+
+    // A small immutable summary of the primary speed used to recognize jumps when physics is missing.
+    private record Speeds(double[] times, double[] values) {
+        Speeds(List<double[]> rows) {
+            this(new double[rows.size()], new double[rows.size()]);
+            for (int i = 0; i < rows.size(); i++) {
+                times[i] = rows.get(i)[0];
+                values[i] = rows.get(i)[1];
+            }
+        }
+
+        double nearest(double time) {
+            int lo = 0, hi = times.length - 1;
+            while (lo < hi) {
+                int mid = (lo + hi) >>> 1;
+                if (times[mid] < time) lo = mid + 1;
+                else hi = mid;
+            }
+            if (lo > 0 && time - times[lo - 1] < Math.abs(times[lo] - time)) lo--;
+            return Math.abs(times[lo] - time) <= GAP_SECONDS ? values[lo] : Double.NaN;
+        }
+    }
+
+    /** Copyable parser state, so a detail scan resumes with the original alignment, origin and distance. */
+    private static final class Decoder {
+        private double time = -1, previousPhysicsTime = -1;
+        private int physicsSegment, segment;
+        private Physics physics;
+        private Position previous;
+        private boolean started;
+        private double originX, originZ, distance;
+
+        Decoder() {}
+
+        Decoder(Decoder other) {
+            time = other.time;
+            previousPhysicsTime = other.previousPhysicsTime;
+            physicsSegment = other.physicsSegment;
+            physics = other.physics;
+            segment = other.segment;
+            previous = other.previous;
+            started = other.started;
+            originX = other.originX;
+            originZ = other.originZ;
+            distance = other.distance;
+        }
+
+        LoadReading decode(String line, Speeds speeds) throws IOException {
+            String[] f = line.split(",", -1);
+            if (f.length != 10) throw new IOException("Invalid channel capture row.");
+            boolean isPhysics = "physics".equals(f[2]);
+            if (!isPhysics && !"graphics".equals(f[2])) return null;
+            long start = Long.parseLong(f[3]), end = Long.parseLong(f[4]);
+            if (start < 0 || end < start) throw new IOException("Invalid channel read interval.");
+            double t = (start + (end - start) * 0.5) / NANOS_PER_SECOND;
+            if (t < time) throw new IOException("Unordered channel timestamps.");
+            time = t;
+            if (!"true".equals(f[7])) {
+                if (isPhysics) physics = null;
+                else previous = null;
+                return null;
+            }
+            int expected = isPhysics ? 800 : 1588;
+            if (Integer.parseInt(f[8]) != expected) throw new IOException("Unknown channel page layout.");
+            byte[] raw = Base64.getDecoder().decode(f[9]);
+            if (raw.length != expected) throw new IOException("Incomplete channel page.");
+            ByteBuffer bytes = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+            if (isPhysics) {
+                // Some transitions return a correctly sized physics page containing just its counter.
+                if (bytes.slice(Integer.BYTES, raw.length - Integer.BYTES).mismatch(EMPTY_PHYSICS) == -1) {
+                    physics = null;
+                    return null;
+                }
+                if (previousPhysicsTime >= 0 && (physics == null || t - previousPhysicsTime > PHYSICS_MAX_AGE_SECONDS))
+                    physicsSegment++;
+                physics = decodePhysics(bytes, t, physicsSegment);
+                previousPhysicsTime = t;
+                return physics.point();
+            }
+
+            float x = bytes.getFloat(POSITION_X), z = bytes.getFloat(POSITION_Z);
+            if (!Float.isFinite(x) || !Float.isFinite(z)) {
+                previous = null;
+                return null;
+            }
+            Physics fresh = physics != null && t - previousPhysicsTime <= PHYSICS_MAX_AGE_SECONDS ? physics : null;
+            double speed = fresh != null && Float.isFinite(fresh.speed()) && fresh.speed() >= 0
+                    ? fresh.speed() : speeds.nearest(t);
+            return position(new Position(t, x, z, speed), fresh);
+        }
+
+        private TrackPoint position(Position position, Physics fresh) {
+            if (!started) {
+                originX = position.x();
+                originZ = position.z();
+                started = true;
+            } else if (previous == null || discontinuous(previous, position)) {
+                segment++;
+            } else {
+                distance += Math.hypot(position.x() - previous.x(), position.z() - previous.z());
+            }
+            previous = position;
+            return new TrackPoint(position.time(), position.x() - originX, position.z() - originZ,
+                    fresh == null ? null : fresh.point().longitudinal(), segment,
+                    fresh == null ? null : fresh.point().lateralFeltRight(),
+                    fresh == null ? null : fresh.forwardX(), fresh == null ? null : fresh.forwardZ(),
+                    fresh == null ? null : fresh.point().bodySlipDegrees(),
+                    fresh == null ? null : fresh.point().segment(),
+                    fresh == null ? null : fresh.worldVx(), fresh == null ? null : fresh.worldVz(), distance);
+        }
     }
 
     private static Physics decodePhysics(ByteBuffer bytes, double time, int segment) {
@@ -133,18 +260,6 @@ final class RallyTrajectoryReader {
         return hasReading ? values : null;
     }
 
-    private static double nearbyPrimarySpeed(List<double[]> primary, double time) {
-        int lo = 0, hi = primary.size() - 1;
-        while (lo < hi) {
-            int mid = (lo + hi) >>> 1;
-            if (primary.get(mid)[0] < time) lo = mid + 1;
-            else hi = mid;
-        }
-        double[] nearest = primary.get(lo);
-        if (lo > 0 && time - primary.get(lo - 1)[0] < Math.abs(nearest[0] - time)) nearest = primary.get(lo - 1);
-        return Math.abs(nearest[0] - time) <= GAP_SECONDS ? nearest[1] : Double.NaN;
-    }
-
     private static boolean discontinuous(Position from, Position to) {
         double dt = to.time() - from.time();
         if (dt <= 0 || dt > GAP_SECONDS) return true;
@@ -155,57 +270,30 @@ final class RallyTrajectoryReader {
         return Math.hypot(to.x() - from.x(), to.z() - from.z()) > limitMetres;
     }
 
-    private static final class Track {
-        private final DisplayBuckets<TrackPoint> points;
-        private double originX, originZ;
-        private int segment;
-        private boolean started;
-        private Position previous;
-
-        Track(double duration) {
-            points = new DisplayBuckets<>(duration);
-        }
-
-        void interrupt() {
-            previous = null;
-        }
-
-        void add(Position position, Physics physics) {
-            boolean cut = false;
-            if (!started) {
-                originX = position.x();
-                originZ = position.z();
-                started = true;
-            } else if (previous == null || discontinuous(previous, position)) {
-                segment++;
-                cut = true;
-            }
-            previous = position;
-            var point = new TrackPoint(position.time(), position.x() - originX, position.z() - originZ,
-                    physics == null ? null : physics.point().longitudinal(), segment,
-                    physics == null ? null : physics.point().lateralFeltRight(),
-                    physics == null ? null : physics.forwardX(), physics == null ? null : physics.forwardZ(),
-                    physics == null ? null : physics.point().bodySlipDegrees(),
-                    physics == null ? null : physics.point().segment(),
-                    physics == null ? null : physics.worldVx(), physics == null ? null : physics.worldVz());
-            points.add(point, cut);
-        }
-    }
-
     /** Retain load/slide peaks and both sides of a cut using at most seven real rows per bucket. */
     private static final class DisplayBuckets<T extends LoadReading> {
         private final List<T> output = new ArrayList<>();
-        private final double duration;
+        private final double start, duration;
+        private final int buckets;
+        private int lastSegment = -1;
         private int currentBucket = -1;
         private final List<T> candidates = new ArrayList<>(7);
         private T first, beforeCut, afterCut, last, peakSlip, left, right;
 
         DisplayBuckets(double duration) {
-            this.duration = duration;
+            this(0, duration, TRACK_BUCKETS);
         }
 
-        void add(T point, boolean cut) {
-            int nextBucket = bucket(point.seconds(), duration, TRACK_BUCKETS);
+        DisplayBuckets(double start, double duration, int buckets) {
+            this.start = start;
+            this.duration = duration;
+            this.buckets = buckets;
+        }
+
+        void add(T point) {
+            boolean cut = point.segment() != lastSegment;
+            lastSegment = point.segment();
+            int nextBucket = bucket(point.seconds() - start, duration, buckets);
             if (currentBucket != nextBucket) {
                 flush();
                 currentBucket = nextBucket;
