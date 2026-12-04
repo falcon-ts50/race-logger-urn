@@ -45,7 +45,7 @@ class ServerSmokeTest {
                     HttpResponse.BodyHandlers.ofString());
             assertThat(measurement.statusCode()).isEqualTo(200);
             assertThat(measurement.body()).contains("\"processId\":" + ProcessHandle.current().pid(),
-                    "\"probeEnabled\":false", "\"state\":\"DISABLED\"");
+                    "\"probeEnabled\":false", "\"compactEnabled\":true");
             var blocked = client.send(HttpRequest.newBuilder(URI.create(base + "/api/recording/start"))
                     .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
             assertThat(blocked.statusCode()).isEqualTo(403);

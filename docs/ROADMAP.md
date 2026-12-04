@@ -21,8 +21,7 @@ cancels analysis work and takes priority. Shared page-lifetime connections remai
    signed load directions. Absolute scaling, per-wheel assignments and tyre-slip classification
    still need independent validation.
    See [measurement instructions](MEASUREMENT.md) and [raw probe contract](PROBE-CHANNELS.md).
-2. **Extended recording schema.** Record verified channels, simulator/build identity, separate
-   timestamps and availability. Keep old CSVs readable and recheck recording overhead.
+2. **Extended Rally recording schema.** The standard launcher saves compact, timestamped channel data beside the primary CSV. The remaining acceptance step is a Baseline/Standard comparison during a real drive on the target Windows machine.
 3. **Recording/analysis lifecycle.** Server-authoritative mode switching, cancellation through
    the complete analysis pipeline, late-result rejection and correct finalization boundaries.
 4. **Bounded analysis reader/API.** Stream files, limit cache bytes, serve overview/detail levels,

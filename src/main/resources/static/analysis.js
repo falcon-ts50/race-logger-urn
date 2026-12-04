@@ -337,11 +337,11 @@ function createRecordingAnalysis(request) {
             temperatureRange = wheelRange(instruments, 6);
             uiSetText(el('tyreHelp'), instruments.length
                 ? 'Tyre colour shows temperature. Blue bars show pressure. Both use this run’s range. Units and wheel order are provisional.'
-                : 'Tyre pressure and temperature need a Channels recording.');
+                : 'Tyre pressure and temperature are unavailable for this recording.');
             uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
             el('trajectoryNotice').hidden = data.trajectory.length > 0;
             el('trajectoryLegend').hidden = !data.trajectory.length;
-            uiSetText(el('trajectoryNotice'), data.trajectoryNotice || 'No position data in this recording. Map available with Channels.');
+            uiSetText(el('trajectoryNotice'), data.trajectoryNotice || 'No position data in this recording.');
             el('analysisContent').hidden = false;
             history.verified(id, result);
             render();

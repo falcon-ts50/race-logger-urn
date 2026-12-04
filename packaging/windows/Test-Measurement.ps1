@@ -29,11 +29,12 @@ Assert-Equal (Get-MeasurementCpu 0 2 1 1).OneCorePercent 200 'Multithread CPU ma
 Assert-Equal (Get-MeasurementCpu 2 1 1 4) $null 'Counter reset is unavailable, not zero'
 Assert-Equal (Get-MeasurementCpu 1 2 0 4) $null 'Zero wall interval'
 Assert-Equal (Get-MeasurementCpu 1 2 1 0) $null 'Unknown processor count'
-Assert-MeasurementIdentity ([pscustomobject] @{ processId = 123; probeEnabled = $false }) 123 $false
-Assert-Throws { Assert-MeasurementIdentity ([pscustomobject] @{ processId = 124; probeEnabled = $false }) 123 $false } 'Wrong PID was accepted'
-Assert-Throws { Assert-MeasurementIdentity ([pscustomobject] @{ processId = 123; probeEnabled = $true }) 123 $false } 'Wrong mode was accepted'
-Assert-Throws { Assert-MeasurementIdentity ([pscustomobject] @{ processId = 123; probeEnabled = 'false' }) 123 $false } 'String mode was accepted'
-Assert-Throws { Assert-MeasurementIdentity ([pscustomobject] @{}) 123 $false } 'Missing identity was accepted'
+Assert-MeasurementIdentity ([pscustomobject] @{ processId = 123; probeEnabled = $false; compactEnabled = $false }) 123 $false $false
+Assert-Throws { Assert-MeasurementIdentity ([pscustomobject] @{ processId = 124; probeEnabled = $false; compactEnabled = $false }) 123 $false $false } 'Wrong PID was accepted'
+Assert-Throws { Assert-MeasurementIdentity ([pscustomobject] @{ processId = 123; probeEnabled = $true; compactEnabled = $false }) 123 $false $false } 'Wrong mode was accepted'
+Assert-Throws { Assert-MeasurementIdentity ([pscustomobject] @{ processId = 123; probeEnabled = 'false'; compactEnabled = $false }) 123 $false $false } 'String mode was accepted'
+Assert-Throws { Assert-MeasurementIdentity ([pscustomobject] @{}) 123 $false $false } 'Missing identity was accepted'
+Assert-Throws { Assert-MeasurementIdentity ([pscustomobject] @{ processId = 123; probeEnabled = $false; compactEnabled = $false }) 123 $false $true } 'Disabled standard capture was accepted'
 $launchTime = [DateTime]::SpecifyKind([DateTime] '2026-12-03T10:00:00', [DateTimeKind]::Utc)
 $childEvidence = [pscustomobject] @{
     ProcessId = 124; ParentProcessId = 123; ExecutablePath = 'C:\Race Logger\RaceLogger.exe'
@@ -53,10 +54,10 @@ $smokeRoot = Join-Path ([IO.Path]::GetTempPath()) ('Race Logger measurement ' + 
 [IO.Directory]::CreateDirectory($smokeRoot) | Out-Null
 $smokeSucceeded = $false
 try {
-    foreach ($profile in @('Baseline', 'Channels')) {
+    foreach ($profile in @('Baseline', 'Standard', 'Channels')) {
         $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
         try { $listener.Start(); $freePort = $listener.LocalEndpoint.Port } finally { $listener.Stop() }
-        & $scriptPath -Mode $profile -ImagePath $imageRoot -DurationSeconds 4 -Port $freePort -OutputRoot $smokeRoot -NoBrowser -NoAutoRecording
+        & $scriptPath -Mode $profile -ImagePath $imageRoot -DurationSeconds 4 -GameBuild 'package test' -Port $freePort -OutputRoot $smokeRoot -NoBrowser -NoAutoRecording
         $resultDirectory = Get-ChildItem -LiteralPath $smokeRoot -Directory |
             Where-Object { $_.Name -like "*-$($profile.ToLowerInvariant())-*" } | Select-Object -First 1
         if ($null -eq $resultDirectory) { throw "No measurement folder for $profile" }
@@ -65,6 +66,8 @@ try {
         Assert-Equal $summary.mode $profile 'Summary profile'
         Assert-Equal $summary.identityVerified $true 'Endpoint process identity'
         Assert-Equal $summary.probeEnabled ($profile -eq 'Channels') 'Configured probe profile'
+        Assert-Equal $summary.compactEnabled ($profile -eq 'Standard') 'Configured standard profile'
+        Assert-Equal $summary.channelSettings.gameBuild 'package test' 'User-supplied game build'
         Assert-Equal $summary.shutdownCompleted $true 'Graceful harness shutdown'
         Assert-Equal $summary.processExitCode 0 'Application exit code'
         Assert-Equal $summary.launcherExitCode 0 'Launcher exit code'
@@ -87,7 +90,7 @@ try {
         Assert-Throws { & $scriptPath -Mode Baseline -ImagePath $imageRoot -DurationSeconds 4 -Port $occupiedPort -OutputRoot $smokeRoot -NoBrowser -NoAutoRecording } 'Occupied port must not attach to an existing server'
     } finally { $occupied.Stop() }
     $smokeSucceeded = $true
-    Write-Output 'Windows measurement smoke passed: both profiles, process identity, streamed CSV, package hashes, graceful exit, occupied-port refusal. No real game integration was exercised.'
+    Write-Output 'Windows measurement smoke passed: all three profiles, process identity, streamed CSV, package hashes, graceful exit, occupied-port refusal. No real game integration was exercised.'
 } catch {
     $originalFailure = $_
     Write-Host ('Measurement smoke failed: ' + $originalFailure.Exception.ToString())

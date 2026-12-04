@@ -40,20 +40,21 @@ Chrome может заблокировать скачивание ZIP-архив
 
 ## Measurement profiles / Измерение нагрузки и новых каналов
 
-The Windows package includes **Measure-Baseline.cmd** and **Measure-Channels.cmd**.
-Both launch the same EXE and collect process CPU/memory and capture counters at approximately 1 Hz.
-Channels additionally records bounded, explicitly experimental raw physics/graphics page snapshots
-at a requested 50 Hz. The primary telemetry CSV keeps its existing timing and format.
-See the [measurement guide / инструкция по измерению](docs/MEASUREMENT.md).
+Launch **RaceLogger.exe** for a normal run. It saves the primary CSV and a compact `*-channels.csv` for the dashboard alongside its `*-channels.json` metadata. The default interval for the extra physics and position channels is 20 ms (50 Hz target) for the duration of the recording. Keep these files with the main CSV when moving a run.
 
-Для контрольного заезда сначала запусти **Measure-Baseline.cmd**, затем после закрытия приложения —
-**Measure-Channels.cmd**. По умолчанию каждый прогон длится 5 минут и сохраняет отдельную папку
-в `%USERPROFILE%\\RaceLogger\\measurements`. Приложение завершает запись штатно.
-Обычный **RaceLogger.exe** запускается без диагностического опроса.
+Для обычного заезда запусти **RaceLogger.exe**. Рядом с основным CSV сохраняются `*-channels.csv` с данными для приборов и `*-channels.json` с описанием записи. Дополнительные каналы опрашиваются до конца заезда с целевым интервалом 20 мс. При переносе записи сохраняй папку целиком.
+
+| Windows launcher | Captured data / Что записывает |
+|---|---|
+| **Measure-Baseline.cmd** | Primary CSV only / Только основной CSV |
+| **Measure-Standard.cmd** | Same channels as RaceLogger.exe / Штатная запись с каналами дашборда |
+| **Measure-Channels.cmd** | Primary CSV and bounded raw page samples / Основной CSV и диагностические снимки страниц |
+
+Each measurement launcher also records process CPU and memory. Для сравнения нагрузки пройди один спецучасток в режимах **Baseline** и **Standard**. [Measurement guide / Инструкция по измерению](docs/MEASUREMENT.md)
 
 ## Review a recording / Разбор заезда
 
-The dashboard opens the latest completed recording. Move the timeline or select a point on the map or pedal chart to inspect the same instant across the instruments. To open an older run, select its row in **Recording history** below the timeline. Runs are grouped by local start date, newest first. The table shows start time, stage, car, duration and available data. Returning to a recording in the same tab restores its time cursor. Speed, throttle, brake and the steering input come from the primary CSV. The extra instruments use the optional Channels sidecar.
+The dashboard opens the latest completed recording. Move the timeline or select a point on the map or pedal chart to inspect the same instant across the instruments. To open an older run, select its row in **Recording history** below the timeline. Runs are grouped by local start date, newest first. The table shows start time, stage, car, duration and available data. Returning to a recording in the same tab restores its time cursor. Speed, throttle, brake and the steering input come from the primary CSV. The extra instruments read the compact channel file or a legacy raw Channels recording. A primary-only recording supports speed and pedals.
 
 The main map follows the car with a fixed orientation. Its width defaults to **100 m**. Choose **50 m** to inspect an apex or **200 m** for a sequence of corners. The reference car measures **4.5 × 2 m** at every zoom level. Click or drag along the full-stage overview to move the viewing window. Use the distance slider or the **−5 m / +5 m** buttons for fine adjustments. With the distance slider focused, the arrow keys step 5 m and Shift + arrow steps 25 m. During a standstill, use the timeline to move between samples at the same position.
 
@@ -61,13 +62,15 @@ The pedal chart shows the current passage through the map window. Its time axis 
 
 The thin reference line follows the measured position from the first observed point. Rearward load under acceleration colours the path red, steady motion green and forward load under braking blue. The ribbon extends on the side of the felt lateral load shown by the G-force plot. Hatching marks a horizontal body slip angle of at least 8° at speeds of 18 km/h or more. This angle describes the direction of travel relative to the car's longitudinal axis. Individual tyre lock-up requires separate evidence.
 
-После сохранения заезда панель открывает последнюю запись. Двигай ползунок или щёлкни по траектории либо графику педалей. Все приборы покажут один момент. Чтобы открыть другой заезд, нажми на строку в **«Истории заездов»** под шкалой времени. Записи сгруппированы по местной дате старта, свежие сверху. В таблице видны время старта, спецучасток, машина, длительность и доступные данные. При возврате к записи в той же вкладке восстанавливается положение курсора. Скорость, газ, тормоз и положение руля берутся из основного CSV. Для карты, розы перегрузок, шин и угла увода нужна запись профиля **Channels** с соответствующими каналами.
+После сохранения заезда панель открывает последнюю запись. Двигай ползунок или щёлкни по траектории либо графику педалей. Все приборы покажут один момент. Чтобы открыть другой заезд, нажми на строку в **«Истории заездов»** под шкалой времени. Записи сгруппированы по местной дате старта, свежие сверху. В таблице видны время старта, спецучасток, машина, длительность и доступные данные. При возврате к записи в той же вкладке восстанавливается положение курсора. Скорость, газ, тормоз и положение руля берутся из основного CSV. Карта, перегрузки, шины и угол скольжения используют данные из штатной записи или старого профиля **Channels**. Для старого одиночного CSV доступны скорость и педали.
 
 Основная карта следует за машиной и сохраняет ориентацию. По умолчанию окно охватывает **100 м по горизонтали**. Выбери **50 м** для разбора апекса или **200 м** для связки поворотов. Кузов условного автомобиля размером **4,5 × 2 м** масштабируется вместе с трассой. На обзорной карте внизу можно щёлкнуть по другому повороту или перетащить рамку вдоль трассы. Для точного перемещения есть ползунок пройденного пути и кнопки **−5 м / +5 м**. Когда фокус на ползунке пути, стрелки перемещают курсор на 5 м, а Shift со стрелкой — на 25 м. Для разбора остановки пользуйся шкалой времени.
 
 График педалей показывает текущий проезд через видимую область карты — от входа в кадр до выхода. При смене масштаба или положения меняется интервал времени. Шкала нажатия всегда от 0 до 100%. Пока ведёшь курсор по графику с зажатой кнопкой мыши, границы времени остаются на месте. В записях без координат график охватывает весь заезд.
 
 Тонкая линия показывает измеренную траекторию от первой доступной позиции. Красный цвет означает разгон, зелёный — движение с продольной перегрузкой около нуля, синий — замедление. Лента растёт в сторону боковой перегрузки, показанную на розе. Штриховка отмечает угол между продольной осью кузова и направлением движения от 8° при скорости от 18 км/ч. Это ориентир для разбора движения машины. Для определения блокировки отдельного колеса и момента отпускания тормоза нужна отдельная проверка.
+
+An offline Python prototype flags candidate per-wheel under-rotation during straight-line braking using the recorded wheel channels. Для проверки эпизодов торможения по отдельным колёсам см. [Wheel-slip experiment / Разбор торможения](docs/WHEEL-SLIP.md).
 
 The front wheel drawing follows the steering command. Tyre colours run from cooler to warmer within the recording, and a blue bar at each wheel shows relative pressure. The displayed temperature and pressure units and FL/FR/RL/RR assignment are provisional for Rally 0.7. Missing samples and gaps have no reading.
 
@@ -77,7 +80,7 @@ The analysis selector includes only finalized recordings with valid completion d
 list also shows legacy/partial CSVs with an explicit reason when analysis is unavailable.
 
 Чтобы посмотреть измерительный ZIP, распакуй **весь** запуск, сохранив `recordings`, вложенную
-`.sessions` и соседние JSON/probe. Обычные записи и измерения в стандартных папках появляются
+`.sessions` и соседние файлы каналов и JSON. Обычные записи и измерения в стандартных папках появляются
 автоматически. Для архива в другом месте вставь полный путь в поле **«Путь к папке записей»**
 и нажми **«Открыть папку заезда»**. Можно указать саму `recordings` или содержащую её папку запуска.
 Перезапуск и команды PowerShell не нужны. **«Обновить историю»** перечитывает список после распаковки.
@@ -231,4 +234,4 @@ All POST endpoints require `X-Race-Logger: 1`. Recording commands are rejected o
 Sidecar schema version 2 includes the recording UUID, automatic/manual trigger, requested/start/end UTC timestamps, termination reason, capture settings and final `RecordingStatus` with packet gaps, queue drops and timing summaries. Its `recordingFile` descriptor adds readable filenames, date, daily sequence and labels with their origins. Version 1 remains readable without that descriptor. Sidecars are published by a same-directory atomic rename. Failure to save metadata marks the run FAILED and pauses automation; the existing CSV stays available. A missing sidecar after a crash is not evidence that the CSV is complete.
 
 ## Limitations
-Real-game captures have exercised automatic start and capture near 333 Hz. The offline cockpit uses experimental Rally 0.7 probe fields for trajectory, body attitude, loads and tyres. Absolute G scale, tyre units, wheel slip classification and EVO support require separate validation. Recording stops after five seconds without changed packets, one hour, debug manual stop, application exit, or the experimental all-zero heuristic after prior active telemetry. The heuristic can be disabled. See [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and [validation](docs/VALIDATION.md).
+Real-game captures have exercised automatic start and capture near 333 Hz. The offline cockpit uses candidate Rally 0.7 fields for trajectory, body attitude, loads and tyres. Absolute G scale, tyre units, wheel slip classification and EVO support require separate validation. Recording stops after five seconds without changed packets, one hour, debug manual stop, application exit, or the experimental all-zero heuristic after prior active telemetry. The heuristic can be disabled. See [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and [validation](docs/VALIDATION.md).
