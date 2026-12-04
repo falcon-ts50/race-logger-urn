@@ -51,8 +51,7 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
 .analysis-plots {
     display: grid;
     grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) minmax(140px, .48fr);
-    grid-template-areas: "path tyres rail" "path pedals rail";
-    grid-template-rows: auto minmax(168px, 1fr);
+    grid-template-areas: "path controls rail";
     gap: 10px;
     margin-top: 16px;
 }
@@ -64,6 +63,10 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
 .analysis-card h3 { margin: 0; font-size: clamp(15px, 1.2vw, 19px); font-weight: 650; letter-spacing: -.025em; }
 .analysis :is(b, strong, output, dd), .scrubber { font-variant-numeric: tabular-nums; }
 .path-card { grid-area: path; }
+.controls-column {
+    grid-area: controls; display: grid; min-width: 0; gap: 10px;
+    grid-template-areas: "tyres" "pedals"; grid-template-rows: minmax(max-content, 3fr) minmax(150px, 2fr);
+}
 .tyres-card { grid-area: tyres; }
 .pedals-card { grid-area: pedals; }
 .instrument-rail { grid-area: rail; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
@@ -74,7 +77,8 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
     border-radius: 5px; overflow: hidden;
 }
 .plot-frame canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
-#trajectoryPlot, #signalsPlot { cursor: crosshair; touch-action: pan-y; }
+#trajectoryPlot { cursor: crosshair; touch-action: pan-y; }
+#signalsPlot { cursor: crosshair; touch-action: none; }
 #trajectoryNotice {
     position: absolute; inset: 0; display: grid; place-content: center;
     margin: 0; padding: 16px; color: var(--muted); text-align: center; font-size: 14px;
@@ -111,9 +115,9 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
 .card-heading { flex-wrap: wrap; gap: 4px 10px; }
 .steering-readout b { color: #22392e; }
 .tyre-grid {
-    display: grid; grid-template-columns: minmax(0, 1fr) clamp(84px, 7.6vw, 112px) minmax(0, 1fr);
+    display: grid; grid-template-columns: minmax(0, 1fr) clamp(94px, 10.8vw, 165px) minmax(0, 1fr);
     grid-template-rows: 1fr 1fr; grid-template-areas: "fl car fr" "rl car rr";
-    flex: 1; align-items: center; column-gap: 4px; row-gap: 8px; padding: 12px 0;
+    margin-block: auto; align-items: center; column-gap: 4px; row-gap: 8px; padding: 12px 0;
 }
 .tyre-reading { display: flex; flex-direction: column; line-height: 1.18; }
 .tyre-reading.fl { grid-area: fl; } .tyre-reading.fr { grid-area: fr; }
@@ -124,7 +128,7 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
 .tyre-temp strong { font-size: clamp(19px, 1.5vw, 22px); font-weight: 650; }
 .tyre-pressure { display: flex; gap: 3px; align-items: center; font-size: 13px; color: #4c6055; }
 .tyre-pressure strong { font-weight: 500; }
-.chassis { grid-area: car; position: relative; justify-self: center; width: 88%; height: 124px; }
+.chassis { grid-area: car; position: relative; justify-self: center; width: 88%; aspect-ratio: 0.76; }
 .shell {
     position: absolute; inset: 0 25%; background: #dbe1da; border: 1px solid #839688;
     border-radius: 44% 44% 30% 30% / 21% 21% 12% 12%;
@@ -148,6 +152,7 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
 .gas-value i { background: var(--gas); } .brake-value i { background: var(--brake); }
 .gas-value b { color: var(--gas); } .brake-value b { color: var(--brake); }
 .pedal-frame { min-height: 110px; margin-top: 10px; flex: 1; }
+#pedalNotice { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
 .chart-marker { top: 8px; bottom: 23px; width: 1px; background: #345141a6; }
 .speed-reading, .slip-reading { display: flex; align-items: baseline; gap: 4px; color: var(--muted); }
 .speed-reading strong { font-size: clamp(30px, 3.2vw, 49px); line-height: 1.15; font-weight: 650; color: #183127; letter-spacing: -.055em; }
@@ -210,7 +215,7 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
     .map-width button, .distance-controls button, .distance-controls input, #detailRetry { min-height: 44px; }
 }
 @media (max-width: 880px) {
-    .analysis-plots { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-template-areas: "path tyres" "path pedals" "rail rail"; }
+    .analysis-plots { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-template-areas: "path controls" "rail rail"; }
     .instrument-rail { display: grid; grid-template-columns: .8fr 1.15fr 1fr; }
     #rosePlot { height: 96px; }
 }
@@ -220,6 +225,7 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
     .analysis-heading label { width: 100%; }
     .analysis-heading select { max-width: 100%; flex: 1; }
     .analysis-plots { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: "path" "tyres" "pedals" "rail"; }
+    .controls-column { display: contents; }
     .map-frame { min-height: 260px; }
     .instrument-rail { grid-template-columns: minmax(0,.85fr) minmax(0,1.15fr); }
     .rose-card { grid-column: 2; grid-row: 1 / span 2; }

@@ -4,7 +4,7 @@ function createRecordingAnalysis(request) {
     const el = id => document.getElementById(id);
     const panel = el('analysisPanel'), history = el('analysisSession'), slider = el('analysisTime');
     const distanceSlider = el('analysisDistance');
-    const margin = {left: 34, right: 9, top: 8, bottom: 23};
+    const pedals = createPedalChart({request, seek, clock, surface, bracket, valueAt});
     let observed = null, indexRequest = null, recordingRequest = null;
     let retryAfterConflict = 0, conflictRetried = false;
     let data = null, time = 0, resizeObserver = null;
@@ -56,44 +56,6 @@ function createRecordingAnalysis(request) {
         ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
         ctx.clearRect(0, 0, width, height);
         return {ctx, width, height};
-    }
-
-    function drawPedals() {
-        const chart = surface('signalsPlot');
-        if (!chart) return;
-        const {ctx, width, height} = chart;
-        const plotWidth = Math.max(1, width - margin.left - margin.right);
-        const bottom = height - margin.bottom;
-        const x = seconds => margin.left + seconds / (data.durationSeconds || 1) * plotWidth;
-        const y = value => bottom - Math.max(0, Math.min(1, value)) * (bottom - margin.top);
-        ctx.font = '11px system-ui, sans-serif';
-        ctx.fillStyle = '#485e53';
-        ctx.strokeStyle = '#cbd5cc';
-        ctx.lineWidth = 1;
-        ctx.textAlign = 'right';
-        for (const level of [0, .5, 1]) {
-            ctx.beginPath();
-            ctx.moveTo(margin.left, y(level));
-            ctx.lineTo(width - margin.right, y(level));
-            ctx.stroke();
-            ctx.fillText((level * 100) + '%', margin.left - 4, y(level) + 4);
-        }
-        for (const fraction of [0, .5, 1]) {
-            ctx.textAlign = fraction === 0 ? 'left' : fraction === 1 ? 'right' : 'center';
-            ctx.fillText(clock(data.durationSeconds * fraction), x(data.durationSeconds * fraction), height - 3);
-        }
-        for (const [column, color] of [[2, '#168455'], [3, '#bb4738']]) {
-            ctx.beginPath();
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 1.6;
-            let segment = null;
-            for (const row of data.samples) {
-                if (row[4] !== segment) ctx.moveTo(x(row[0]), y(row[column]));
-                else ctx.lineTo(x(row[0]), y(row[column]));
-                segment = row[4];
-            }
-            ctx.stroke();
-        }
     }
 
     function drawSpeed() {
@@ -233,18 +195,19 @@ function createRecordingAnalysis(request) {
         return route;
     }
 
-    function seek(seconds) {
+    function seek(seconds = time) {
         if (!data) return;
         time = Math.max(startTime, Math.min(data.durationSeconds, seconds));
         slider.value = String(time);
         el('analysisClock').textContent = clock(time, true);
         slider.setAttribute('aria-valuetext', clock(time, true));
 
+        const route = updateMap();
+        pedals.update(data, time, route ? map.visiblePass() : null);
         const primary = bracket(data.samples, time, 4);
         const instruments = bracket(data.instruments || [], time, 1);
         el('analysisSpeed').textContent = uiNumber(valueAt(primary, 1), 1);
         updateTyres(instruments, valueAt(primary, 5));
-        const route = updateMap();
         const longitudinal = route?.longitudinal ?? valueAt(instruments, 2);
         const lateral = route?.lateral ?? valueAt(instruments, 3);
         const slip = valueAt(instruments, 4);
@@ -256,30 +219,15 @@ function createRecordingAnalysis(request) {
         if (rose) map.rose(rose, longitudinal, lateral, {
             front: uiText('Front'), back: uiText('Rear'), left: uiText('L'), right: uiText('R'), half: uiNumber(.5, 1)
         });
-        const marker = el('signalsCursor');
-        const {width, height} = el('signalsPlot').getBoundingClientRect();
-        marker.style.left = (margin.left + time / (data.durationSeconds || 1) * (width - margin.left - margin.right)) + 'px';
-        for (const [id, cursorId, column] of [['analysisGas', 'gasCursor', 2], ['analysisBrake', 'brakeCursor', 3]]) {
-            const value = valueAt(primary, column);
-            el(id).textContent = Number.isFinite(value) ? uiNumber(value * 100, 0) : '—';
-            const dot = el(cursorId);
-            dot.hidden = !Number.isFinite(value);
-            if (!dot.hidden) {
-                dot.style.left = marker.style.left;
-                dot.style.top = (height - margin.bottom - Math.max(0, Math.min(1, value)) * (height - margin.bottom - margin.top)) + 'px';
-            }
-        }
-        marker.hidden = !data.samples.length;
         const speedMarker = el('speedCursor');
         speedMarker.style.left = (100 * time / (data.durationSeconds || 1)) + '%';
-        speedMarker.hidden = marker.hidden;
+        speedMarker.hidden = !data.samples.length;
     }
 
     function render() {
         if (!data) return;
         el('analysisDuration').textContent = clock(data.durationSeconds, true);
         drawSpeed();
-        drawPedals();
         seek(time);
     }
 
@@ -287,6 +235,7 @@ function createRecordingAnalysis(request) {
         resizeObserver?.disconnect();
         resizeObserver = null;
         data = null;
+        pedals.reset();
         cancelDetail();
         detailUrl = null;
         detailWindow = null;
@@ -348,8 +297,9 @@ function createRecordingAnalysis(request) {
             el('mapClock').hidden = !hasPositions;
             distanceSlider.max = String(map.totalDistance() || 0);
             if (Number.isFinite(data.trajectory[0]?.[12])) {
-                detailUrl = analysisUrl + '/trajectory?'
-                    + (selected.source ? 'source=' + encodeURIComponent(selected.source) + '&' : '');
+                const sourceQuery = selected.source ? 'source=' + encodeURIComponent(selected.source) + '&' : '';
+                detailUrl = analysisUrl + '/trajectory?' + sourceQuery;
+                pedals.reset(analysisUrl + '/pedals?' + sourceQuery);
             }
             const instruments = data.instruments || [];
             startTime = data.samples[0]?.[0] ?? data.trajectory[0]?.[0] ?? instruments[0]?.[0] ?? 0;
@@ -476,7 +426,7 @@ function createRecordingAnalysis(request) {
         el('mapWidth' + width).onclick = () => {
             mapWidth = width;
             for (const option of widths) el('mapWidth' + option).setAttribute('aria-pressed', String(option === width));
-            if (data) updateMap();
+            if (data) seek();
         };
     }
     function seekDistance(metres) {
@@ -513,21 +463,6 @@ function createRecordingAnalysis(request) {
     };
     overview.onpointermove = event => {
         if (overview.hasPointerCapture(event.pointerId)) pickMap(event, true);
-    };
-    const signals = el('signalsPlot');
-    function seekPointer(event) {
-        if (!data) return;
-        const rect = signals.getBoundingClientRect();
-        const portion = (event.clientX - rect.left - margin.left) / (rect.width - margin.left - margin.right);
-        seek(data.durationSeconds * portion);
-    }
-    signals.onpointerdown = event => {
-        if (!data || !event.isPrimary || event.button !== 0) return;
-        signals.setPointerCapture(event.pointerId);
-        seekPointer(event);
-    };
-    signals.onpointermove = event => {
-        if (signals.hasPointerCapture(event.pointerId)) seekPointer(event);
     };
     return {recordingChanged, hide, render, refreshHistory};
 }

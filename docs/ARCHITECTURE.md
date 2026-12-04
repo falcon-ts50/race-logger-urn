@@ -93,6 +93,12 @@ most recently used recordings. Each detail response covers a ten-second cursor i
 with up to ten seconds of surrounding samples on either side. Starting a recording cancels
 analysis reads.
 
+The pedal plot traces the continuous pass containing the selected time. Its limits are the nearest
+rectangle crossings in each direction along the recorded sequence, or the ends of the current
+position segment. The client interpolates entry and exit times at the edges. The detailed primary
+CSV samples use the same recording clock. The chart holds its time axis during a drag and
+recomputes it on release. The global time slider and speed overview retain the full run.
+
 The body-forward unit vector in raw X/Z is (−sin heading, cos heading). A comparison against the
 world and local horizontal velocity vectors in the Rally recording supports this convention even in
 reverse. The raw longitudinal acceleration channel is positive under acceleration, so felt load

@@ -54,7 +54,7 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
                 moveTo: (x, y) => this.drawCommands.push(['moveTo', x, y]),
                 lineTo: (x, y) => this.drawCommands.push(['lineTo', x, y]),
                 save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, roundRect() {}, fillRect() {}, strokeRect() {},
-                stroke() {}, arc() {}, fill() {}, fillText() {}};
+                stroke() {}, arc() {}, fill() {}, fillText: (label, x, y) => this.drawCommands.push(['fillText', label, x, y])};
         }
         setPointerCapture(id) {this.capturedPointer = id;}
         hasPointerCapture(id) {return this.capturedPointer === id;}
@@ -830,6 +830,154 @@ test('native detail recovers a short segment missing from the overview and prese
     scrub(39);
     await p.advance(200);
     assert.equal(p.requests.filter(r => r.url.includes('/analysis/trajectory?')).length, 1);
+});
+
+// 10 m/s on the X axis: a 50 m map covers exactly five seconds around an interior cursor.
+const straightPass = {
+    durationSeconds: 50,
+    samples: [[0, 10, 0, 0, 0, 0], [50, 10, 0, 0, 0, 0]],
+    trajectory: Array.from({length: 51}, (_, t) => [t, 10 * t, 0, 0, 0, 0, 1, 0, 0, 0, 10, 0, 10 * t])
+};
+function timeAt(p, time) {
+    p.el('analysisTime').value = String(time);
+    p.el('analysisTime').oninput();
+}
+async function openPass(p, session = {id: 'stage', source: 'writer'}) {
+    await p.ready({recording: status('IDLE')});
+    await p.respond(p.take('/api/analysis/sessions'), [{...descriptor(session.id), ...session},
+        {...descriptor('rival'), source: 'external'}]);
+    await p.respond(p.take('/api/sessions/' + session.id + '/analysis?source=' + session.source), straightPass);
+    timeAt(p, 10);
+    await p.click('mapWidth50');
+}
+const pedalUrl = (from, to) => '/api/sessions/stage/analysis/pedals?source=writer&from=' + from + '&to=' + to;
+
+test('pedals follow the current passage, clip the original primary signal and keep a global speed overview', async () => {
+    const p = page();
+    await openPass(p);
+    const plot = p.el('signalsPlot');
+    assert.equal(plot['aria-description'], 'From 0:07.50 to 0:12.50.');
+    assert.equal(p.el('speedCursor').style.left, '20%');
+    assert.equal(p.el('analysisSpeed').textContent, '10.0');
+    const originalTime = p.el('analysisTime').value;
+    await p.click('mapWidth200');
+    assert.equal(plot['aria-description'], 'From 0:00.00 to 0:20.00.');
+    await p.click('mapWidth50');
+    assert.equal(p.el('analysisTime').value, originalTime);
+    await p.advance(145);
+    plot.drawCommands.length = 0;
+    const samples = [[3.9, 50, 0, 0, 10, 0], [9.99, 52, 0, 0, 10, .1],
+        [10, 72, .8, .73, 10, .2], [10.01, 55, .1, .4, 10, 0], [16.1, 50, 0, 0, 10, 0]];
+    await p.respond(p.take(pedalUrl(4, 16)), {fromSeconds: 4, toSeconds: 16, samples, reduced: false});
+    assert.equal(p.el('analysisGas').textContent, '80');
+    assert.equal(p.el('analysisBrake').textContent, '73');
+    assert.equal(p.el('analysisSpeed').textContent, '10.0', 'the independent speed instrument is stable across chart resolutions');
+    assert.equal(p.el('analysisSteer').textContent, '0%');
+    assert.deepEqual(plot.drawCommands.filter(c => c[0] === 'fillText').map(c => c[1]).filter(t => t.includes(':')).slice(0, 1), ['0:07.50']);
+    const vertices = plot.drawCommands.filter(c => c[0] === 'moveTo' || c[0] === 'lineTo');
+    assert.ok(vertices.every(([, x]) => x >= 34 && x <= 391), 'no out-of-window traces enter the labels');
+    assert.ok(vertices.some(([, x, y]) => x === 212.5 && Math.abs(y - (137 - 129 * .73)) < 1e-9),
+        'the brief measured brake input is drawn at the cursor');
+    timeAt(p, 11);
+    await p.advance(200);
+    assert.equal(p.requests.filter(r => r.url.includes('/analysis/pedals?')).length, 1, 'padding reuses samples on a short pan');
+    p.selectLanguage('ru');
+    assert.equal(plot['aria-description'], 'С 0:08,50 до 0:13,50.');
+    assert.equal(p.el('analysisTime').value, '11');
+    timeAt(p, 10);
+    await p.click('mapWidth200');
+    assert.equal(p.el('analysisBrake').textContent, '73', 'zooming out keeps native pedal samples while loading');
+    await p.advance(145);
+    await p.respond(p.take(pedalUrl(0, 22)), {fromSeconds: 0, toSeconds: 22, reduced: true,
+        samples: [[0, 10, 0, 0, 10], [10, 10, 0, 0, 10], [22.1, 10, 0, 0, 10]]});
+    assert.equal(p.el('analysisBrake').textContent, '73', 'a reduced outer window preserves the original short input');
+    assert.equal(p.el('analysisSpeed').textContent, '10,0');
+    await p.click('mapWidth50');
+    await p.advance(200);
+    assert.equal(p.requests.filter(r => r.url.includes('/analysis/pedals?')).length, 2);
+});
+
+test('pedal scrubbing freezes the visible time axis, releases on up, pointer cancel and lost capture', async () => {
+    const p = page();
+    await openPass(p);
+    const plot = p.el('signalsPlot');
+    const pointer = (id, x) => ({isPrimary: true, button: 0, pointerId: id, clientX: x});
+    for (const end of ['onpointerup', 'onpointercancel', 'onlostpointercapture']) {
+        timeAt(p, 10);
+        plot.onpointerdown(pointer(7, 34));
+        assert.equal(p.el('analysisTime').value, '7.5');
+        assert.equal(plot['aria-description'], 'From 0:07.50 to 0:12.50.');
+        plot.onpointermove(pointer(8, 391));
+        assert.equal(p.el('analysisTime').value, '7.5');
+        plot.onpointermove(pointer(7, 391));
+        assert.equal(p.el('analysisTime').value, '12.5');
+        assert.equal(p.el('speedCursor').style.left, '25%');
+        plot[end](pointer(7, 391));
+        assert.equal(plot['aria-description'], 'From 0:10.00 to 0:15.00.');
+        plot.onpointermove(pointer(7, 34));
+        assert.equal(p.el('analysisTime').value, '12.5');
+    }
+});
+
+test('pedal detail failures retain the visible interval; stale samples cannot leak across seeks, sources or capture', async () => {
+    const p = page({honorAbort: false});
+    await openPass(p);
+    await p.advance(145);
+    const stale = p.take(pedalUrl(4, 16));
+    timeAt(p, 20);
+    assert.equal(stale.signal.aborted, true);
+    await p.advance(145);
+    const failed = p.take(pedalUrl(14, 26));
+    await p.respond(failed, {}, 503);
+    assert.equal(p.el('pedalNotice').textContent, 'Showing overview samples.');
+    assert.equal(p.el('signalsPlot')['aria-description'], 'From 0:17.50 to 0:22.50.');
+    await p.respond(stale, {fromSeconds: 0, toSeconds: 50, samples: [[20, 150, 1, 1, 0]]});
+    assert.equal(p.el('analysisSpeed').textContent, '10.0');
+    timeAt(p, 21);
+    await p.advance(200);
+    assert.equal(p.requests.filter(r => r.url.includes('/analysis/pedals?')).length, 2, 'no retry storm');
+    timeAt(p, 30);
+    await p.advance(145);
+    const delayed = p.take(pedalUrl(24, 36));
+    p.el('analysisSession').value = 'external/rival';
+    p.el('analysisSession').onchange();
+    assert.equal(delayed.signal.aborted, true);
+    await p.respond(p.take('/api/sessions/rival/analysis?source=external'), straightPass);
+    await p.respond(delayed, {fromSeconds: 0, toSeconds: 50, samples: []});
+    assert.equal(p.el('analysisSpeed').textContent, '10.0');
+    await p.advance(145);
+    const next = p.take('/api/sessions/rival/analysis/pedals?source=external&from=0&to=6');
+    await p.fresh(status('RECORDING'));
+    assert.equal(next.signal.aborted, true);
+    await p.respond(next, {fromSeconds: 0, toSeconds: 6, samples: []});
+    assert.equal(p.el('analysisPanel').hidden, true);
+});
+
+test('a missing position clears scoped pedals; recordings without positions keep the full timeline', async () => {
+    const p = page();
+    await openPass(p);
+    p.el('analysisSession').value = 'external/rival';
+    p.el('analysisSession').onchange();
+    const trajectory = straightPass.trajectory.filter(r => r[0] <= 5 || r[0] >= 15)
+        .map(r => r[0] < 15 ? r : r.map((x, col) => col === 4 ? 1 : x));
+    await p.respond(p.take('/api/sessions/rival/analysis?source=external'), {...straightPass, trajectory});
+    timeAt(p, 10);
+    assert.equal(p.el('signalsCursor').hidden, true);
+    assert.equal(p.el('gasCursor').hidden, true);
+    assert.equal(p.el('speedCursor').hidden, false);
+    assert.equal(p.el('pedalNotice').hidden, false);
+    assert.equal(p.el('pedalNotice').textContent, 'No position at this time.');
+    await p.advance(200);
+    assert.equal(p.requests.filter(r => r.url.includes('/analysis/pedals?')).length, 0);
+    p.el('analysisSession').value = 'writer/stage';
+    p.el('analysisSession').onchange();
+    await p.respond(p.take('/api/sessions/stage/analysis?source=writer'), {...straightPass, trajectory: []});
+    timeAt(p, 10);
+    assert.equal(p.el('signalsPlot')['aria-description'], 'From 0:00.00 to 0:50.00.');
+    assert.equal(p.el('signalsCursor').hidden, false);
+    assert.equal(p.el('pedalNotice').hidden, true);
+    await p.advance(200);
+    assert.equal(p.requests.filter(r => r.url.includes('/analysis/pedals?')).length, 0);
 });
 
 test('a new completed recording supersedes a pending index even when polling missed capture', async () => {

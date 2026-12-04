@@ -27,6 +27,7 @@ const uiRussian = Object.assign(Object.create(null), {
     "Tyre colour shows temperature. Blue bars show pressure. Both use this run’s range. Units and wheel order are provisional.": "Цвет шины — температура, синяя полоска — давление. Шкалы по диапазону заезда. Единицы и порядок колёс предварительные.",
     "Tyre pressure and temperature need a Channels recording.": "Давление и температура шин доступны в записях Channels.",
     "Pedals": "Педали",
+    "From {from} to {to}.": "С {from} до {to}.",
     "Throttle and brake over recording time": "Нажатие газа и тормоза по времени заезда",
     "Vehicle instruments": "Приборы автомобиля",
     "G-force plot": "Роза перегрузок",
