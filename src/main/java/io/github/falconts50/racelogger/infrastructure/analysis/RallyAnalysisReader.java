@@ -28,16 +28,18 @@ public final class RallyAnalysisReader {
         checkCancelled(cancelled);
         double duration = lastTimestamp(csv);
         var samples = readPrimary(csv, duration, cancelled);
-        if (probeCsv == null || samples.isEmpty()) return new AnalysisData(duration, samples, List.of(), null);
+        if (probeCsv == null || samples.isEmpty()) return new AnalysisData(duration, samples, List.of(), null, List.of());
 
         try {
-            var trajectory = RallyTrajectoryReader.read(probeCsv, duration, samples, cancelled);
+            var channels = RallyTrajectoryReader.read(probeCsv, duration, samples, cancelled);
+            var trajectory = channels.trajectory();
             double end = trajectory.isEmpty() ? duration : Math.max(duration, trajectory.getLast().seconds());
+            if (!channels.instruments().isEmpty()) end = Math.max(end, channels.instruments().getLast().seconds());
             return new AnalysisData(end, samples, trajectory,
-                    trajectory.isEmpty() ? "No usable positions in the channel capture." : null);
+                    trajectory.isEmpty() ? "No usable positions in the channel capture." : null, channels.instruments());
         } catch (IOException | IllegalArgumentException malformedProbe) {
             // Primary signals remain useful when an optional sidecar is damaged or uses a different layout.
-            return new AnalysisData(duration, samples, List.of(), "The channel capture could not be read.");
+            return new AnalysisData(duration, samples, List.of(), "The channel capture could not be read.", List.of());
         }
     }
 
@@ -95,8 +97,12 @@ public final class RallyAnalysisReader {
                 double time = elapsed(fields[0]);
                 if (time < previous || time > duration) throw new IOException("Unordered recording timestamps.");
                 if (previous >= 0 && time - previous > GAP_SECONDS) segment++;
-                double[] point = {time, Double.parseDouble(fields[8]), Double.parseDouble(fields[2]),
-                        Double.parseDouble(fields[3]), segment};
+                double speed = Double.parseDouble(fields[8]), gas = Double.parseDouble(fields[2]);
+                double brake = Double.parseDouble(fields[3]);
+                // Unknown steering does not invalidate the measured pedals and speed in older files.
+                double steer = steeringCommand(fields[7]);
+                double[] point = Double.isFinite(steer) ? new double[]{time, speed, gas, brake, segment, steer}
+                        : new double[]{time, speed, gas, brake, segment};
                 for (int column = 1; column <= 3; column++) {
                     if (!Double.isFinite(point[column])) throw new IOException("Non-finite main recording sample.");
                 }
@@ -116,9 +122,17 @@ public final class RallyAnalysisReader {
         return output;
     }
 
-    // First/last and the six speed/pedal extrema are real, synchronized observations, including short brake taps.
+    private static double steeringCommand(String text) {
+        try {
+            double value = Double.parseDouble(text);
+            if (Math.abs(value) <= 1) return value;
+        } catch (NumberFormatException ignored) { /* optional control */ }
+        return Double.NaN;
+    }
+
+    // First/last and control extrema retain real synchronized observations, including short brake or steering inputs.
     private static final class Envelope {
-        private final double[][] points = new double[8][];
+        private final double[][] points = new double[10][];
 
         void add(double[] point) {
             if (points[0] == null) Arrays.fill(points, point);
@@ -127,6 +141,10 @@ public final class RallyAnalysisReader {
                 int min = 2 * column, max = min + 1;
                 if (point[column] < points[min][column]) points[min] = point;
                 if (point[column] > points[max][column]) points[max] = point;
+            }
+            if (point.length > 5) {
+                if (points[8].length <= 5 || point[5] < points[8][5]) points[8] = point;
+                if (points[9].length <= 5 || point[5] > points[9][5]) points[9] = point;
             }
         }
 

@@ -38,7 +38,7 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
     let now = 10000, timerId = 0, closeCalls = 0;
     class Element {
         children = [];
-        style = {};
+        style = {setProperty(name, value) {this[name] = value;}};
         disabled = false;
         hidden = false;
         open = false;
@@ -50,7 +50,7 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
         setAttribute(name, value) {this[name] = value;}
         getBoundingClientRect() {return {left: 0, top: 0, width: 400, height: 160};}
         getContext() {
-            return {setTransform() {}, beginPath() {},
+            return {setTransform() {}, beginPath() {}, clearRect() {}, closePath() {}, measureText: label => ({width: 6 * label.length}),
                 moveTo: (x, y) => this.drawCommands.push(['moveTo', x, y]),
                 lineTo: (x, y) => this.drawCommands.push(['lineTo', x, y]),
                 stroke() {}, arc() {}, fill() {}, fillText() {}};
@@ -586,6 +586,8 @@ test('library opens copied UUIDs through their own sources and shows unavailable
     await p.respond(p.take('/api/sessions/copied/analysis?source=source-a'), analysisData);
     const select = p.el('analysisSession');
     assert.equal(select.children.length, 2);
+    assert.equal(select.children[0].textContent, 'First · ' + descriptor('copied').fileName);
+    assert.equal(select.children[1].textContent, 'Second · ' + descriptor('copied').fileName);
     select.value = 'source-b/copied';
     select.onchange();
     await p.respond(p.take('/api/sessions/copied/analysis?source=source-b'), analysisData);
@@ -641,6 +643,7 @@ test('completed history opens newest once; time controls both charts without bri
     slider.oninput();
     assert.equal(p.el('analysisClock').textContent, '0:02.50');
     assert.equal(p.el('analysisSpeed').textContent, '—');
+    assert.equal(p.el('gasCursor').hidden, true);
     assert.equal(p.el('trajectoryCursor').hidden, true);
     await p.fresh(status('IDLE'));
     assert.equal(p.requests.filter(r => r.url === '/api/analysis/sessions').length, 1);
@@ -656,6 +659,46 @@ test('completed history opens newest once; time controls both charts without bri
     assert.equal(p.el('trajectoryCursor').hidden, true);
 });
 
+test('cockpit starts at the first shared instant, scrubs all instruments, and blanks gaps', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.respond(p.take('/api/analysis/sessions'), [{...descriptor('fresh'), directory: 'C:/runs/archive'}]);
+    const samples = [[.01, 24, .4, 0, 0, -.5], [1.01, 44, .6, 0, 0, .5]];
+    const instruments = [
+        [.03, 1, .2, -.1, 4, [28, 30, null, 31], [293.15, null, 295.15, 296.15]],
+        [.53, 1, .4, -.3, 12, [30, 32, null, 33], [295.15, null, 297.15, 298.15]],
+        [1, 2, -.2, null, null, null, null]
+    ];
+    await p.respond(p.take('/api/sessions/fresh/analysis'), {durationSeconds: 1.01, samples, instruments, trajectory: []});
+    assert.equal(p.el('analysisSession').children[0].textContent, descriptor('fresh').fileName);
+    assert.equal(p.el('analysisSpeed').textContent, '24.4');
+    assert.equal(p.el('analysisLong').textContent, '0.20');
+    assert.equal(p.el('analysisLat').textContent, '0.10');
+    assert.equal(p.el('latDirection').textContent, 'Leftward');
+    assert.equal(p.el('pressure-fl').textContent, '28.0');
+    assert.equal(p.el('bar-fl').style['--fill'], '0%');
+    assert.equal(p.el('gasCursor').hidden, false);
+    assert.equal(p.el('pressure-rl').textContent, '—');
+    assert.equal(p.el('temp-fl').textContent, '20.0');
+    assert.equal(p.el('temp-fr').textContent, '—');
+    assert.ok(parseFloat(p.el('wheel-fl').style.transform.slice(7)) < 0);
+    const slider = p.el('analysisTime');
+    slider.value = '.28';
+    slider.oninput();
+    assert.equal(p.el('analysisSlip').textContent, '8.0');
+    assert.equal(p.el('slipReading')['data-slip'], 'true');
+    assert.equal(p.el('pressure-fl').textContent, '29.0');
+    assert.equal(p.el('temp-fr').textContent, '—');
+    slider.value = '.8';
+    slider.oninput();
+    assert.equal(p.el('analysisSpeed').textContent, '39.8');
+    assert.equal(p.el('analysisLat').textContent, '—');
+    assert.equal(p.el('analysisSlip').textContent, '—');
+    assert.equal(p.el('slipReading')['data-slip'], 'false');
+    assert.equal(p.el('pressure-fl').textContent, '—');
+    assert.equal(p.el('temp-rr').textContent, '—');
+});
+
 test('Rally map preserves calibrated right/left turns and the cursor follows the same projection', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
@@ -665,21 +708,20 @@ test('Rally map preserves calibrated right/left turns and the cursor follows the
     const trajectory = [[0, 0, 0, 0, 0], [1, 10, 0, 0, 0], [2, 10, 10, 0, 0], [3, 20, 10, 0, 0]];
     await p.respond(p.take('/api/sessions/turns/analysis'), {...analysisData, durationSeconds: 3, trajectory});
     const commands = p.el('trajectoryPlot').drawCommands;
-    const vertices = [commands.find(c => c[0] === 'moveTo').slice(1),
-        ...commands.filter(c => c[0] === 'lineTo').map(c => c.slice(1))];
-    assert.equal(vertices.length, 4);
+    const cursor = p.el('trajectoryCursor'), slider = p.el('analysisTime');
+    const vertices = trajectory.map(row => {
+        slider.value = String(row[0]);
+        slider.oninput();
+        assert.equal(cursor.hidden, false);
+        return [parseFloat(cursor.style.left), parseFloat(cursor.style.top)];
+    });
     const turn = (a, b, c) => (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
     // Screen Y increases downwards: positive signed turn is clockwise/right.
     assert.ok(turn(...vertices.slice(0, 3)) > 0, 'first bend must be right on screen');
     assert.ok(turn(...vertices.slice(1, 4)) < 0, 'second bend must be left on screen');
-    const cursor = p.el('trajectoryCursor'), slider = p.el('analysisTime');
-    for (let i = 0; i < vertices.length; i++) {
-        slider.value = String(i);
-        slider.oninput();
-        assert.equal(cursor.hidden, false);
-        assert.equal(parseFloat(cursor.style.left), vertices[i][0]);
-        assert.equal(parseFloat(cursor.style.top), vertices[i][1]);
-    }
+    assert.ok(commands.some((cmd, i) => cmd[0] === 'moveTo' && vertices.every(([x, y], step) =>
+        commands[i + step]?.[1] === x && commands[i + step]?.[2] === y)),
+        'the plotted position trace must pass through the cursor positions in order');
     slider.value = '1.5';
     slider.oninput();
     assert.equal(parseFloat(cursor.style.left), (vertices[1][0] + vertices[2][0]) / 2);

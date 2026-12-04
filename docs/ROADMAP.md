@@ -17,8 +17,9 @@ cancels analysis work and takes priority. Shared page-lifetime connections remai
 
 1. **Combined baseline and channel investigation (stages 0 + 1).** The opt-in measurement build
    provides baseline/channels profiles, a 1 Hz process sampler and bounded 50 Hz raw physics/graphics
-   probing. The first Rally 0.7 controls support an experimental offline position trace and
-   longitudinal colour. Calibration of lateral load, per-wheel fields and slip remains open.
+   probing. The Rally 0.7 controls support the offline trace, display handedness, body orientation and
+   signed load directions. Absolute scaling, per-wheel assignments and tyre-slip classification
+   still need independent validation.
    See [measurement instructions](MEASUREMENT.md) and [raw probe contract](PROBE-CHANNELS.md).
 2. **Extended recording schema.** Record verified channels, simulator/build identity, separate
    timestamps and availability. Keep old CSVs readable and recheck recording overhead.
@@ -30,9 +31,11 @@ cancels analysis work and takes priority. Shared page-lifetime connections remai
    Longitudinal G colours the trace (backward red, near-zero green, forward blue); signed lateral
    G offsets a ribbon to the corresponding side of the body-relative lateral axis. Position
    remains the ribbon's reference edge. Do not connect telemetry gaps or teleports.
+   The current overview shows this layout with a common time cursor.
 6. **Tyres and slip.** Show verified per-wheel channels and schematic steering where necessary.
    Separate measured values from event classification. Slip is an independent hatched overlay,
-   not a consequence of large lateral G alone.
+   independently of lateral G. The current Rally cockpit displays candidate wheel readings and
+   an experimental body-slip angle. Per-wheel grip and brake-lock indicators remain open.
 7. **EVO adapter.** Independently validate memory layout, timing, units, axes and supported channels,
    then feed the same recording and analysis contract.
 8. **Windows acceptance and prerelease.** Repeat capture/performance comparisons, long recordings,
