@@ -7,6 +7,8 @@ function createRecordingAnalysis(request) {
     let observed = null, indexRequest = null, recordingRequest = null;
     let retryAfterConflict = 0, conflictRetried = false;
     let data = null, project = null, time = 0, resizeObserver = null;
+    let entries = new Map();
+    const entryKey = row => row.source ? row.source + '/' + row.id : row.id;
 
     function clock(seconds, precise = false) {
         const hundredths = Math.round(seconds * 100);
@@ -205,6 +207,8 @@ function createRecordingAnalysis(request) {
     }
 
     async function openRecording(id) {
+        const selected = entries.get(id);
+        if (!selected || observed === null) return;
         recordingRequest?.abort();
         retryAfterConflict = 0;
         const controller = new AbortController();
@@ -213,7 +217,8 @@ function createRecordingAnalysis(request) {
         el('analysisRetry').hidden = true;
         uiSetText(el('analysisNotice'), 'Loading recording…');
         try {
-            const result = await request('/api/sessions/' + encodeURIComponent(id) + '/analysis', 'GET', controller.signal);
+            const result = await request('/api/sessions/' + encodeURIComponent(selected.id) + '/analysis'
+                + (selected.source ? '?source=' + encodeURIComponent(selected.source) : ''), 'GET', controller.signal);
             if (controller.signal.aborted) return;
             data = result;
             time = data.samples[0]?.[0] ?? data.trajectory[0]?.[0] ?? 0;
@@ -238,7 +243,9 @@ function createRecordingAnalysis(request) {
         }
     }
 
-    async function refreshHistory() {
+    async function refreshHistory(preferred) {
+        if (observed === null) return;
+        const previous = typeof preferred === 'string' ? preferred : history.value;
         cancel();
         const controller = new AbortController();
         indexRequest = controller;
@@ -249,11 +256,12 @@ function createRecordingAnalysis(request) {
         try {
             const rows = await request('/api/analysis/sessions', 'GET', controller.signal);
             if (controller.signal.aborted) return;
+            entries = new Map(rows.map(row => [entryKey(row), row]));
             history.replaceChildren();
             for (const row of rows) {
                 const option = document.createElement('option');
-                option.value = row.id;
-                option.textContent = row.fileName;
+                option.value = entryKey(row);
+                option.textContent = row.fileName + (row.directory ? ' — ' + row.directory : '');
                 history.append(option);
             }
             if (!rows.length) {
@@ -261,8 +269,8 @@ function createRecordingAnalysis(request) {
                 return;
             }
             el('analysisHistory').hidden = false;
-            history.value = rows[0].id;
-            openRecording(rows[0].id);
+            history.value = entries.has(previous) ? previous : entryKey(rows[0]);
+            openRecording(history.value);
         } catch (error) {
             if (!controller.signal.aborted) errorNotice(error, refreshHistory);
         } finally {
@@ -281,7 +289,7 @@ function createRecordingAnalysis(request) {
         }
         retryAfterConflict = 0;
         observed = key;
-        refreshHistory();
+        refreshHistory('');
     }
 
     history.onchange = () => { if (observed !== null && history.value) openRecording(history.value); };
@@ -301,5 +309,5 @@ function createRecordingAnalysis(request) {
     signals.onpointermove = event => {
         if (signals.hasPointerCapture(event.pointerId)) seekPointer(event);
     };
-    return {recordingChanged, hide, render};
+    return {recordingChanged, hide, render, refreshHistory};
 }

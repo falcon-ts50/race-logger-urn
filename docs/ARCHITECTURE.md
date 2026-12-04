@@ -57,6 +57,15 @@ capture counters. Browser/game load is outside that measurement. It uses the sam
 application for both profiles and never kills the recorder.
 
 The local analysis view reads finalized recordings on demand and returns a bounded overview.
+`RecordingLibrary` discovers the configured writer root, the default recordings root, and one level
+of standard measurement runs. A guarded local POST can register another existing folder for the
+application session. These stores are used only for reads; the injected writer store is never replaced.
+Canonical directory deduplication and opaque directory-derived source IDs qualify the stable recording
+UUIDs, so copies in different folders cannot redirect each other's analysis or downloads. Files stay
+in place with their manifests and sidecars. Discovery is capped at 256 runs with a visible warning;
+additional local folders are capped at 32. No arbitrary disk recursion or uploaded file execution occurs.
+The original current-output API remains available. New library links carry a source identifier, not
+an arbitrary filesystem path, and retain active-recording and finalized-sidecar guards.
 Main CSV timestamps align speed and pedals with the optional physics and graphics probe on the
 recording's monotonic clock. A missing probe leaves the speed and pedal traces available.
 Discontinuities split the trace within the recording. A new capture takes priority over analysis.

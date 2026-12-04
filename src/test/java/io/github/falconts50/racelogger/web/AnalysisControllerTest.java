@@ -7,6 +7,7 @@ import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostic
 import io.github.falconts50.racelogger.domain.SessionMetadata;
 import io.github.falconts50.racelogger.infrastructure.persistence.CsvRecordingStore;
 import io.github.falconts50.racelogger.infrastructure.persistence.ProbeRecordingStore;
+import io.github.falconts50.racelogger.infrastructure.persistence.RecordingLibrary;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpStatus;
@@ -29,7 +30,7 @@ class AnalysisControllerTest {
     @Test
     void listsOnlyFinalizedCapturesInActualStartOrderAndOpensLegacyCsv() throws Exception {
         var recordings = new CsvRecordingStore(directory.toString());
-        var controller = new AnalysisController(recorder, recordings, new ProbeRecordingStore(recordings));
+        var controller = controller(recordings);
         when(recorder.analysisCancellation()).thenReturn(() -> false);
         var legacy = UUID.randomUUID();
         Files.writeString(recordings.path(legacy), """
@@ -51,12 +52,37 @@ class AnalysisControllerTest {
         recordings.saveDiagnostics(failed, sidecar(failed, earlier.plusSeconds(20), RecordingStatus.State.FAILED));
 
         assertThat(controller.sessions()).extracting(AnalysisController.Session::id).containsExactly(recent, legacy);
-        assertThat(controller.analysis(legacy).samples()).hasSize(1);
-        assertThat(controller.analysis(legacy).trajectory()).isEmpty();
-        assertThatThrownBy(() -> controller.analysis(interrupted)).isInstanceOfSatisfying(ResponseStatusException.class,
+        assertThat(controller.analysis(legacy, null).samples()).hasSize(1);
+        assertThat(controller.analysis(legacy, null).trajectory()).isEmpty();
+        assertThatThrownBy(() -> controller.analysis(interrupted, null)).isInstanceOfSatisfying(ResponseStatusException.class,
                 e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
-        assertThatThrownBy(() -> controller.analysis(failed)).isInstanceOfSatisfying(ResponseStatusException.class,
+        assertThatThrownBy(() -> controller.analysis(failed, null)).isInstanceOfSatisfying(ResponseStatusException.class,
                 e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void analysisSelectsTheRequestedSourceWhenTwoFoldersHaveTheSameUuid() throws Exception {
+        var standard = directory.resolve("RaceLogger/recordings");
+        var run = directory.resolve("RaceLogger/measurements/run/recordings");
+        var current = new CsvRecordingStore(standard.toString());
+        var archived = new CsvRecordingStore(run.toString());
+        var id = UUID.randomUUID();
+        var start = Instant.parse("2026-12-01T12:00:00Z");
+        try (var out = current.create(id)) { out.write("1000000,1,0,0,20,3,4000,0,30\n"); }
+        try (var out = archived.create(id)) { out.write("1000000,1,0,0,20,3,4000,0,60\n"); }
+        for (var store : java.util.List.of(current, archived))
+            store.saveDiagnostics(id, sidecar(id, start, RecordingStatus.State.COMPLETED));
+        var library = new RecordingLibrary(current, new ProbeRecordingStore(current), standard.toString(), directory.toString());
+        var controller = new AnalysisController(recorder, library);
+        when(recorder.analysisCancellation()).thenReturn(() -> false);
+        assertThat(controller.sessions()).hasSize(2);
+        for (var session : controller.sessions()) {
+            double expected = Path.of(session.directory()).equals(standard) ? 30 : 60;
+            assertThat(controller.analysis(id, session.source()).samples().getFirst()[1]).isEqualTo(expected);
+        }
+        assertThat(controller.analysis(id, null).samples().getFirst()[1]).isEqualTo(30);
+        assertThatThrownBy(() -> controller.analysis(id, "unknown-source"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
     }
 
     @Test
@@ -87,12 +113,17 @@ class AnalysisControllerTest {
     @Test
     void recordingDeniesAllAnalysisIncludingOtherSessions() {
         var recordings = new CsvRecordingStore(directory.toString());
-        var controller = new AnalysisController(recorder, recordings, new ProbeRecordingStore(recordings));
+        var controller = controller(recordings);
         when(recorder.analysisCancellation()).thenReturn(() -> true);
         assertThatThrownBy(controller::sessions).isInstanceOfSatisfying(ResponseStatusException.class,
                 e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
-        assertThatThrownBy(() -> controller.analysis(UUID.randomUUID()))
+        assertThatThrownBy(() -> controller.analysis(UUID.randomUUID(), null))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    private AnalysisController controller(CsvRecordingStore store) {
+        return new AnalysisController(recorder, new RecordingLibrary(store, new ProbeRecordingStore(store),
+                directory.toString(), directory.resolve("home").toString()));
     }
 
     private static SessionDiagnostics sidecar(UUID id, Instant start, RecordingStatus.State state) {

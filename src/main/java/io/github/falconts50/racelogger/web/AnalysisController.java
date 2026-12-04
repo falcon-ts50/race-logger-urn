@@ -3,13 +3,13 @@ package io.github.falconts50.racelogger.web;
 import io.github.falconts50.racelogger.application.RecordingService;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData;
 import io.github.falconts50.racelogger.infrastructure.analysis.RallyAnalysisReader;
-import io.github.falconts50.racelogger.infrastructure.persistence.CsvRecordingStore;
-import io.github.falconts50.racelogger.infrastructure.persistence.ProbeRecordingStore;
+import io.github.falconts50.racelogger.infrastructure.persistence.RecordingLibrary;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -28,22 +28,27 @@ import java.util.function.BooleanSupplier;
 @RequiredArgsConstructor
 public final class AnalysisController {
     private final RecordingService recorder;
-    private final CsvRecordingStore recordings;
-    private final ProbeRecordingStore probes;
+    private final RecordingLibrary library;
     // Separate from the recorder lock: two browser tabs share one disk reader, capture never waits.
     private final Object analysisReadLock = new Object();
 
-    public record Session(UUID id, String fileName, Instant startedAt) { }
+    public record Session(UUID id, String fileName, Instant startedAt, String source, String directory) { }
 
     @GetMapping("/analysis/sessions")
     public List<Session> sessions() throws IOException {
         var cancelled = recorder.analysisCancellation();
         requireIdle(cancelled);
         var result = new ArrayList<Session>();
-        for (var descriptor : recordings.listDescriptors()) {
+        final RecordingLibrary.History history;
+        try { history = library.history(cancelled); }
+        catch (CancellationException interrupted) { throw busy(); }
+        for (var entry : history.recordings()) {
             requireIdle(cancelled);
-            recordings.completedStart(descriptor.id()).ifPresent(startedAt ->
-                    result.add(new Session(descriptor.id(), descriptor.fileName(), startedAt)));
+            if (entry.analysisAvailable()) {
+                var descriptor = entry.recording();
+                result.add(new Session(descriptor.id(), descriptor.fileName(), entry.startedAt(),
+                        entry.source(), entry.directory()));
+            }
         }
         result.sort(Comparator.comparing(Session::startedAt).reversed().thenComparing(Session::fileName));
         requireIdle(cancelled);
@@ -51,12 +56,15 @@ public final class AnalysisController {
     }
 
     @GetMapping("/sessions/{id}/analysis")
-    public AnalysisData analysis(@PathVariable UUID id) {
+    public AnalysisData analysis(@PathVariable UUID id, @RequestParam(required = false) String source) {
         var cancelled = recorder.analysisCancellation();
         requireIdle(cancelled);
         synchronized (analysisReadLock) {
             requireIdle(cancelled);
             try {
+                var selected = library.resolve(source);
+                var recordings = selected.recordings();
+                var probes = selected.probes();
                 recordings.descriptor(id); // Resolve named and legacy UUID files after a restart.
                 var startedAt = recordings.completedStart(id)
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No completed recording"));

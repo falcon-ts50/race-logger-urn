@@ -73,6 +73,31 @@ class ServerSmokeTest {
     }
 
     @Test
+    void recordingLibraryRequiresGuardedLocalFolderRequests() throws Exception {
+        String base = "http://127.0.0.1:" + environment.getRequiredProperty("local.server.port");
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            var history = client.send(HttpRequest.newBuilder(URI.create(base + "/api/library/sessions")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(history.statusCode()).isEqualTo(200);
+            assertThat(history.body()).contains("\"recordings\":", "\"warnings\":");
+            var address = URI.create(base + "/api/library/folders");
+            var blocked = client.send(HttpRequest.newBuilder(address).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"path\":\"relative\"}")).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(blocked.statusCode()).isEqualTo(403);
+            var invalid = client.send(HttpRequest.newBuilder(address).header("X-Race-Logger", "1")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"path\":\"relative\"}")).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(invalid.statusCode()).isEqualTo(400);
+            var unknown = client.send(HttpRequest.newBuilder(URI.create(base
+                            + "/api/library/unknown/sessions/00000000-0000-0000-0000-000000000001/export")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(unknown.statusCode()).isEqualTo(404);
+        }
+    }
+
+    @Test
     void tracksRealBrowserConnectionsAndRejectsCrossOriginWebSockets() throws Exception {
         String port = environment.getRequiredProperty("local.server.port");
         String base = "http://127.0.0.1:" + port;

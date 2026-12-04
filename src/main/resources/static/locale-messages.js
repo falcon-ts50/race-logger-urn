@@ -1,5 +1,15 @@
 // Application messages use English as the fallback; API values and filenames retain their original spelling.
 const uiRussian = Object.assign(Object.create(null), {
+    "Normal recordings and measurement runs appear together. Open another local recording or run folder below without moving its files. Additional folders are remembered until the application closes.": "Здесь собраны обычные записи и измерительные запуски. Ниже можно открыть другую локальную папку записей или запуска без перемещения файлов. Дополнительные папки запоминаются до закрытия приложения.",
+    "Recording folder path": "Путь к папке записей",
+    "Open recording folder": "Открыть папку заезда",
+    "Refresh history": "Обновить историю",
+    "Open analysis": "Открыть анализ",
+    "Analysis unavailable: no valid completed-recording diagnostics. CSV can still be downloaded.": "Анализ недоступен: нет корректной диагностики завершённой записи. CSV можно скачать.",
+    "Opening folder…": "Открываем папку…",
+    "Folder added for this application session. New recordings keep their existing output directory.": "Папка добавлена до закрытия приложения. Место сохранения новых записей не изменено.",
+    "Could not open folder ({reason}). Use an existing absolute local path; wait until recording has finished.": "Не удалось открыть папку ({reason}). Укажи полный путь к существующей локальной папке и дождись завершения записи.",
+    "Could not refresh the recording library.": "Не удалось обновить историю записей.",
     "Language": "Язык",
     "Assetto Corsa Rally / Local telemetry": "Assetto Corsa Rally / Локальная телеметрия",
     "Connecting...": "Подключение…",

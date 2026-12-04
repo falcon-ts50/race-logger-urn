@@ -140,15 +140,15 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
         async ready({app = application(), recording = status(), ids = [], recordings = ids.map(id => descriptor(id))} = {}) {
             await respond(take('/api/application'), app);
             await respond(take('/api/status'), recording);
-            await respond(take('/api/sessions/details'), recordings);
+            await respond(take('/api/library/sessions'), {recordings: recordings.map(recording => ({recording})), warnings: []});
             sockets[0].open();
             sockets[0].message(app);
         },
         async fresh(recording) {
             await advance(200);
             await respond(take('/api/status'), recording);
-            const list = requests.find(request => !request.taken && !request.settled && request.url === '/api/sessions/details');
-            if (list) {list.taken = true; await respond(list, []);}
+            const list = requests.find(request => !request.taken && !request.settled && request.url === '/api/library/sessions');
+            if (list) {list.taken = true; await respond(list, {recordings: [], warnings: []});}
         }};
 }
 
@@ -559,6 +559,65 @@ const analysisData = {
     samples: [[0, 0, 0, 0, 0], [2, 40, 1, 0, 0], [3, 0, 0, 1, 1], [4, 8, 0, 0, 1]],
     trajectory: [[0, 0, 0, null, 0], [2, 0, 12, .4, 0], [3, 10, 30, -.8, 1], [4, 10, 32, 0, 1]]
 };
+
+test('library opens copied UUIDs through their own sources and shows unavailable diagnostics explicitly', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.respond(p.take('/api/analysis/sessions'), []);
+    const refresh = p.click('refreshLibrary');
+    const first = {source: 'source-a', directory: 'C:/First', recording: descriptor('copied'), analysisAvailable: true, diagnosticsAvailable: true};
+    const second = {...first, source: 'source-b', directory: 'C:/Second', analysisAvailable: false, diagnosticsAvailable: false};
+    await p.respond(p.take('/api/library/sessions'), {recordings: [first, second], warnings: ['One directory unavailable']});
+    await refresh;
+    const items = p.el('sessions').children;
+    assert.equal(items.length, 2);
+    assert.equal(items[0].children[0].href, '/api/library/source-a/sessions/copied/export');
+    assert.equal(items[1].children[0].href, '/api/library/source-b/sessions/copied/export');
+    assert.equal(items[1].children[1].disabled, true);
+    assert.equal(items[1].children[3].textContent, 'C:/Second');
+    assert.match(items[1].children[4].textContent, /Analysis unavailable/);
+    assert.match(p.el('libraryWarnings').textContent, /unavailable/);
+    await p.respond(p.take('/api/analysis/sessions'), [{...descriptor('copied'), source: 'source-a', directory: 'C:/First'},
+        {...descriptor('copied'), source: 'source-b', directory: 'C:/Second'}]);
+    await p.respond(p.take('/api/sessions/copied/analysis?source=source-a'), analysisData);
+    const select = p.el('analysisSession');
+    assert.equal(select.children.length, 2);
+    select.value = 'source-b/copied';
+    select.onchange();
+    await p.respond(p.take('/api/sessions/copied/analysis?source=source-b'), analysisData);
+    assert.equal(select.value, 'source-b/copied');
+});
+
+test('folder selection sends only a read-library path and late success cannot reopen shutdown UI', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.respond(p.take('/api/analysis/sessions'), []);
+    p.el('folderPath').value = 'C:/Архив заезда/recordings';
+    const opening = p.el('folderForm').onsubmit({preventDefault() {}});
+    const post = p.take('/api/library/folders', 'POST');
+    assert.deepEqual(JSON.parse(post.body), {path: 'C:/Архив заезда/recordings'});
+    assert.equal(post.headers['X-Race-Logger'], '1');
+    assert.equal(p.el('openFolder').disabled, true);
+    p.sockets[0].message(application({shuttingDown: true}));
+    await p.respond(post, {source: 'archive', directory: 'C:/Архив заезда/recordings'});
+    await opening;
+    assert.equal(p.el('analysisPanel').hidden, true);
+    assert.equal(p.el('openFolder').disabled, true);
+    assert.equal(p.requests.filter(r => r.method === 'POST').length, 1);
+});
+
+test('capture blocks folder selection and a library failure does not mark the recorder offline', async () => {
+    const p = page();
+    await p.ready();
+    assert.equal(p.el('openFolder').disabled, true);
+    await p.el('folderForm').onsubmit({preventDefault() {}});
+    assert.equal(p.requests.filter(r => r.method === 'POST').length, 0);
+    await p.advance(2200);
+    await p.respond(p.take('/api/status'), status());
+    await p.respond(p.take('/api/library/sessions'), {}, 500);
+    assert.equal(p.el('state').textContent, 'RECORDING');
+    assert.match(p.el('libraryNotice').textContent, /Could not refresh/);
+});
 
 test('completed history opens newest once; time controls both charts without bridging a reset', async () => {
     const p = page();

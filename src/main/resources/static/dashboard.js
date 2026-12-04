@@ -11,6 +11,7 @@
     let labelsLoaded = false, labelsPending = false, labelsRevision = 0, labelsController;
     const dirtyLabelFields = new Set();
     let sessionDescriptors = null;
+    let folderPending = false;
     const analysis = createRecordingAnalysis(request);
 
     function currentRefresh(revision) {
@@ -36,6 +37,9 @@
         el('carLabel').disabled = !editLabels;
         el('applyLabels').disabled = !editLabels;
         el('retryLabels').disabled = !available || labelsPending;
+        el('openFolder').disabled = !available || active || folderPending;
+        el('folderPath').disabled = !available || active || folderPending;
+        el('refreshLibrary').disabled = !available || active || folderPending;
     }
 
     function automation(value) {
@@ -97,10 +101,19 @@
     }
 
     async function sessions(revision, signal) {
-        const recordings = await request('/api/sessions/details', 'GET', signal);
+        const catalogue = await request('/api/library/sessions', 'GET', signal);
         if (!currentRefresh(revision)) return;
-        sessionDescriptors = new Map(recordings.map(recording => [recording.id, recording]));
+        const recordings = catalogue.recordings.map(entry => ({...entry.recording,
+            source: entry.source, directory: entry.directory,
+            analysisAvailable: entry.analysisAvailable, diagnosticsAvailable: entry.diagnosticsAvailable}));
+        sessionDescriptors = new Map(recordings.map(recording => [recording.source + '/' + recording.id, recording]));
+        el('libraryWarnings').textContent = catalogue.warnings.join('\n');
         renderSessions();
+    }
+
+    function recordingUrl(id, source) {
+        return (source ? '/api/library/' + encodeURIComponent(source) : '/api')
+            + '/sessions/' + encodeURIComponent(id);
     }
 
     function renderSessions() {
@@ -110,12 +123,13 @@
             const id = recording.id;
             const item = document.createElement('li'), csv = document.createElement('a');
             csv.textContent = recording.fileName;
-            csv.href = '/api/sessions/' + encodeURIComponent(id) + '/export';
+            csv.href = recordingUrl(id, recording.source) + '/export';
             const diagnostics = document.createElement('button');
             diagnostics.type = 'button';
             diagnostics.className = 'download-link';
             diagnostics.textContent = uiText('Diagnostics JSON');
-            diagnostics.onclick = () => downloadSessionDiagnostics(id, recording.diagnosticsFileName);
+            diagnostics.disabled = recording.diagnosticsAvailable === false;
+            diagnostics.onclick = () => downloadSessionDiagnostics(id, recording.diagnosticsFileName, recording.source);
             const metadata = document.createElement('span');
             metadata.className = 'session-meta';
             metadata.textContent = recording.legacy ? uiText('Legacy recording')
@@ -124,6 +138,25 @@
                     car: recording.metadata?.car || uiText('Unknown car')
                 });
             item.append(csv, diagnostics, metadata);
+            const directory = document.createElement('span');
+            directory.className = 'session-meta';
+            directory.textContent = recording.directory || '';
+            item.append(directory);
+            if (recording.analysisAvailable) {
+                const review = document.createElement('button');
+                review.type = 'button';
+                review.textContent = uiText('Open analysis');
+                review.onclick = () => {
+                    if (pageAvailable && exitPhase === 'none' && ['IDLE', 'COMPLETED', 'FAILED'].includes(state))
+                        analysis.refreshHistory(recording.source + '/' + id);
+                };
+                item.append(review);
+            } else if (recording.analysisAvailable === false) {
+                const reason = document.createElement('span');
+                reason.className = 'session-meta';
+                reason.textContent = uiText('Analysis unavailable: no valid completed-recording diagnostics. CSV can still be downloaded.');
+                item.append(reason);
+            }
             el('sessions').append(item);
         }
         if (!sessionDescriptors.size) el('sessions').textContent = uiText('No saved recordings');
@@ -232,7 +265,10 @@
             renderRecording(data);
             if (Date.now() - sessionRefresh > 2000) {
                 sessionRefresh = Date.now();
-                await sessions(revision, refreshController.signal);
+                try { await sessions(revision, refreshController.signal); }
+                catch (error) {
+                    if (currentRefresh(revision)) uiSetText(el('libraryNotice'), 'Could not refresh the recording library.');
+                }
             }
         } catch (error) {
             if (!currentRefresh(revision)) return;
@@ -437,11 +473,11 @@
         return plain ? (plain[1] === undefined ? plain[2].trim() : plain[1].replace(/\\(.)/g, '$1')) || fallback : fallback;
     }
 
-    async function downloadSessionDiagnostics(id, filename = sessionDescriptors?.get(id)?.diagnosticsFileName) {
+    async function downloadSessionDiagnostics(id, filename, source) {
         if (!pageAvailable || exitPhase !== 'none') return;
         uiSetText(el('downloadsNotice'), '');
         try {
-            const result = await response('/api/sessions/' + encodeURIComponent(id) + '/diagnostics');
+            const result = await response(recordingUrl(id, source) + '/diagnostics');
             const blob = await result.blob();
             if (pageAvailable && exitPhase === 'none') downloadBlob(blob, responseFilename(result, filename || 'recording-diagnostics.json'));
         } catch (error) {
@@ -462,6 +498,29 @@
     el('stop').onclick = () => manual('stop');
     el('toggleAuto').onclick = () => mutate('/api/recording/auto/' + !autoEnabled, automation);
     el('exit').onclick = exitApplication;
+    el('folderForm').onsubmit = async event => {
+        event.preventDefault();
+        if (el('openFolder').disabled) return;
+        folderPending = true;
+        buttons();
+        uiSetText(el('libraryNotice'), 'Opening folder…');
+        try {
+            await request('/api/library/folders', 'POST', undefined, {path: el('folderPath').value});
+            if (!pageAvailable || exitPhase !== 'none') return;
+            uiSetText(el('libraryNotice'), 'Folder added for this application session. New recordings keep their existing output directory.');
+            await sessions(commandRevision);
+            analysis.refreshHistory();
+        } catch (error) {
+            if (pageAvailable && exitPhase === 'none') uiSetText(el('libraryNotice'),
+                'Could not open folder ({reason}). Use an existing absolute local path; wait until recording has finished.',
+                () => ({reason: uiText(error.message)}));
+        } finally { folderPending = false; buttons(); }
+    };
+    el('refreshLibrary').onclick = async () => {
+        if (el('refreshLibrary').disabled) return;
+        try { await sessions(commandRevision); analysis.refreshHistory(); }
+        catch (error) { uiSetText(el('libraryNotice'), 'Could not refresh the recording library.'); }
+    };
     el('recordingNames').ontoggle = () => { if (el('recordingNames').open) loadLabels(); };
     el('retryLabels').onclick = loadLabels;
     el('labelsForm').onsubmit = event => { event.preventDefault(); return saveLabels(); };

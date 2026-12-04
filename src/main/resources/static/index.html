@@ -90,6 +90,14 @@ body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([h
 <div class="metric"><span data-ui>Est. gaps</span><strong id="gaps">0</strong></div><div class="metric"><span data-ui>Unstable reads</span><strong id="unstable">0</strong></div><div class="metric"><span data-ui>ID resets</span><strong id="resets">0</strong></div><div class="metric"><span data-ui>Polling (Hz)</span><strong id="pollRate">—</strong></div><div class="metric"><span data-ui>Estimated source loss (%)</span><strong id="loss">—</strong></div>
 <div class="metric"><span data-ui>Queue drops</span><strong id="drops">0</strong></div><div class="metric"><span data-ui>Queue peak / capacity</span><strong id="queuePeak">—</strong></div><div class="metric"><span data-ui>Sample p50 (ms)</span><strong id="interval">—</strong></div><div class="metric"><span data-ui>Wait p95 (ms)</span><strong id="wait">—</strong></div><div class="metric"><span data-ui>Read mean (µs)</span><strong id="readTime">—</strong></div><div class="metric"><span data-ui>Write mean (µs)</span><strong id="writeTime">—</strong></div>
 </div><p class="muted" data-ui>Source loss assumes sequential packet IDs; resets are counted separately. Percentiles use 0.1 ms bins. CSV counts are buffered until recording stops.</p><button id="downloadDiagnostics" disabled data-ui>Download latest diagnostics JSON</button></details>
-<section class="panel"><h2 data-ui>Saved recordings</h2><p class="muted" data-ui>CSV and diagnostics stay on this computer. Older recordings may not have a diagnostics file. Failed or interrupted recordings may be incomplete.</p><p id="downloadsNotice" role="status"></p><ul id="sessions"></ul></section>
+<section class="panel"><h2 data-ui>Saved recordings</h2>
+<p class="muted" data-ui>CSV and diagnostics stay on this computer. Older recordings may not have a diagnostics file. Failed or interrupted recordings may be incomplete.</p>
+<p class="muted" data-ui>Normal recordings and measurement runs appear together. Open another local recording or run folder below without moving its files. Additional folders are remembered until the application closes.</p>
+<form id="folderForm"><label for="folderPath" data-ui>Recording folder path</label>
+<input id="folderPath" type="text" autocomplete="off" spellcheck="false" required>
+<button id="openFolder" type="submit" data-ui>Open recording folder</button>
+<button id="refreshLibrary" type="button" data-ui>Refresh history</button></form>
+<p id="libraryNotice" role="status"></p><p id="libraryWarnings" role="status" style="white-space:pre-wrap"></p>
+<p id="downloadsNotice" role="status"></p><ul id="sessions"></ul></section>
 </body>
 </html>
