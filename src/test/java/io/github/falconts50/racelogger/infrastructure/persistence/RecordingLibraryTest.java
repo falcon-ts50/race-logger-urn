@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
@@ -26,7 +27,7 @@ class RecordingLibraryTest {
         Files.writeString(standard.resolve(id + ".csv"), "standard");
         Files.writeString(evo.resolve(id + ".csv"), "evo");
         Files.writeString(run.resolve(id + ".csv"), "measurement");
-        var contents = java.util.Map.of(standard, "standard", evo, "evo", run, "measurement");
+        var contents = Map.of(standard.toRealPath(), "standard", evo.toRealPath(), "evo", run.toRealPath(), "measurement");
         // Configured output is already one of the discovered sources; no duplicate row.
         var library = library(run);
         var entries = library.history().recordings();
@@ -36,7 +37,7 @@ class RecordingLibraryTest {
         for (var entry : entries) {
             var source = library.resolve(entry.source());
             assertThat(Files.readString(source.recordings().path(id)))
-                    .isEqualTo(contents.get(source.directory()));
+                    .isEqualTo(contents.get(source.directory().toRealPath()));
         }
         assertThat(Files.exists(standard.resolve(".sessions"))).isFalse();
         assertThat(Files.exists(run.resolve(".sessions"))).isFalse();
