@@ -4,6 +4,8 @@ Race Logger records Assetto Corsa Rally telemetry on Windows x64 and saves it as
 
 [English](#quick-start-windows-x64) · [Русский](#быстрый-старт-windows-x64)
 
+[![Race Logger session analysis: trajectory, tyres, pedals, speed, G-force and body slip](docs/images/session-analysis.png)](docs/images/session-analysis.png)
+
 ## Quick start (Windows x64)
 
 1. Open [GitHub Releases](https://github.com/falcon-ts50/race-logger-urn/releases). Under **Assets**, download the ZIP with `Windows-x64` in its name (not **Source code**).
