@@ -31,7 +31,7 @@ class ServerSmokeTest {
             var ui = client.send(HttpRequest.newBuilder(URI.create(base + "/")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(ui.statusCode()).isEqualTo(200);
-            assertThat(ui.body()).contains("Race Logger", "Automatic recording");
+            assertThat(ui.body()).contains("<title>race-logger-urn | AC Rally</title>", "Automatic recording");
             assertThat(ui.headers().firstValue("X-Frame-Options")).contains("DENY");
             var script = client.send(HttpRequest.newBuilder(URI.create(base + "/dashboard.js")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());

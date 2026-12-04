@@ -1,13 +1,23 @@
 // Offline Rally trajectory in world metres. The route never rotates with the car.
 function createLoadMap() {
     'use strict';
-    const neutral = [22, 132, 85], throttle = [201, 77, 63], braking = [43, 99, 166];
+    let palette, neutral, throttle, braking;
     const maxBandPixels = 15, slipThresholdDegrees = 8, carLength = 4.5, carWidth = 2;
     let overview = indexTrack([]), local = overview, lastDetail = null;
     let camera = null, navigator = null, overviewCache = null, cursorTime = 0, pass = null;
 
+    function setPalette(colors) {
+        palette = colors;
+        // The three load endpoints use six-digit sRGB hex in the CSS, just like the legend.
+        const channels = hex => [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16));
+        neutral = channels(colors['load-neutral']);
+        throttle = channels(colors['load-accel']);
+        braking = channels(colors['load-decel']);
+        overviewCache = null;
+    }
+
     function loadColor(longitudinal) {
-        if (!Number.isFinite(longitudinal)) return '#99a69f';
+        if (!Number.isFinite(longitudinal)) return palette['chart-route'];
         const target = longitudinal >= 0 ? throttle : braking;
         const blend = Math.max(0, Math.min(1, (Math.abs(longitudinal) - .025) / (.55 - .025)));
         return 'rgb(' + neutral.map((v, i) => Math.round(v + (target[i] - v) * blend)).join(',') + ')';
@@ -245,7 +255,7 @@ function createLoadMap() {
 
     function drawGrid(ctx, v, spacing) {
         const step = spacing * v.scale, origin = project(v, {x: 0, z: 0});
-        ctx.fillStyle = '#bdcdbf';
+        ctx.fillStyle = palette['chart-grid'];
         for (let x = (origin.x % step + step) % step; x < v.width; x += step) {
             for (let y = (origin.y % step + step) % step; y < v.height; y += step) ctx.fillRect(x - .8, y - .8, 1.6, 1.6);
         }
@@ -278,10 +288,10 @@ function createLoadMap() {
             previous = i;
         }
         ctx.lineWidth = 1.8;
-        ctx.strokeStyle = '#f1f4f0';
+        ctx.strokeStyle = palette['plot-bg'];
         ctx.stroke();
         ctx.lineWidth = .9;
-        ctx.strokeStyle = '#233c32';
+        ctx.strokeStyle = palette['chart-axis'];
         ctx.stroke();
         previous = -2;
         for (const {pa, pb, i, hatched} of strokes) {
@@ -290,7 +300,7 @@ function createLoadMap() {
             const dx = pb.x - pa.x, dy = pb.y - pa.y, length = Math.hypot(dx, dy);
             const sx = (-4 * dy + 2 * dx) / length, sy = (4 * dx + 2 * dy) / length;
             ctx.lineWidth = 1.25;
-            ctx.strokeStyle = '#ac6413';
+            ctx.strokeStyle = palette.amber;
             // Skip any off-canvas length on either end of a long retained segment.
             const along = ((width / 2 - pa.x) * dx + (height / 2 - pa.y) * dy) / length;
             const range = Math.hypot(width, height) / 2 + 8;
@@ -303,7 +313,7 @@ function createLoadMap() {
             previous = i;
         }
         const bar = width / 5, y = height - 12;
-        ctx.strokeStyle = ctx.fillStyle = '#485e53';
+        ctx.strokeStyle = ctx.fillStyle = palette.muted;
         ctx.lineWidth = 1.25;
         ctx.beginPath();
         ctx.moveTo(12, y - 4);
@@ -319,7 +329,7 @@ function createLoadMap() {
 
     function drawCar(ctx, x, y, scale, axis) {
         if (!axis) {
-            ctx.fillStyle = '#233c32';
+            ctx.fillStyle = palette['chart-axis'];
             ctx.beginPath();
             ctx.arc(x, y, 3.5, 0, 2 * Math.PI);
             ctx.fill();
@@ -333,18 +343,18 @@ function createLoadMap() {
         const edge = .115;
         ctx.beginPath();
         ctx.roundRect(-carWidth / 2, -carLength / 2, carWidth, carLength, [.48, .48, .29, .29]);
-        ctx.fillStyle = '#233c32';
+        ctx.fillStyle = palette['chart-axis'];
         ctx.fill();
         ctx.beginPath();
         ctx.roundRect(-carWidth / 2 + edge, -carLength / 2 + edge, carWidth - 2 * edge, carLength - 2 * edge, [.37, .37, .18, .18]);
-        ctx.fillStyle = '#fcfcf9';
+        ctx.fillStyle = palette.surface;
         ctx.fill();
-        ctx.fillStyle = '#186248';
+        ctx.fillStyle = palette.accent;
         polygon(ctx, [{x: -.79,y: -.91}, {x: -.62,y: -1.18}, {x: .62,y: -1.18}, {x: .79,y: -.91},
             {x: .65,y: -.49}, {x: -.65,y: -.49}]);
-        ctx.fillStyle = '#53685d';
+        ctx.fillStyle = palette.muted;
         polygon(ctx, [{x: -.64,y: .85}, {x: .64,y: .85}, {x: .73,y: 1.36}, {x: -.73,y: 1.36}]);
-        ctx.fillStyle = '#233c32';
+        ctx.fillStyle = palette['chart-axis'];
         polygon(ctx, [{x: 0,y: -1.99}, {x: -.27,y: -1.59}, {x: .27,y: -1.59}]);
         ctx.restore();
     }
@@ -371,8 +381,8 @@ function createLoadMap() {
         const pos = project(v, p);
         ctx.beginPath();
         ctx.arc(pos.x, pos.y, 2.8, 0, 2 * Math.PI);
-        ctx.fillStyle = '#fcfcf9';
-        ctx.strokeStyle = '#53685d';
+        ctx.fillStyle = palette.surface;
+        ctx.strokeStyle = palette.muted;
         ctx.lineWidth = 1.4;
         ctx.fill();
         ctx.stroke();
@@ -381,7 +391,7 @@ function createLoadMap() {
         const textWidth = ctx.measureText(label).width;
         ctx.textAlign = 'left';
         const x = pos.x + 8 + textWidth <= v.width ? pos.x + 7 : pos.x - 7 - textWidth;
-        ctx.fillStyle = '#53685d';
+        ctx.fillStyle = palette.muted;
         ctx.fillText(label, Math.max(1, x), Math.max(13, Math.min(v.height - 3, pos.y + (above ? -5 : 13))));
     }
 
@@ -393,7 +403,7 @@ function createLoadMap() {
             if (!i || points[i].segment !== points[i - 1].segment) ctx.moveTo(pos.x, pos.y);
             else ctx.lineTo(pos.x, pos.y);
         }
-        ctx.strokeStyle = '#75897e';
+        ctx.strokeStyle = palette['chart-route'];
         ctx.lineWidth = 1.8;
         ctx.stroke();
         endpoint(ctx, v, points[0], labels.start, false);
@@ -423,12 +433,12 @@ function createLoadMap() {
         } else drawOverviewBase(ctx, navigator, labels);
         if (!p) return;
         const {x, y} = project(navigator, p), w = scale * widthMetres, h = w * aspect;
-        ctx.fillStyle = 'rgba(39,116,82,.22)';
+        ctx.fillStyle = palette['chart-window'];
         ctx.fillRect(x - w / 2, y - h / 2, w, h);
         ctx.lineWidth = 1.4;
-        ctx.strokeStyle = '#186248';
+        ctx.strokeStyle = palette.accent;
         ctx.strokeRect(x - w / 2, y - h / 2, w, h);
-        ctx.fillStyle = '#186248';
+        ctx.fillStyle = palette.accent;
         ctx.beginPath();
         ctx.arc(x, y, 2.1, 0, 2 * Math.PI);
         ctx.fill();
@@ -440,9 +450,9 @@ function createLoadMap() {
         const tagX = Math.max(1, Math.min(width - tagWidth - 1, right ? x + w / 2 + 14 : x - w / 2 - 14 - tagWidth));
         const tagY = Math.max(1, Math.min(height - 19, y < height / 2 ? y + 8 : y - 26));
         line(ctx, {x: x + (right ? 1 : -1) * w / 2, y}, {x: right ? tagX : tagX + tagWidth, y: tagY + 8});
-        ctx.fillStyle = '#fcfcf9';
+        ctx.fillStyle = palette.surface;
         ctx.fillRect(tagX, tagY, tagWidth, 17);
-        ctx.fillStyle = '#186248';
+        ctx.fillStyle = palette.accent;
         ctx.fillText(text, tagX + 5, tagY + 12);
     }
 
@@ -486,7 +496,7 @@ function createLoadMap() {
         const {width, height, ctx} = surface;
         const cx = width / 2, cy = height / 2;
         const radius = Math.max(1, Math.min(cx - 16, cy - 15));
-        ctx.strokeStyle = '#a5b6aa';
+        ctx.strokeStyle = palette['chart-grid'];
         ctx.lineWidth = 1;
         for (const fraction of [.5, 1]) {
             ctx.beginPath();
@@ -496,7 +506,7 @@ function createLoadMap() {
         line(ctx, {x: cx - radius, y: cy}, {x: cx + radius, y: cy});
         line(ctx, {x: cx, y: cy - radius}, {x: cx, y: cy + radius});
         if (labels) {
-            ctx.fillStyle = '#475e52';
+            ctx.fillStyle = palette.muted;
             ctx.textAlign = 'center';
             ctx.font = '10px system-ui, sans-serif';
             ctx.fillText(labels.front, cx, cy - radius - 3);
@@ -520,5 +530,5 @@ function createLoadMap() {
         ctx.fill();
     }
 
-    return {setRows, render, visiblePass: () => pass, pick, distanceAtTime, timeAtDistance, totalDistance, rose};
+    return {setRows, setPalette, render, visiblePass: () => pass, pick, distanceAtTime, timeAtDistance, totalDistance, rose};
 }

@@ -25,7 +25,7 @@ public final class BrowserLauncher {
 
         // The bound port can differ from server.port when the OS chooses it.
         URI url = URI.create("http://127.0.0.1:" + server.getPort() + "/");
-        log.info("Race Logger UI: {}", url);
+        log.info("race-logger-urn UI: {}", url);
         if (!settings.openBrowser()) return;
         Thread.ofPlatform().daemon().name("browser-launcher").start(() -> {
             try {

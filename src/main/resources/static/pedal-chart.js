@@ -77,13 +77,13 @@ function createPedalChart(callbacks) {
         return span > 0 ? (seconds - range.fromSeconds) / span : .5;
     }
 
-    function draw(range, rows, local) {
+    function draw(range, rows, local, palette) {
         const {width, height} = canvas.getBoundingClientRect();
         const locale = uiLocale();
         if (previous && previous.rows === rows && previous.from === range?.fromSeconds && previous.to === range?.toSeconds
                 && previous.width === width && previous.height === height && previous.locale === locale && previous.local === local
-                && previous.scale === window.devicePixelRatio) return;
-        previous = {rows, from: range?.fromSeconds, to: range?.toSeconds, width, height, locale, local, scale: window.devicePixelRatio};
+                && previous.scale === window.devicePixelRatio && previous.palette === palette) return;
+        previous = {rows, from: range?.fromSeconds, to: range?.toSeconds, width, height, locale, local, palette, scale: window.devicePixelRatio};
         const chart = surface('signalsPlot');
         if (!range || !chart) return;
         const {ctx} = chart;
@@ -93,8 +93,8 @@ function createPedalChart(callbacks) {
         const {fromSeconds: from, toSeconds: to} = range;
 
         ctx.font = '11px system-ui, sans-serif';
-        ctx.fillStyle = '#485e53';
-        ctx.strokeStyle = '#cbd5cc';
+        ctx.fillStyle = palette.muted;
+        ctx.strokeStyle = palette['chart-grid'];
         ctx.lineWidth = 1;
         ctx.textAlign = 'right';
         for (const level of [0, .5, 1]) {
@@ -112,7 +112,7 @@ function createPedalChart(callbacks) {
             ctx.fillText(clock(t, local), x(t), height - 3);
         }
         const first = bracket(rows, from, 4), last = bracket(rows, to, 4);
-        for (const [column, color] of [[2, '#168455'], [3, '#bb4738']]) {
+        for (const [column, color] of [[2, palette.gas], [3, palette.brake]]) {
             ctx.beginPath();
             ctx.strokeStyle = color;
             ctx.lineWidth = 1.6;
@@ -134,15 +134,17 @@ function createPedalChart(callbacks) {
         }
     }
 
-    function update(data, time, pass) {
+    function update(data, time, pass, palette, loadDetails) {
         const local = data.trajectory.length > 0;
         axis = drag?.range ?? (local ? pass : {fromSeconds: 0, toSeconds: data.durationSeconds});
-        if (url && axis) requestWindow(axis, data.durationSeconds);
-        else cancelPending();
+        if (loadDetails) {
+            if (url && axis) requestWindow(axis, data.durationSeconds);
+            else cancelPending();
+        }
         overviewWithNative ??= withNative(data.samples);
         const samples = covers(native, axis) ? native.samples : covers(cache, axis) ? cache.samples : overviewWithNative;
         const primary = bracket(samples, time, 4);
-        draw(axis, samples, local);
+        draw(axis, samples, local, palette);
         const status = !axis ? 'No position at this time.' : covers(failure, axis) ? 'Showing overview samples.' : '';
         notice.hidden = !status;
         if (status) uiSetText(notice, status);

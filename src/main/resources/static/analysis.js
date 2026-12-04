@@ -7,7 +7,7 @@ function createRecordingAnalysis(request) {
     const pedals = createPedalChart({request, seek, clock, surface, bracket, valueAt});
     let observed = null, indexRequest = null, recordingRequest = null;
     let retryAfterConflict = 0, conflictRetried = false;
-    let data = null, time = 0, resizeObserver = null;
+    let data = null, time = 0, resizeObserver = null, palette = null;
     let entries = new Map();
     let activeKey = null, loadingKey = null;
     const savedTimes = new Map();
@@ -61,12 +61,20 @@ function createRecordingAnalysis(request) {
         return {ctx, width, height};
     }
 
+    // Canvas cannot resolve CSS variables. Take one snapshot per effective theme, only during analysis.
+    function chartPalette() {
+        const styles = getComputedStyle(document.documentElement);
+        const names = ['surface', 'muted', 'accent', 'amber', 'plot-bg', 'chart-grid', 'chart-axis',
+            'chart-window', 'chart-route', 'chart-speed', 'load-neutral', 'load-accel', 'load-decel', 'gas', 'brake'];
+        return Object.fromEntries(names.map(name => [name, styles.getPropertyValue('--' + name).trim()]));
+    }
+
     function drawSpeed() {
         const chart = surface('speedPlot');
         if (!chart || !data.samples.length) return;
         const {ctx, width, height} = chart;
         const max = Math.max(1, data.samples.reduce((peak, row) => Math.max(peak, row[1]), 0));
-        ctx.strokeStyle = '#477688';
+        ctx.strokeStyle = palette['chart-speed'];
         ctx.lineWidth = 1.3;
         ctx.beginPath();
         let segment = null;
@@ -149,11 +157,12 @@ function createRecordingAnalysis(request) {
             wheel.setAttribute('data-assessment', assessment);
             // The display angle visualises input travel; road-wheel degrees are unavailable.
             if (index < 2) wheel.style.transform = Number.isFinite(steer) ? 'rotate(' + (steer * 28) + 'deg)' : '';
-            let heat = '#c4cbc6';
             if (Number.isFinite(kelvin)) {
-                heat = 'hsl(' + (210 - 188 * inRange(kelvin, temperatureRange)) + ' 68% 63%)';
+                const hue = 210 - 188 * inRange(kelvin, temperatureRange);
+                wheel.style.setProperty('--heat', 'hsl(' + hue + ' 68% var(--tyre-lightness))');
+            } else {
+                wheel.style.removeProperty('--heat');
             }
-            wheel.style.setProperty('--heat', heat);
         });
     }
 
@@ -228,7 +237,7 @@ function createRecordingAnalysis(request) {
         return route;
     }
 
-    function seek(seconds = time) {
+    function seek(seconds = time, loadDetails = true) {
         if (!data) return;
         time = Math.max(startTime, Math.min(data.durationSeconds, seconds));
         slider.value = String(time);
@@ -236,9 +245,9 @@ function createRecordingAnalysis(request) {
         slider.setAttribute('aria-valuetext', clock(time, true));
 
         // Physics can have wheel observations even when the graphics page has no usable positions.
-        requestDetail();
+        if (loadDetails) requestDetail();
         const route = updateMap();
-        pedals.update(data, time, route ? map.visiblePass() : null);
+        pedals.update(data, time, route ? map.visiblePass() : null, palette, loadDetails);
         const primary = bracket(data.samples, time, 4);
         const instruments = bracket(data.instruments || [], time, 1);
         el('analysisSpeed').textContent = uiNumber(valueAt(primary, 1), 1);
@@ -259,12 +268,21 @@ function createRecordingAnalysis(request) {
         speedMarker.hidden = !data.samples.length;
     }
 
-    function render() {
+    function render(loadDetails = true) {
         if (!data) return;
+        if (!palette) {
+            palette = chartPalette();
+            map.setPalette(palette);
+        }
         el('analysisDuration').textContent = clock(data.durationSeconds, true);
         drawSpeed();
-        seek(time);
+        seek(time, loadDetails);
     }
+
+    window.addEventListener('race-theme-change', () => {
+        palette = null;
+        render(false);
+    });
 
     function clearPlots() {
         if (data && activeKey !== null) savedTimes.set(activeKey, time);
@@ -377,7 +395,7 @@ function createRecordingAnalysis(request) {
             el('analysisContent').hidden = false;
             history.verified(id, result);
             render();
-            resizeObserver = new ResizeObserver(render);
+            resizeObserver = new ResizeObserver(() => render());
             resizeObserver.observe(el('signalsPlot'));
             resizeObserver.observe(el('trajectoryPlot'));
             resizeObserver.observe(el('trajectoryOverview'));
