@@ -59,12 +59,14 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force target/package | Out-Null
-          Copy-Item target/race-logger-0.1.0-SNAPSHOT.jar target/package/
+          $appVersion = ([xml](Get-Content pom.xml -Raw)).project.version
+          $jarName = "race-logger-$appVersion.jar"
+          Copy-Item "target/$jarName" target/package/
           $packageArgs = @(
             '--type', 'app-image', '--name', 'RaceLogger', '--input', 'target/package',
             '--icon', 'src/main/resources/static/favicon.ico',
             '--description', 'race-logger-urn | Rally telemetry',
-            '--main-jar', 'race-logger-0.1.0-SNAPSHOT.jar',
+            '--main-jar', $jarName, '--app-version', $appVersion,
             '--main-class', 'org.springframework.boot.loader.launch.JarLauncher',
             '--java-options', '--enable-native-access=ALL-UNNAMED',
             '--java-options', '-Drace-logger.open-browser=true',
