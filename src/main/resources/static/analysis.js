@@ -85,13 +85,18 @@ function createRecordingAnalysis(request) {
         return Number.isFinite(a) && Number.isFinite(b) ? a + weight * (b - a) : null;
     }
 
-    function bracket(rows, seconds, segmentColumn) {
+    function atOrAfter(rows, seconds) {
         let low = 0, high = rows.length;
         while (low < high) {
             const mid = low + Math.floor((high - low) / 2);
             if (rows[mid][0] < seconds) low = mid + 1;
             else high = mid;
         }
+        return low;
+    }
+
+    function bracket(rows, seconds, segmentColumn) {
+        const low = atOrAfter(rows, seconds);
         const before = rows[low - 1], after = rows[low];
         if (after && after[0] === seconds) return {before: after, after, weight: 0};
         if (!before || !after || before[segmentColumn] !== after[segmentColumn]) return null;
@@ -105,7 +110,24 @@ function createRecordingAnalysis(request) {
         return mix(before[column]?.[wheel], after[column]?.[wheel], weight);
     }
 
+    // Use one native physics observation for all four wheels. Flags describe that sample alone.
+    function wheelSample() {
+        if (!detailWindow || time < detailWindow.fromSeconds || time >= detailWindow.toSeconds) return null;
+        const rows = detailWindow.wheels;
+        if (!rows?.length) return null;
+        const low = atOrAfter(rows, time);
+        const before = rows[low - 1], after = rows[low];
+        if (after && after[0] === time) return after;
+        if (before && after && after[0] - before[0] > .060001) return null;
+        const nearest = !before || (after && after[0] - time < time - before[0]) ? after : before;
+        return nearest && Math.abs(nearest[0] - time) <= .03 ? nearest : null;
+    }
+
+    const assessmentLabels = {candidate: 'Possible lock-up', clear: 'No lock-up signs',
+        unassessed: 'Unassessed', missing: 'No wheel data'};
+
     function updateTyres(instruments, steer) {
+        const sample = wheelSample();
         el('analysisSteer').textContent = Number.isFinite(steer)
             ? (steer > 0 ? '+' : '') + uiNumber(steer * 100, 0) + '%' : '—';
         corners.forEach((corner, index) => {
@@ -117,6 +139,14 @@ function createRecordingAnalysis(request) {
             if (!bar.hidden) bar.style.setProperty('--fill', Math.round(100 * inRange(pressure, pressureRange)) + '%');
             el('temp-' + corner).textContent = Number.isFinite(kelvin) ? uiNumber(kelvin - 273.15, 1) : '—';
             const wheel = el('wheel-' + corner);
+            const rpm = sample?.[1]?.[index], candidate = sample?.[2]?.[index];
+            let assessment = Number.isFinite(rpm) ? 'unassessed' : 'missing';
+            if (Number.isFinite(rpm) && typeof candidate === 'boolean') assessment = candidate ? 'candidate' : 'clear';
+            el('rpm-' + corner).textContent = Number.isFinite(rpm) ? uiNumber(Math.round(rpm) || 0, 0) : '—';
+            const lock = el('lock-' + corner);
+            uiSetText(lock, assessmentLabels[assessment]);
+            lock.setAttribute('data-assessment', assessment);
+            wheel.setAttribute('data-assessment', assessment);
             // The display angle visualises input travel; road-wheel degrees are unavailable.
             if (index < 2) wheel.style.transform = Number.isFinite(steer) ? 'rotate(' + (steer * 28) + 'deg)' : '';
             let heat = '#c4cbc6';
@@ -143,7 +173,9 @@ function createRecordingAnalysis(request) {
     function requestDetail() {
         const block = Math.floor(time / 10);
         const cached = detailWindow && time >= detailWindow.fromSeconds && time < detailWindow.toSeconds;
-        if (!detailUrl || cached || time < data.trajectory[0][0] || time > data.trajectory.at(-1)[0]) {
+        const inSeries = rows => rows?.length && time >= rows[0][0] && time <= rows.at(-1)[0];
+        if (!detailUrl || cached || (loadingKey && loadingKey !== activeKey) ||
+                (!inSeries(data.trajectory) && !inSeries(data.instruments))) {
             cancelDetail();
             el('detailFallback').hidden = true;
             return;
@@ -193,8 +225,6 @@ function createRecordingAnalysis(request) {
         el('distanceForward').disabled = !Number.isFinite(distance) || distance >= total;
         el('trajectoryNotice').hidden = Boolean(route);
         if (!route) uiSetText(el('trajectoryNotice'), 'No position at this time.');
-        // An overview bucket containing several cuts can omit an entire short measured segment.
-        requestDetail();
         return route;
     }
 
@@ -205,6 +235,8 @@ function createRecordingAnalysis(request) {
         el('analysisClock').textContent = clock(time, true);
         slider.setAttribute('aria-valuetext', clock(time, true));
 
+        // Physics can have wheel observations even when the graphics page has no usable positions.
+        requestDetail();
         const route = updateMap();
         pedals.update(data, time, route ? map.visiblePass() : null);
         const primary = bracket(data.samples, time, 4);
@@ -294,6 +326,7 @@ function createRecordingAnalysis(request) {
             history.select(activeKey, null);
             el('analysisRetry').hidden = true;
             uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
+            requestDetail();
             return;
         }
         cancelDetail();
@@ -318,12 +351,11 @@ function createRecordingAnalysis(request) {
             el('mapWidthControls').hidden = !hasPositions;
             el('mapClock').hidden = !hasPositions;
             distanceSlider.max = String(map.totalDistance() || 0);
-            if (Number.isFinite(data.trajectory[0]?.[12])) {
-                const sourceQuery = selected.source ? 'source=' + encodeURIComponent(selected.source) + '&' : '';
-                detailUrl = analysisUrl + '/trajectory?' + sourceQuery;
-                pedals.reset(analysisUrl + '/pedals?' + sourceQuery);
-            }
             const instruments = data.instruments || [];
+            const sourceQuery = selected.source ? 'source=' + encodeURIComponent(selected.source) + '&' : '';
+            const detailedPath = Number.isFinite(data.trajectory[0]?.[12]);
+            if (detailedPath || instruments.length) detailUrl = analysisUrl + '/trajectory?' + sourceQuery;
+            if (detailedPath) pedals.reset(analysisUrl + '/pedals?' + sourceQuery);
             startTime = data.samples[0]?.[0] ?? data.trajectory[0]?.[0] ?? instruments[0]?.[0] ?? 0;
             // Capture streams open a few milliseconds apart. Start where they overlap when possible.
             const firstCommon = Math.max(startTime, data.trajectory[0]?.[0] ?? startTime, instruments[0]?.[0] ?? startTime);
@@ -336,7 +368,7 @@ function createRecordingAnalysis(request) {
             pressureRange = wheelRange(instruments, 5);
             temperatureRange = wheelRange(instruments, 6);
             uiSetText(el('tyreHelp'), instruments.length
-                ? 'Tyre colour shows temperature. Blue bars show pressure. Both use this run’s range. Units and wheel order are provisional.'
+                ? 'Colour shows temperature and blue bars show pressure within this run. An amber outline marks possible lock-up under straight braking. Units and wheel order are provisional.'
                 : 'Tyre pressure and temperature are unavailable for this recording.');
             uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
             el('trajectoryNotice').hidden = data.trajectory.length > 0;

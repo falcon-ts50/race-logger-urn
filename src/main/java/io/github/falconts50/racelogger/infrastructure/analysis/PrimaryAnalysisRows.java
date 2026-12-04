@@ -29,16 +29,25 @@ final class PrimaryAnalysisRows {
     private record Checkpoint(long offset, double[] previous) {}
 
     record Index(double duration, long count, List<double[]> overview, List<Checkpoint> checkpoints) {
+        private Checkpoint checkpointBefore(double time) {
+            var start = checkpoints.getFirst();
+            for (var candidate : checkpoints) {
+                if (candidate.previous() != null && candidate.previous()[0] >= time) break;
+                start = candidate;
+            }
+            return start;
+        }
+
+        Controls controls(Path path, double from, BooleanSupplier cancelled) throws IOException {
+            return new Controls(path, checkpointBefore(from), duration, cancelled);
+        }
+
         PedalWindow pedals(Path path, double from, double to, BooleanSupplier cancelled) throws IOException {
             if (count == 0) return new PedalWindow(from, to, List.of(), false);
             if (count > NATIVE_LIMIT && from <= overview.getFirst()[0] && to >= duration) {
                 return new PedalWindow(from, to, overview, true);
             }
-            var start = checkpoints.getFirst();
-            for (var candidate : checkpoints) {
-                if (candidate.previous() != null && candidate.previous()[0] >= from) break;
-                start = candidate;
-            }
+            var start = checkpointBefore(from);
 
             var points = new ArrayList<double[]>();
             Buckets buckets = null;
@@ -73,6 +82,46 @@ final class PrimaryAnalysisRows {
             checkCancelled(cancelled);
             return new PedalWindow(from, to, points, buckets != null);
         }
+    }
+
+    /** Forward-only join against native primary rows on the recording clock, retaining two neighbours. */
+    static final class Controls implements AutoCloseable {
+        private static final double MAX_AGE_SECONDS = 0.010;
+        private static final double TIME_EPSILON = 1e-12; // Smaller than one recorded nanosecond.
+        private final RecordingCsv csv;
+        private final double duration;
+        private final BooleanSupplier cancelled;
+        private double[] before, after;
+        private boolean exhausted;
+
+        private Controls(Path path, Checkpoint checkpoint, double duration, BooleanSupplier cancelled) throws IOException {
+            this.csv = new RecordingCsv(path, checkpoint.offset());
+            this.duration = duration;
+            this.cancelled = cancelled;
+            this.before = checkpoint.previous();
+        }
+
+        double[] nearest(double time) throws IOException {
+            checkCancelled(cancelled);
+            int rows = 0;
+            while (!exhausted && (after == null || after[0] < time)) {
+                if (after != null) before = after;
+                String line = csv.readLine();
+                if (line == null) {
+                    exhausted = true;
+                    after = null;
+                } else {
+                    after = parse(line, before, duration);
+                    if ((++rows & 127) == 0) checkCancelled(cancelled);
+                }
+            }
+            double left = before == null ? Double.POSITIVE_INFINITY : Math.abs(time - before[0]);
+            double right = after == null ? Double.POSITIVE_INFINITY : Math.abs(after[0] - time);
+            if (Math.min(left, right) > MAX_AGE_SECONDS + TIME_EPSILON) return null;
+            return left <= right + TIME_EPSILON ? before : after;
+        }
+
+        @Override public void close() throws IOException { csv.close(); }
     }
 
     static Index index(Path path, long size, BooleanSupplier cancelled) throws IOException {

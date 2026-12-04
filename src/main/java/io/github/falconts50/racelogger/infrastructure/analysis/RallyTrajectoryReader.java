@@ -27,13 +27,13 @@ final class RallyTrajectoryReader {
     // Indices into the compact CSV; raw snapshots use the same indices through RallyChannelCsv.rawValue.
     private static final int SPEED = 5, WORLD_VX = 6, WORLD_VZ = 7, LATERAL = 8, LONGITUDINAL = 9;
     private static final int HEADING = 10, LOCAL_VX = 11, LOCAL_VZ = 12, PRESSURE = 13, TEMPERATURE = 17;
-    private static final int POSITION_X = 25, POSITION_Z = 26;
+    private static final int WHEEL_OMEGA = 21, POSITION_X = 25, POSITION_Z = 26;
     private static final ByteBuffer EMPTY_PHYSICS = ByteBuffer.allocate(800 - Integer.BYTES).asReadOnlyBuffer();
     private static final double MIN_SLIP_SPEED_MPS = 5.0;
 
     record Channels(List<TrackPoint> trajectory, List<InstrumentPoint> instruments, Index index) {}
     private record Checkpoint(long offset, Decoder state) {}
-    record Index(List<Checkpoint> checkpoints, Speeds speeds) {}
+    record Index(List<Checkpoint> checkpoints, Speeds speeds, RallyWheelAnalysis.Calibration calibration) {}
     private static final int MAX_CHECKPOINTS = 256;
     static final int DETAIL_BLOCK_SECONDS = 10;
     // Even the fastest supported probe (200 Hz) fits natively within a 30 second detail window.
@@ -56,7 +56,7 @@ final class RallyTrajectoryReader {
                 checkCancelled(cancelled);
                 String line = csv.readLine();
                 if (line == null) return false;
-                if (decoder.decode(line, noPrimary) instanceof TrackPoint) return true;
+                if (decoder.decode(line, noPrimary, null) instanceof TrackPoint) return true;
             }
         } catch (IOException | IllegalArgumentException unreadable) {
             return false; // The full reader also rejects this sidecar while retaining primary channels.
@@ -64,38 +64,44 @@ final class RallyTrajectoryReader {
         return null;
     }
 
-    static Channels read(Path path, double duration, List<double[]> primary,
+    static Channels read(Path path, Path primaryPath, PrimaryAnalysisRows.Index primary,
                          BooleanSupplier cancelled) throws IOException {
-        var track = new DisplayBuckets<TrackPoint>(duration);
-        var instruments = new DisplayBuckets<InstrumentPoint>(duration);
-        var speeds = new Speeds(primary);
+        var track = new DisplayBuckets<TrackPoint>(primary.duration());
+        var instruments = new DisplayBuckets<InstrumentPoint>(primary.duration());
+        var speeds = new Speeds(primary.overview());
+        var calibrator = new RallyWheelAnalysis.Calibrator();
         var checkpoints = new ArrayList<Checkpoint>();
         long stride = Math.max(256 * 1024, 1 + Files.size(path) / MAX_CHECKPOINTS);
         try (var csv = new RecordingCsv(path)) {
             var decoder = new Decoder(csv.readLine());
-            long nextOffset = csv.bytePosition();
-            String line;
-            int row = 0;
-            while (true) {
-                if ((row++ & 63) == 0) checkCancelled(cancelled);
-                if (csv.bytePosition() >= nextOffset && checkpoints.size() < MAX_CHECKPOINTS) {
-                    checkpoints.add(new Checkpoint(csv.bytePosition(), new Decoder(decoder)));
-                    nextOffset = csv.bytePosition() + stride;
-                }
-                line = csv.readLine();
-                if (line == null) break;
-                switch (decoder.decode(line, speeds)) {
-                    case TrackPoint point -> track.add(point);
-                    case InstrumentPoint point -> instruments.add(point);
-                    case null -> { /* unstable or unrelated page */ }
+            try (var controls = decoder.compact ? primary.controls(primaryPath, 0, cancelled) : null) {
+                long nextOffset = csv.bytePosition();
+                String line;
+                int row = 0;
+                while (true) {
+                    if ((row++ & 63) == 0) checkCancelled(cancelled);
+                    if (csv.bytePosition() >= nextOffset && checkpoints.size() < MAX_CHECKPOINTS) {
+                        checkpoints.add(new Checkpoint(csv.bytePosition(), new Decoder(decoder)));
+                        nextOffset = csv.bytePosition() + stride;
+                    }
+                    line = csv.readLine();
+                    if (line == null) break;
+                    var reading = decoder.decode(line, speeds, controls);
+                    if (decoder.wheel != null) calibrator.accept(decoder.wheel);
+                    switch (reading) {
+                        case TrackPoint point -> track.add(point);
+                        case InstrumentPoint point -> instruments.add(point);
+                        case null -> { /* unstable or unrelated page */ }
+                    }
                 }
             }
         }
         checkCancelled(cancelled);
-        return new Channels(track.finish(), instruments.finish(), new Index(List.copyOf(checkpoints), speeds));
+        return new Channels(track.finish(), instruments.finish(), new Index(List.copyOf(checkpoints), speeds, calibrator.finish()));
     }
 
-    static RallyAnalysisReader.TrajectoryWindow detail(Path path, Index index, double time,
+    static RallyAnalysisReader.TrajectoryWindow detail(Path path, Path primaryPath, PrimaryAnalysisRows.Index primary,
+                                                       Index index, double time,
                                                        BooleanSupplier cancelled) throws IOException {
         double from = blockStart(time);
         double start = Math.max(0, from - DETAIL_BLOCK_SECONDS), end = from + 2 * DETAIL_BLOCK_SECONDS;
@@ -107,13 +113,19 @@ final class RallyTrajectoryReader {
         }
         var decoder = new Decoder(first.state());
         var nativePoints = new ArrayList<TrackPoint>();
+        var wheels = new ArrayList<RallyWheelAnalysis.Frame>();
+        // Include whole events across block edges and allow the UI to select the closest native physics sample.
+        double wheelStart = Math.max(0, from - .2), wheelEnd = from + DETAIL_BLOCK_SECONDS + .2;
         DisplayBuckets<TrackPoint> overflow = null;
-        try (var csv = new RecordingCsv(path, first.offset())) {
+        try (var csv = new RecordingCsv(path, first.offset());
+             var controls = decoder.compact ? primary.controls(primaryPath, Math.max(0, decoder.time), cancelled) : null) {
             int row = 0;
             String line;
             while ((line = csv.readLine()) != null) {
                 if ((row++ & 63) == 0) checkCancelled(cancelled);
-                var reading = decoder.decode(line, index.speeds());
+                var reading = decoder.decode(line, index.speeds(), controls);
+                if (decoder.wheel != null && decoder.time >= wheelStart && decoder.time <= wheelEnd
+                        && wheels.size() <= MAX_DETAIL_ROWS) wheels.add(decoder.wheel);
                 if (decoder.time > end) break;
                 if (!(reading instanceof TrackPoint point) || point.seconds() < start) continue;
                 if (nativePoints.size() == MAX_DETAIL_ROWS && overflow == null) {
@@ -128,7 +140,8 @@ final class RallyTrajectoryReader {
         }
         checkCancelled(cancelled);
         return new RallyAnalysisReader.TrajectoryWindow(from, from + DETAIL_BLOCK_SECONDS,
-                overflow == null ? nativePoints : overflow.finish());
+                overflow == null ? nativePoints : overflow.finish(),
+                wheels.size() > MAX_DETAIL_ROWS ? List.of() : RallyWheelAnalysis.assess(wheels, index.calibration()));
     }
 
     static double blockStart(double time) {
@@ -168,6 +181,8 @@ final class RallyTrajectoryReader {
         private double originX, originZ, distance;
 
         private final boolean compact;
+        private long lastWheelPacket = -1;
+        private RallyWheelAnalysis.Frame wheel;
 
         Decoder(String header) throws IOException {
             compact = RallyChannelCsv.HEADER.equals(header);
@@ -176,6 +191,7 @@ final class RallyTrajectoryReader {
 
         Decoder(Decoder other) {
             compact = other.compact;
+            lastWheelPacket = other.lastWheelPacket;
             time = other.time;
             previousPhysicsTime = other.previousPhysicsTime;
             physicsSegment = other.physicsSegment;
@@ -188,9 +204,10 @@ final class RallyTrajectoryReader {
             distance = other.distance;
         }
 
-        LoadReading decode(String line, Speeds speeds) throws IOException {
+        LoadReading decode(String line, Speeds speeds, PrimaryAnalysisRows.Controls controls) throws IOException {
+            wheel = null;
             String[] f = line.split(",", -1);
-            if (compact) return compactRow(f, speeds);
+            if (compact) return compactRow(f, speeds, controls);
             if (f.length != 10) throw new IOException("Invalid channel capture row.");
             boolean isPhysics = "physics".equals(f[2]);
             if (!isPhysics && !"graphics".equals(f[2])) return null;
@@ -204,17 +221,45 @@ final class RallyTrajectoryReader {
             // Some transitions return a correctly sized physics page containing just its counter.
             if (isPhysics && bytes.slice(Integer.BYTES, raw.length - Integer.BYTES).mismatch(EMPTY_PHYSICS) == -1)
                 return unavailable(true);
-            return reading(isPhysics, column -> RallyChannelCsv.rawValue(bytes, column), speeds);
+            Columns values = column -> RallyChannelCsv.rawValue(bytes, column);
+            if (isPhysics) readWheel(Integer.toUnsignedLong(bytes.getInt(0)), values,
+                    bytes.getFloat(4), bytes.getFloat(8), bytes.getFloat(24));
+            return reading(isPhysics, values, speeds);
         }
 
-        private LoadReading compactRow(String[] fields, Speeds speeds) throws IOException {
+        private LoadReading compactRow(String[] fields, Speeds speeds, PrimaryAnalysisRows.Controls controls) throws IOException {
             if (fields.length != RallyChannelCsv.COLUMN_COUNT) throw new IOException("Invalid compact channel row.");
             boolean isPhysics = "physics".equals(fields[2]);
             if (!isPhysics && !"graphics".equals(fields[2])) throw new IOException("Unknown channel page.");
             timestamp(fields[0], fields[1]);
             if ("false".equals(fields[4])) return unavailable(isPhysics);
             if (!"true".equals(fields[4])) throw new IOException("Invalid channel availability.");
-            return reading(isPhysics, column -> fields[column].isEmpty() ? Float.NaN : Float.parseFloat(fields[column]), speeds);
+            Columns values = column -> fields[column].isEmpty() ? Float.NaN : Float.parseFloat(fields[column]);
+            if (isPhysics && controls != null) {
+                double[] primary = controls.nearest(time);
+                try {
+                    long packet = Integer.toUnsignedLong(Integer.parseUnsignedInt(fields[3]));
+                    readWheel(packet, values, primary == null ? Double.NaN : primary[2],
+                            primary == null ? Double.NaN : primary[3],
+                            primary == null || primary.length <= 5 ? Double.NaN : primary[5]);
+                } catch (NumberFormatException badPacket) {
+                    lastWheelPacket = -1;
+                    wheel = RallyWheelAnalysis.Frame.unavailable(time);
+                }
+            }
+            return reading(isPhysics, values, speeds);
+        }
+
+        private void readWheel(long packet, Columns values, double gas, double brake, double steer) {
+            if (packet == lastWheelPacket) return; // Frozen pages must not prolong a braking event.
+            lastWheelPacket = packet;
+            float[] omega = new float[4];
+            for (int i = 0; i < omega.length; i++) {
+                try { omega[i] = values.get(WHEEL_OMEGA + i); }
+                catch (NumberFormatException badWheel) { omega[i] = Float.NaN; }
+            }
+            wheel = new RallyWheelAnalysis.Frame(time, packet, omega, values.get(LOCAL_VX), values.get(LOCAL_VZ),
+                    gas, brake, steer);
         }
 
         private void timestamp(String started, String ended) throws IOException {
@@ -226,8 +271,11 @@ final class RallyTrajectoryReader {
         }
 
         private LoadReading unavailable(boolean isPhysics) {
-            if (isPhysics) physics = null;
-            else previous = null;
+            if (isPhysics) {
+                physics = null;
+                lastWheelPacket = -1;
+                wheel = RallyWheelAnalysis.Frame.unavailable(time);
+            } else previous = null;
             return null;
         }
 

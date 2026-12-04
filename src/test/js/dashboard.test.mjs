@@ -1131,3 +1131,75 @@ test('changing language keeps the selected recording and cursor, and translates 
     assert.equal(p.el('autoMessage').textContent, current.autoRecording.message);
     assert.equal(p.requests.length, requestCount);
 });
+
+test('wheel details work without graphics and show individual native states, gaps and signed RPM', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.respond(p.take('/api/analysis/sessions'), [descriptor('tyres')]);
+    const physics = t => [t, 0, 0, 0, 0, [28, 28, 29, 29], [300, 300, 300, 300]];
+    await p.respond(p.take('/api/sessions/tyres/analysis'), {durationSeconds: 5, trajectory: [],
+        samples: [[0, 65, 0, 1, 0, 0], [5, 60, 0, 1, 0, 0]], instruments: [physics(0), physics(5)]});
+    assert.equal(p.el('mapNavigation').hidden, true);
+    timeAt(p, 1);
+    await p.advance(145);
+    const native = [[1.000, [0, -12.3, 450, null], [true, false, null, null]],
+        [1.021, [51, -20, 460, 455], [false, false, false, false]], [1.042, null, null],
+        [1.100, [510, 505, 515, 512], [null, null, null, null]], [2.0, [101, 102, 103, 104], null]];
+    const detail = p.take('/api/sessions/tyres/analysis/trajectory?time=0');
+    await p.respond(detail, {fromSeconds: 0, toSeconds: 10, trajectory: [], wheels: native});
+    for (const [corner, rpm, state, label] of [
+        ['fl', '0', 'candidate', 'Possible lock-up'], ['fr', '-12', 'clear', 'No lock-up signs'],
+        ['rl', '450', 'unassessed', 'Unassessed'], ['rr', '—', 'missing', 'No wheel data']
+    ]) {
+        assert.equal(p.el('rpm-' + corner).textContent, rpm);
+        assert.equal(p.el('wheel-' + corner)['data-assessment'], state);
+        assert.equal(p.el('lock-' + corner).textContent, label);
+    }
+    p.selectLanguage('ru');
+    assert.equal(p.el('lock-fl').textContent, 'Блокировка?');
+    assert.equal(p.el('lock-rl').textContent, 'Нет оценки');
+    timeAt(p, 1.019);
+    assert.equal(p.el('rpm-fl').textContent, '51');
+    assert.equal(p.el('wheel-fl')['data-assessment'], 'clear');
+    timeAt(p, 1.042);
+    assert.equal(p.el('rpm-fl').textContent, '—');
+    assert.equal(p.el('lock-fl').textContent, 'Нет данных');
+    timeAt(p, 1.5);
+    assert.equal(p.el('rpm-fl').textContent, '—');
+    timeAt(p, 2.1);
+    assert.equal(p.el('rpm-fl').textContent, '—');
+    assert.equal(p.requests.filter(r => r.url.includes('/analysis/trajectory?')).length, 1);
+});
+
+test('a new source, a failed detail or capture cannot inherit an old candidate', async () => {
+    const p = page({honorAbort: false});
+    await p.ready({recording: status('IDLE')});
+    await p.respond(p.take('/api/analysis/sessions'), ['a', 'b'].map(source => ({...descriptor('run'), source})));
+    const url = source => '/api/sessions/run/analysis?source=' + source;
+    const detailUrl = source => '/api/sessions/run/analysis/trajectory?source=' + source + '&time=0';
+    const data = {durationSeconds: 15, trajectory: [], samples: [[0, 70, 0, 1, 0, 0], [15, 50, 0, 1, 0, 0]],
+        instruments: [[0, 0], [15, 0]]};
+    await p.respond(p.take(url('a')), data);
+    await p.advance(145);
+    const first = p.take(detailUrl('a'));
+    choose(p, 'b/run');
+    await p.respond(p.take(url('b')), data);
+    const candidate = {fromSeconds: 0, toSeconds: 10, trajectory: [], wheels: [[0, [0, 0, 0, 0], [true, true, true, true]]]};
+    await p.respond(first, candidate);
+    assert.equal(p.el('wheel-fl')['data-assessment'], 'missing');
+    await p.advance(145);
+    await p.respond(p.take(detailUrl('b')), {}, 500);
+    assert.equal(p.el('detailFallback').hidden, false);
+    await p.click('detailRetry');
+    await p.advance(145);
+    await p.respond(p.take(detailUrl('b')), candidate);
+    assert.equal(p.el('wheel-fl')['data-assessment'], 'candidate');
+    timeAt(p, 12);
+    assert.equal(p.el('rpm-fl').textContent, '—');
+    await p.advance(145);
+    const pending = p.take('/api/sessions/run/analysis/trajectory?source=b&time=12');
+    await p.fresh(status('RECORDING'));
+    assert.equal(pending.signal.aborted, true);
+    await p.respond(pending, candidate);
+    assert.equal(p.el('analysisContent').hidden, true);
+});

@@ -23,7 +23,8 @@ public final class RallyAnalysisReader {
 
     public record PedalWindow(double fromSeconds, double toSeconds, List<double[]> samples, boolean reduced) {}
 
-    public record TrajectoryWindow(double fromSeconds, double toSeconds, List<AnalysisData.TrackPoint> trajectory) {}
+    public record TrajectoryWindow(double fromSeconds, double toSeconds, List<AnalysisData.TrackPoint> trajectory,
+                                   List<AnalysisData.WheelPoint> wheels) {}
 
     private record FileStamp(Path path, long size, FileTime modified, FileTime created, Object key) {
         static FileStamp read(Path path) throws IOException {
@@ -58,7 +59,7 @@ public final class RallyAnalysisReader {
 
         try {
             var files = new FilesKey(primaryStamp, FileStamp.read(probeCsv));
-            var channels = RallyTrajectoryReader.read(probeCsv, duration, samples, cancelled);
+            var channels = RallyTrajectoryReader.read(probeCsv, csv, primary, cancelled);
             if (!files.equals(FilesKey.read(csv, probeCsv))) throw new IOException("Recording changed during analysis.");
             indexes.put(files, channels.index());
             if (indexes.size() > 2) indexes.pollFirstEntry();
@@ -105,7 +106,7 @@ public final class RallyAnalysisReader {
             }
             if (index != null) {
                 try {
-                    var window = RallyTrajectoryReader.detail(probeCsv, index, time, cancelled);
+                    var window = RallyTrajectoryReader.detail(probeCsv, csv, primaryIndex(files.primary(), cancelled), index, time, cancelled);
                     if (!files.equals(FilesKey.read(csv, probeCsv))) throw new IOException("Recording changed during analysis.");
                     return window;
                 } catch (IllegalArgumentException malformed) {
@@ -113,7 +114,7 @@ public final class RallyAnalysisReader {
                 }
             }
         }
-        return new TrajectoryWindow(from, from + RallyTrajectoryReader.DETAIL_BLOCK_SECONDS, List.of());
+        return new TrajectoryWindow(from, from + RallyTrajectoryReader.DETAIL_BLOCK_SECONDS, List.of(), List.of());
     }
 
     static void checkCancelled(BooleanSupplier cancelled) {

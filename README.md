@@ -52,6 +52,10 @@ Launch **RaceLogger.exe** for a normal run. It saves the primary CSV and a compa
 | **Measure-Standard.cmd** | Same channels as RaceLogger.exe / Штатная запись с каналами дашборда |
 | **Measure-Channels.cmd** | Primary CSV and bounded raw page samples / Основной CSV и диагностические снимки страниц |
 
+The compact channel file stores 20 physics values and two position coordinates, with individual page times and validity. It includes all four wheel rotation channels. The raw Channels profile saves bounded page prefixes (800 bytes of physics and 1,588 bytes of graphics) for investigating additional fields.
+
+Штатный режим сохраняет выбранные каналы, в том числе четыре скорости колёс. Для изучения новых полей используй **Measure-Channels.cmd**: он сохраняет снимки фиксированных областей памяти физики и графики. Если поле отсутствует в компактном CSV, извлечь его задним числом можно только при наличии сырых снимков, в которые это поле попало.
+
 Each measurement launcher also records process CPU and memory. Для сравнения нагрузки пройди один спецучасток в режимах **Baseline** и **Standard**. [Measurement guide / Инструкция по измерению](docs/MEASUREMENT.md)
 
 ## Review a recording / Разбор заезда
@@ -72,7 +76,9 @@ The thin reference line follows the measured position from the first observed po
 
 Тонкая линия показывает измеренную траекторию от первой доступной позиции. Красный цвет означает разгон, зелёный — движение с продольной перегрузкой около нуля, синий — замедление. Лента растёт в сторону боковой перегрузки, показанную на розе. Штриховка отмечает угол между продольной осью кузова и направлением движения от 8° при скорости от 18 км/ч. Это ориентир для разбора движения машины. Для определения блокировки отдельного колеса и момента отпускания тормоза нужна отдельная проверка.
 
-An offline Python prototype flags candidate per-wheel under-rotation during straight-line braking using the recorded wheel channels. Для проверки эпизодов торможения по отдельным колёсам см. [Wheel-slip experiment / Разбор торможения](docs/WHEEL-SLIP.md).
+The tyre widget shows wheel RPM at the cursor. An amber outline marks sustained under-rotation during eligible straight-line braking. The assessment uses a rolling radius estimated from the same recording. A corner, low speed, light braking or insufficient calibration can leave the assessment unavailable while RPM is still visible.
+
+Под давлением каждой шины отображаются обороты на выбранный момент. Янтарный контур отмечает признаки блокировки этого колеса при торможении по прямой. Для штатной записи и старого профиля Channels обороты вычисляются из сохранённых каналов. В Baseline угловые скорости отсутствуют. [Wheel RPM and braking analysis / Обороты и разбор торможения](docs/WHEEL-SLIP.md).
 
 The front wheel drawing follows the steering command. Tyre colours run from cooler to warmer within the recording, and a blue bar at each wheel shows relative pressure. The displayed temperature and pressure units and FL/FR/RL/RR assignment are provisional for Rally 0.7. Missing samples and gaps have no reading.
 
@@ -215,7 +221,7 @@ The UI and diagnostics JSON expose requested delay, actual wait/read/sample inte
 | `GET /api/sessions/{id}/export` | CSV download |
 | `GET /api/analysis/sessions` | Completed recordings grouped in the UI by local start date. The index includes source, stage, car, duration in seconds and trajectory availability when known |
 | `GET /api/sessions/{id}/analysis?source={source}` | Time-aligned overview from a library source; omission keeps the current-output API |
-| `GET /api/sessions/{id}/analysis/trajectory?time={seconds}&source={source}` | Captured trajectory samples near the recording-relative cursor, with interval bounds and cumulative horizontal distance |
+| `GET /api/sessions/{id}/analysis/trajectory?time={seconds}&source={source}` | Local trajectory and native wheel RPM/braking candidates near the recording cursor, with interval bounds and cumulative horizontal distance |
 | `GET /api/sessions/{id}/analysis/pedals?from={seconds}&to={seconds}&source={source}` | Primary pedal and speed samples for the selected recording-relative interval |
 | `GET /api/library/sessions` | Source-qualified recordings, directory origins, analysis eligibility and discovery warnings |
 | `POST /api/library/folders` | Register an existing local folder for read-only review (`{"path":"absolute local path"}`); requires local mutation guard |

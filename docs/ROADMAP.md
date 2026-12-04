@@ -34,7 +34,7 @@ cancels analysis work and takes priority. Shared page-lifetime connections remai
 6. **Tyres and slip.** Show verified per-wheel channels and schematic steering where necessary.
    Separate measured values from event classification. Slip is an independent hatched overlay,
    independently of lateral G. The current Rally cockpit displays candidate wheel readings and
-   an experimental body-slip angle. Per-wheel grip and brake-lock indicators remain open.
+   an experimental body-slip angle, wheel RPM and per-wheel under-rotation candidates during straight braking. Per-wheel assignments and actual brake lock require labeled simulator validation.
 7. **EVO adapter.** Independently validate memory layout, timing, units, axes and supported channels,
    then feed the same recording and analysis contract.
 8. **Windows acceptance and prerelease.** Repeat capture/performance comparisons, long recordings,
