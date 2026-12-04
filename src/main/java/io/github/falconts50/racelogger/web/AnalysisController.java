@@ -64,9 +64,21 @@ public final class AnalysisController {
     @GetMapping("/sessions/{id}/analysis/trajectory")
     public RallyAnalysisReader.TrajectoryWindow trajectory(@PathVariable UUID id,
             @RequestParam(required = false) String source, @RequestParam double time) {
-        if (!Double.isFinite(time) || time < 0 || time > Long.MAX_VALUE / 1e9)
+        if (!validTime(time))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid recording time");
         return withRecording(id, source, (csv, probe, cancelled) -> reader.detail(csv, probe, time, cancelled));
+    }
+
+    @GetMapping("/sessions/{id}/analysis/pedals")
+    public RallyAnalysisReader.PedalWindow pedals(@PathVariable UUID id, @RequestParam(required = false) String source,
+            @RequestParam double from, @RequestParam double to) {
+        if (!validTime(from) || !validTime(to) || to < from)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid pedal time interval");
+        return withRecording(id, source, (csv, probe, cancelled) -> reader.pedals(csv, from, to, cancelled));
+    }
+
+    private static boolean validTime(double time) {
+        return Double.isFinite(time) && time >= 0 && time <= Long.MAX_VALUE / 1e9;
     }
 
     @FunctionalInterface
