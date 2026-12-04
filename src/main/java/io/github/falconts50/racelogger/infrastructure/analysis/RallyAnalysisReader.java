@@ -1,0 +1,127 @@
+package io.github.falconts50.racelogger.infrastructure.analysis;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
+
+/** Reads finalized files. Callers serialize access to the small cache of seek checkpoints. */
+public final class RallyAnalysisReader {
+    static final double GAP_SECONDS = 0.25;
+    static final double NANOS_PER_SECOND = 1_000_000_000.0;
+    static final int CHART_BUCKETS = 1024;
+
+    private final LinkedHashMap<FilesKey, RallyTrajectoryReader.Index> indexes = new LinkedHashMap<>(4, .75f, true);
+
+    private final LinkedHashMap<FileStamp, PrimaryAnalysisRows.Index> primaryIndexes = new LinkedHashMap<>(4, .75f, true);
+
+    public record PedalWindow(double fromSeconds, double toSeconds, List<double[]> samples, boolean reduced) {}
+
+    public record TrajectoryWindow(double fromSeconds, double toSeconds, List<AnalysisData.TrackPoint> trajectory,
+                                   List<AnalysisData.WheelPoint> wheels) {}
+
+    private record FileStamp(Path path, long size, FileTime modified, FileTime created, Object key) {
+        static FileStamp read(Path path) throws IOException {
+            var attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attributes.isRegularFile()) throw new IOException("Expected a regular recording file.");
+            return new FileStamp(path, attributes.size(), attributes.lastModifiedTime(),
+                    attributes.creationTime(), attributes.fileKey());
+        }
+    }
+
+    private record FilesKey(FileStamp primary, FileStamp channels) {
+        static FilesKey read(Path csv, Path probeCsv) throws IOException {
+            return new FilesKey(FileStamp.read(csv), FileStamp.read(probeCsv));
+        }
+    }
+
+    public static Boolean hasTrajectory(Path probe, BooleanSupplier cancelled) {
+        return RallyTrajectoryReader.hasTrajectory(probe, cancelled);
+    }
+
+    public static AnalysisData read(Path csv, Path probeCsv, BooleanSupplier cancelled) throws IOException {
+        return new RallyAnalysisReader().overview(csv, probeCsv, cancelled);
+    }
+
+    public AnalysisData overview(Path csv, Path probeCsv, BooleanSupplier cancelled) throws IOException {
+        checkCancelled(cancelled);
+        var primaryStamp = FileStamp.read(csv);
+        var primary = primaryIndex(primaryStamp, cancelled);
+        double duration = primary.duration();
+        var samples = primary.overview();
+        if (probeCsv == null || samples.isEmpty()) return new AnalysisData(duration, samples, List.of(), null, List.of());
+
+        try {
+            var files = new FilesKey(primaryStamp, FileStamp.read(probeCsv));
+            var channels = RallyTrajectoryReader.read(probeCsv, csv, primary, cancelled);
+            if (!files.equals(FilesKey.read(csv, probeCsv))) throw new IOException("Recording changed during analysis.");
+            indexes.put(files, channels.index());
+            if (indexes.size() > 2) indexes.pollFirstEntry();
+            var trajectory = channels.trajectory();
+            double end = trajectory.isEmpty() ? duration : Math.max(duration, trajectory.getLast().seconds());
+            if (!channels.instruments().isEmpty()) end = Math.max(end, channels.instruments().getLast().seconds());
+            return new AnalysisData(end, samples, trajectory,
+                    trajectory.isEmpty() ? "No usable positions in the channel capture." : null, channels.instruments());
+        } catch (IOException | IllegalArgumentException malformedProbe) {
+            // Primary signals remain useful when an optional sidecar is damaged or uses a different layout.
+            return new AnalysisData(duration, samples, List.of(), "The channel capture could not be read.", List.of());
+        }
+    }
+
+    private PrimaryAnalysisRows.Index primaryIndex(FileStamp stamp, BooleanSupplier cancelled) throws IOException {
+        var index = primaryIndexes.get(stamp);
+        if (index == null) {
+            index = PrimaryAnalysisRows.index(stamp.path(), stamp.size(), cancelled);
+            if (!stamp.equals(FileStamp.read(stamp.path()))) throw new IOException("Recording changed during analysis.");
+            primaryIndexes.put(stamp, index);
+            if (primaryIndexes.size() > 2) primaryIndexes.pollFirstEntry();
+        }
+        return index;
+    }
+
+    public PedalWindow pedals(Path csv, double from, double to, BooleanSupplier cancelled) throws IOException {
+        checkCancelled(cancelled);
+        var stamp = FileStamp.read(csv);
+        var window = primaryIndex(stamp, cancelled).pedals(csv, from, to, cancelled);
+        if (!stamp.equals(FileStamp.read(csv))) throw new IOException("Recording changed during analysis.");
+        return window;
+    }
+
+    public TrajectoryWindow detail(Path csv, Path probeCsv, double time, BooleanSupplier cancelled) throws IOException {
+        checkCancelled(cancelled);
+        double from = RallyTrajectoryReader.blockStart(time);
+        if (probeCsv != null) {
+            var files = FilesKey.read(csv, probeCsv);
+            var index = indexes.get(files);
+            if (index == null) {
+                // The caller may arrive directly, or return to a session whose index was evicted.
+                overview(csv, probeCsv, cancelled);
+                index = indexes.get(files);
+            }
+            if (index != null) {
+                try {
+                    var window = RallyTrajectoryReader.detail(probeCsv, csv, primaryIndex(files.primary(), cancelled), index, time, cancelled);
+                    if (!files.equals(FilesKey.read(csv, probeCsv))) throw new IOException("Recording changed during analysis.");
+                    return window;
+                } catch (IllegalArgumentException malformed) {
+                    throw new IOException("Invalid channel detail.", malformed);
+                }
+            }
+        }
+        return new TrajectoryWindow(from, from + RallyTrajectoryReader.DETAIL_BLOCK_SECONDS, List.of(), List.of());
+    }
+
+    static void checkCancelled(BooleanSupplier cancelled) {
+        if (Thread.currentThread().isInterrupted() || cancelled.getAsBoolean()) throw new CancellationException();
+    }
+
+    static int bucket(double time, double duration, int count) {
+        return duration > 0 ? Math.min(count - 1, (int) (time / duration * count)) : 0;
+    }
+}

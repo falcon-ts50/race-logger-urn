@@ -57,12 +57,93 @@ function Assert-CleanExit([System.Diagnostics.Process] $Process, [string] $LogPa
     }
 }
 
+function Wait-DesktopReady([System.Diagnostics.Process] $Process, [string] $BaseUrl) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($Process.HasExited) { throw 'Packaged desktop exited before becoming ready' }
+        try {
+            $response = Invoke-WebRequest -Uri "$BaseUrl/api/status" -NoProxy -TimeoutSec 1
+            if ($response.StatusCode -eq 200) { return }
+        } catch { Start-Sleep -Milliseconds 100 }
+    }
+    throw 'Packaged desktop did not serve its HTTP API'
+}
+
 function Close-Page([System.Net.WebSockets.ClientWebSocket] $Page) {
     $timeout = [System.Threading.CancellationTokenSource]::new(5000)
     try {
         $Page.CloseAsync([System.Net.WebSockets.WebSocketCloseStatus]::NormalClosure,
                         'smoke tab closed', $timeout.Token).GetAwaiter().GetResult()
     } finally { $timeout.Dispose() }
+}
+
+# Exercise the ordinary EXE against short-lived synthetic pages. CreateNew refuses an existing game mapping.
+function Test-StandardRecording([string] $BaseUrl, [string] $OutputDirectory) {
+    $owned = [System.Collections.Generic.List[System.IDisposable]]::new()
+    try {
+        $physics = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew('Local\acpmf_physics', 800)
+        $owned.Add($physics)
+        $graphics = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew('Local\acpmf_graphics', 1588)
+        $owned.Add($graphics)
+        $p = $physics.CreateViewAccessor()
+        $owned.Add($p)
+        $g = $graphics.CreateViewAccessor()
+        $owned.Add($g)
+        $p.Write(20, [int]3200)
+        $p.Write(28, [single]72)
+        $p.Write(40, [single]20)
+        $p.Write(576, [single]20)
+        for ($wheel = 0; $wheel -lt 4; $wheel++) {
+            $p.Write(88 + 4 * $wheel, [single](28 + $wheel))
+            $p.Write(104 + 4 * $wheel, [single]60)
+            $p.Write(152 + 4 * $wheel, [single](300 + $wheel))
+        }
+        $guard = @{'X-Race-Logger' = '1'}
+        Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/recording/auto/true" -NoProxy -Headers $guard | Out-Null
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        for ($packet = 1; $clock.Elapsed.TotalSeconds -lt 5; $packet++) {
+            # Calibrate while coasting, then apply the brake and slow only wheel 0.
+            $braking = $clock.Elapsed.TotalSeconds -ge 3 -and $clock.Elapsed.TotalSeconds -lt 4
+            $p.Write(8, [single]$(if ($braking) { 0.8 } else { 0 }))
+            $p.Write(104, [single]$(if ($braking) { 10 } else { 60 }))
+            $g.Write(264, [single](50 + 20 * $clock.Elapsed.TotalSeconds))
+            $g.Write(0, [int]$packet)
+            $p.Write(0, [int]$packet)
+            Start-Sleep -Milliseconds 10
+        }
+        $deadline = [DateTime]::UtcNow.AddSeconds(20)
+        do {
+            $recording = (Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy).recording
+            if ($recording.state -eq 'COMPLETED') { break }
+            Start-Sleep -Milliseconds 200
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if ($recording.state -ne 'COMPLETED') { throw "Standard recording ended in state $($recording.state)" }
+        $channels = @(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*-channels.json')
+        if ($channels.Count -ne 1) { throw 'Expected one compact channel manifest' }
+        $manifest = Get-Content -LiteralPath $channels[0].FullName -Raw | ConvertFrom-Json
+        if ($manifest.status.state -ne 'COMPLETED' -or $manifest.status.written -lt 10 -or
+            @($manifest.pages | Where-Object available).Count -ne 2) { throw 'Incomplete compact channel recording' }
+        if (@(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*-probe.*').Count) { throw 'Unexpected raw capture' }
+        $analysis = Invoke-RestMethod -Uri "$BaseUrl/api/sessions/$($recording.recordingId)/analysis" -NoProxy
+        if ($analysis.samples.Count -lt 2 -or $analysis.trajectory.Count -lt 2 -or
+            $analysis.trajectory[-1][12] -lt 5 -or $analysis.instruments.Count -lt 2 -or
+            $analysis.instruments[0][5][1] -ne 29) { throw 'The packaged dashboard could not analyze the captured channels' }
+        $detail = Invoke-RestMethod -Uri "$BaseUrl/api/sessions/$($recording.recordingId)/analysis/trajectory?time=2" -NoProxy
+        $candidateFound = $false
+        foreach ($wheelSample in $detail.wheels) {
+            $rpm = $wheelSample[1]
+            $flags = $wheelSample[2]
+            if ($null -ne $flags -and $flags[0] -eq $true -and $flags[1] -eq $false -and
+                $flags[2] -eq $false -and $flags[3] -eq $false -and
+                [Math]::Abs($rpm[0] - 95.5) -lt 1 -and [Math]::Abs($rpm[1] - 573) -lt 1) {
+                $candidateFound = $true
+                break
+            }
+        }
+        if (!$candidateFound) { throw 'The recorded braking interval did not isolate the slow wheel' }
+    } finally {
+        for ($i = $owned.Count - 1; $i -ge 0; $i--) { $owned[$i].Dispose() }
+    }
 }
 
 $process = $null
@@ -81,18 +162,11 @@ try {
     } finally { $listener.Stop() }
     $base = "http://127.0.0.1:$port"
     $pagesLog = Join-Path $smokeDirectory 'dashboard-pages.log'
+    $recordings = Join-Path $smokeDirectory 'recordings'
     $process = Start-Desktop $pagesLog @("--server.port=$port", '--race-logger.desktop.close-grace-seconds=1',
-                                       '--race-logger.desktop.startup-timeout-seconds=30')
-    $deadline = [DateTime]::UtcNow.AddSeconds(30)
-    $ready = $false
-    while (!$ready -and [DateTime]::UtcNow -lt $deadline) {
-        if ($process.HasExited) { throw 'Packaged desktop exited before becoming ready' }
-        try {
-            $response = Invoke-WebRequest -Uri "$base/api/status" -NoProxy -TimeoutSec 1
-            $ready = $response.StatusCode -eq 200
-        } catch { Start-Sleep -Milliseconds 100 }
-    }
-    if (!$ready) { throw 'Packaged desktop did not serve its HTTP API' }
+                                       '--race-logger.desktop.startup-timeout-seconds=30',
+                                       ('"--race-logger.recording-directory={0}"' -f $recordings))
+    Wait-DesktopReady $process $base
     for ($i = 0; $i -lt 2; $i++) {
         $page = [System.Net.WebSockets.ClientWebSocket]::new()
         $pages.Add($page)
@@ -102,6 +176,7 @@ try {
             $page.ConnectAsync([uri] "ws://127.0.0.1:$port/api/application/presence", $timeout.Token).GetAwaiter().GetResult()
         } finally { $timeout.Dispose() }
     }
+    Test-StandardRecording $base $recordings
     Close-Page $pages[0]
     Start-Sleep -Milliseconds 1500 # Longer than close grace: the other page must retain the server.
     if ($process.HasExited) { throw 'Closing one of two dashboard pages stopped the desktop' }
@@ -109,7 +184,18 @@ try {
     if ($response.StatusCode -ne 200) { throw 'The remaining dashboard page lost the HTTP API' }
     Close-Page $pages[1]
     Assert-CleanExit $process $pagesLog 20000
-    Write-Output 'Windows package passed: GUI/console launchers, JVM flags, startup timeout, two pages and last-page graceful exit.'
+    $process.Dispose()
+    $process = $null
+
+    # The interactive exit request also works when the page has no presence WebSocket.
+    $exitLog = Join-Path $smokeDirectory 'explicit-exit.log'
+    $process = Start-Desktop $exitLog @("--server.port=$port", '--race-logger.desktop.startup-timeout-seconds=30')
+    Wait-DesktopReady $process $base
+    $result = Invoke-RestMethod -Method Post -Uri "$base/api/application/shutdown?wait=true" -NoProxy `
+        -Headers @{'X-Race-Logger' = '1'} -TimeoutSec 15
+    if ($result.shutdownResult -ne 'FINISHED') { throw 'Desktop did not confirm that it is safe to close the tab' }
+    Assert-CleanExit $process $exitLog 20000
+    Write-Output 'Windows package passed launcher, startup timeout, page lifetime and confirmed exit checks.'
 } catch {
     Get-ChildItem -LiteralPath $smokeDirectory -Filter '*.log' | ForEach-Object {
         Get-Content -LiteralPath $_.FullName -Tail 100 | Write-Host

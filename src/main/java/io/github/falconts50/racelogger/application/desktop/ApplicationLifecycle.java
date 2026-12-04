@@ -2,6 +2,8 @@ package io.github.falconts50.racelogger.application.desktop;
 
 import io.github.falconts50.racelogger.application.AutoRecordingService;
 import io.github.falconts50.racelogger.application.RecordingService;
+import io.github.falconts50.racelogger.application.RecordingStatus;
+import io.github.falconts50.racelogger.application.desktop.ApplicationStatus.ShutdownResult;
 import io.github.falconts50.racelogger.configuration.DesktopSettings;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -11,6 +13,8 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -21,7 +25,7 @@ import static io.github.falconts50.racelogger.application.desktop.DesktopLifetim
 @Service
 @Slf4j
 public final class ApplicationLifecycle {
-    public record ShutdownRequested(ApplicationStatus status) {}
+    public record ShutdownChanged(ApplicationStatus status) {}
     public record PresencePing() {}
 
     private final AutoRecordingService automatic;
@@ -32,6 +36,7 @@ public final class ApplicationLifecycle {
     private final DesktopLifetime lifetime;
     private final ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1,
             Thread.ofPlatform().daemon().name("desktop-lifetime").factory());
+    private final CompletableFuture<ShutdownResult> shutdownResult = new CompletableFuture<>();
     private int ticks;
 
     public ApplicationLifecycle(AutoRecordingService automatic, RecordingService recordings,
@@ -59,7 +64,11 @@ public final class ApplicationLifecycle {
         var reason = lifetime.reason();
         return new ApplicationStatus(settings.enabled(), debugControls, reason != null,
                 settings.closeGraceSeconds(), settings.startupTimeoutSeconds(), lifetime.openPages(),
-                reason == null ? null : reason.name());
+                reason == null ? null : reason.name(), shutdownResult.getNow(null));
+    }
+
+    public CompletionStage<ApplicationStatus> awaitShutdownResult() {
+        return shutdownResult.thenApply(ignored -> status());
     }
 
     public ApplicationStatus requestShutdown() {
@@ -80,7 +89,7 @@ public final class ApplicationLifecycle {
 
     private void beginShutdown() {
         log.info("Application shutdown requested: {}", lifetime.reason());
-        try { context.publishEvent(new ShutdownRequested(status())); }
+        try { context.publishEvent(new ShutdownChanged(status())); }
         finally {
             // Allow the POST acknowledgement to reach the page before closing HTTP connections.
             scheduler.schedule(this::finishShutdown, 250, TimeUnit.MILLISECONDS);
@@ -88,15 +97,23 @@ public final class ApplicationLifecycle {
     }
 
     private void finishShutdown() {
+        ShutdownResult result = ShutdownResult.CLEANUP_FAILED;
         try {
             automatic.shutdown();
             recordings.shutdown();
             if (recordings.busy()) log.warn("Waiting for the recording to finish flushing before application exit");
             // Preserve a recording if a filesystem is slow. Never terminate the writer mid-file.
             while (recordings.busy()) LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(100));
+            result = recordings.status().state() == RecordingStatus.State.FAILED
+                    ? ShutdownResult.RECORDING_FAILED : ShutdownResult.FINISHED;
             log.info("Recording files closed; stopping the local server");
+        } catch (RuntimeException failure) {
+            log.error("Application shutdown could not finish recorder cleanup", failure);
         } finally {
-            context.close();
+            // Wake outstanding HTTP requests and notify every connected page before stopping Tomcat.
+            shutdownResult.complete(result);
+            try { context.publishEvent(new ShutdownChanged(status())); }
+            finally { context.close(); }
         }
     }
 

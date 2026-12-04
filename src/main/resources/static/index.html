@@ -13,33 +13,199 @@ button#exit{background:transparent;color:#e8eef5;border:1px solid #66758a;margin
 a,.download-link{color:#9ed5ff}.download-link{background:none;border:0;padding:0;margin:0 0 0 14px;text-decoration:underline;font-size:14px}#notice,#downloadsNotice,#presenceMessage{color:#f6c797}#notice:empty,#downloadsNotice:empty,#presenceMessage:empty{display:none}
 ul{overflow-wrap:anywhere;padding-left:22px}li{margin:12px 0}summary{cursor:pointer}details[open]>summary{margin-bottom:20px}#shutdownPanel{border-color:#a4e1bc}[hidden]{display:none!important}
 .label-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;margin:16px 0}.label-fields label{display:flex;flex-direction:column;gap:8px}.label-fields input{font:inherit;color:inherit;background:#111720;border:1px solid #66758a;border-radius:6px;padding:10px;min-width:0}.label-fields input:disabled{opacity:.5}.session-meta{display:block;color:#a7b2c2;font-size:13px;margin-top:5px}#labelsNotice{color:#f6c797}#labelsNotice:empty{display:none}
+.header-actions{flex-wrap:wrap;min-width:0}.language-picker{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:#a7b2c2}
+.language-picker select{font:inherit;color:#e8eef5;background:#111720;border:1px solid #66758a;border-radius:6px;padding:6px}
+body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([hidden]) ~ :is(section,details){display:none}
+@media(max-width:600px){body{margin:20px auto}.header-actions{gap:10px}}
 </style>
+<link rel="stylesheet" href="/analysis.css">
+<script src="/locale-messages.js" defer></script>
+<script src="/locale.js" defer></script>
+<script src="/load-map.js" defer></script>
+<script src="/pedal-chart.js" defer></script>
+<script src="/history-table.js" defer></script>
+<script src="/analysis.js" defer></script>
 <script src="/dashboard.js" defer></script>
 </head>
 <body>
-<header><div><h1>Race Logger</h1><p class="muted">Assetto Corsa Rally / Local telemetry</p></div><div class="header-actions"><strong id="state">Connecting...</strong><button id="exit" disabled>Exit application</button></div></header>
-<p id="applicationMessage" class="muted">Connecting to the application.</p><p id="presenceMessage" role="status"></p>
-<section id="shutdownPanel" class="panel" hidden aria-live="polite"><h2 id="shutdownTitle">Closing application</h2><p id="shutdownMessage"></p></section>
-<section class="panel"><h2>Automatic recording</h2>
-<div class="automation"><strong id="autoState">Checking session detection</strong><p id="autoMessage" aria-live="polite">Waiting for the local server.</p><button id="toggleAuto" disabled>Enable automatic recording</button>
-<p class="muted">Recording starts when a session becomes active and finishes when the session ends. Pausing automation leaves the current recording running until it finishes.</p></div>
-<p id="message" aria-live="polite">Contacting the local server.</p><p id="notice" role="alert"></p>
-<div class="grid"><div class="metric">CSV samples<strong id="samples">0</strong></div><div class="metric">CSV rate (Hz)<strong id="rate">0</strong></div><div class="metric">Capture (Hz)<strong id="captureRate">—</strong></div></div>
+<header><div><h1>Race Logger</h1><p class="muted" data-ui>Assetto Corsa Rally / Local telemetry</p></div><div class="header-actions"><label class="language-picker" for="interfaceLanguage"><span data-ui>Language</span> <select id="interfaceLanguage"><option lang="en" value="en">English</option><option lang="ru" value="ru">Русский</option></select></label><strong id="state" data-ui>Connecting...</strong><button id="exit" disabled data-ui>Exit application</button></div></header>
+<p id="applicationMessage" class="muted" data-ui>Connecting to the application.</p><p id="presenceMessage" role="status"></p>
+<section id="shutdownPanel" class="panel" hidden aria-live="polite"><h2 id="shutdownTitle" data-ui>Closing application</h2><p id="shutdownMessage"></p></section>
+<section id="analysisPanel" class="panel analysis" hidden aria-labelledby="analysisTitle">
+<div class="analysis-heading">
+    <h2 id="analysisTitle" data-ui>Session analysis</h2>
+    <span id="analysisCurrent" aria-live="polite" aria-atomic="true" hidden></span>
+</div>
+<p id="analysisNotice" role="status"></p><button id="analysisRetry" type="button" hidden data-ui>Retry analysis</button>
+<div id="analysisContent" hidden>
+    <div class="analysis-plots">
+        <section class="analysis-card path-card" aria-labelledby="trajectoryTitle">
+            <div class="card-heading map-heading"><h3 id="trajectoryTitle" data-ui>Trajectory</h3>
+                <div id="mapWidthControls" class="map-width" hidden>
+                    <span id="mapWidthLabel" data-ui>Window width</span>
+                    <div role="group" aria-labelledby="mapWidthLabel">
+                        <button id="mapWidth50" type="button" aria-pressed="false">50 <span data-ui>m</span></button>
+                        <button id="mapWidth100" type="button" aria-pressed="true">100 <span data-ui>m</span></button>
+                        <button id="mapWidth200" type="button" aria-pressed="false">200 <span data-ui>m</span></button>
+                    </div>
+                </div>
+            </div>
+            <div class="plot-frame map-frame">
+                <canvas id="trajectoryPlot" data-ui-aria-label aria-label="Local trajectory with a 4.5 m by 2 m car drawn to scale"></canvas>
+                <span id="trajectoryCursor" class="map-marker" aria-hidden="true" hidden><i class="cursor-load"></i></span>
+                <span id="mapClock" class="map-clock" aria-hidden="true" hidden><span data-ui>Recording time</span> <b id="mapClockValue"></b></span>
+                <p id="trajectoryNotice" hidden></p>
+            </div>
+            <div id="trajectoryLegend" class="map-legend">
+                <div class="map-scale"><span data-ui>Braking · forward</span><span data-ui>Steady</span><span data-ui>Acceleration · rearward</span></div>
+                <div class="path-keys">
+                    <span><i class="axis-key"></i><span data-ui>Position</span></span>
+                    <span><i class="load-key"></i><span data-ui>Lateral load</span></span>
+                    <span><i class="slip-key"></i><span data-ui>Body slip ≥ 8°</span></span>
+                </div>
+            </div>
+            <div id="mapNavigation" hidden>
+                <div class="distance-heading">
+                    <label for="analysisDistance" data-ui>Distance from first position</label>
+                    <output id="distanceValue" for="analysisDistance"></output>
+                </div>
+                <div class="distance-controls">
+                    <button id="distanceBack" type="button" data-ui-aria-label aria-label="Back 5 metres">−5 <span data-ui>m</span></button>
+                    <input id="analysisDistance" type="range" min="0" step="any" value="0">
+                    <button id="distanceForward" type="button" data-ui-aria-label aria-label="Forward 5 metres">+5 <span data-ui>m</span></button>
+                </div>
+                <div class="overview-heading">
+                    <h4 data-ui>Stage overview</h4>
+                    <span data-ui>Click or drag along the route</span>
+                </div>
+                <div class="plot-frame overview-frame">
+                    <canvas id="trajectoryOverview" data-ui-aria-label aria-label="Recorded route and the visible map window"></canvas>
+                </div>
+            </div>
+            <div id="detailFallback" hidden><span role="status" data-ui>Detailed samples are unavailable.</span>
+                <button id="detailRetry" type="button" data-ui>Retry details</button></div>
+        </section>
+        <div class="controls-column">
+            <section class="analysis-card tyres-card" aria-labelledby="tyresTitle">
+                <div class="card-heading"><h3 id="tyresTitle" data-ui>Tyres</h3>
+                    <span class="steering-readout"><span data-ui>Steering input</span> <b id="analysisSteer">—</b></span></div>
+                <div class="tyre-grid">
+                        <div class="tyre-reading fl"><span class="wheel-label" data-ui>Front left</span>
+                            <span class="tyre-temp"><strong id="temp-fl">—</strong> °C</span>
+                            <span class="tyre-pressure"><i class="pressure-bar" id="bar-fl" aria-hidden="true"></i><strong id="pressure-fl">—</strong> psi</span>
+                            <span class="tyre-rpm"><strong id="rpm-fl">—</strong> <span data-ui>rpm</span></span>
+                            <span id="lock-fl" class="lock-state" data-ui>No wheel data</span></div>
+                        <div class="tyre-reading fr"><span class="wheel-label" data-ui>Front right</span>
+                            <span class="tyre-temp"><strong id="temp-fr">—</strong> °C</span>
+                            <span class="tyre-pressure"><i class="pressure-bar" id="bar-fr" aria-hidden="true"></i><strong id="pressure-fr">—</strong> psi</span>
+                            <span class="tyre-rpm"><strong id="rpm-fr">—</strong> <span data-ui>rpm</span></span>
+                            <span id="lock-fr" class="lock-state" data-ui>No wheel data</span></div>
+                        <div class="tyre-reading rl"><span class="wheel-label" data-ui>Rear left</span>
+                            <span class="tyre-temp"><strong id="temp-rl">—</strong> °C</span>
+                            <span class="tyre-pressure"><i class="pressure-bar" id="bar-rl" aria-hidden="true"></i><strong id="pressure-rl">—</strong> psi</span>
+                            <span class="tyre-rpm"><strong id="rpm-rl">—</strong> <span data-ui>rpm</span></span>
+                            <span id="lock-rl" class="lock-state" data-ui>No wheel data</span></div>
+                        <div class="tyre-reading rr"><span class="wheel-label" data-ui>Rear right</span>
+                            <span class="tyre-temp"><strong id="temp-rr">—</strong> °C</span>
+                            <span class="tyre-pressure"><i class="pressure-bar" id="bar-rr" aria-hidden="true"></i><strong id="pressure-rr">—</strong> psi</span>
+                            <span class="tyre-rpm"><strong id="rpm-rr">—</strong> <span data-ui>rpm</span></span>
+                            <span id="lock-rr" class="lock-state" data-ui>No wheel data</span></div>
+                    <div class="chassis" aria-hidden="true">
+                        <i class="axle front"></i><i class="axle rear"></i><i class="shell"></i>
+                        <i class="tyre fl" id="wheel-fl"></i><i class="tyre fr" id="wheel-fr"></i>
+                        <i class="tyre rl" id="wheel-rl"></i><i class="tyre rr" id="wheel-rr"></i>
+                    </div>
+                </div>
+                <p id="tyreHelp" class="analysis-note" data-ui>Colour shows temperature and blue bars show pressure within this run. An amber outline marks possible lock-up under straight braking. Units and wheel order are provisional.</p>
+            </section>
+            <section class="analysis-card pedals-card" aria-labelledby="signalsTitle">
+                <div class="card-heading"><h3 id="signalsTitle" data-ui>Pedals</h3>
+                    <div class="pedal-values">
+                        <span class="gas-value"><i></i><span data-ui>Throttle</span> <b id="analysisGas">—</b>%</span>
+                        <span class="brake-value"><i></i><span data-ui>Brake</span> <b id="analysisBrake">—</b>%</span>
+                    </div>
+                </div>
+                <div class="plot-frame pedal-frame">
+                    <canvas id="signalsPlot" data-ui-aria-label aria-label="Throttle and brake over recording time"></canvas>
+                    <span id="signalsCursor" class="chart-marker" hidden></span>
+                    <i id="gasCursor" class="pedal-dot" aria-hidden="true" hidden></i>
+                    <i id="brakeCursor" class="pedal-dot" aria-hidden="true" hidden></i>
+                </div>
+                <span id="pedalNotice" role="status" hidden></span>
+            </section>
+        </div>
+        <aside class="instrument-rail" data-ui-aria-label aria-label="Vehicle instruments">
+            <section class="analysis-card speed-card" aria-labelledby="speedTitle">
+                <h3 id="speedTitle" data-ui>Speed</h3>
+                <div class="speed-reading"><strong id="analysisSpeed">—</strong> <span data-ui>km/h</span></div>
+                <div class="plot-frame speed-frame"><canvas id="speedPlot" data-ui-aria-label aria-label="Speed over recording time"></canvas>
+                    <span id="speedCursor" class="chart-marker" hidden></span></div>
+            </section>
+            <section class="analysis-card rose-card" aria-labelledby="roseTitle">
+                <h3 id="roseTitle" data-ui>G-force plot</h3>
+                <canvas id="rosePlot" data-ui-aria-label aria-label="Felt load relative to the car"></canvas>
+                <dl class="load-values"><div><dt id="longDirection" data-ui>Longitudinal</dt><dd id="analysisLong">—</dd></div>
+                    <div><dt id="latDirection" data-ui>Lateral</dt><dd id="analysisLat">—</dd></div></dl>
+                <p class="analysis-note" data-ui>Experimental scale</p>
+            </section>
+            <section class="analysis-card slip-card" aria-labelledby="slipTitle">
+                <h3 id="slipTitle" data-ui>Body slip</h3>
+                <div id="slipReading" class="slip-reading"><i class="slip-key"></i><strong id="analysisSlip">—</strong><span>°</span></div>
+                <p class="analysis-note" data-ui>Angle between body and travel above 18 km/h. Hatching starts at 8°.</p>
+            </section>
+        </aside>
+    </div>
+    <div class="scrubber">
+        <label for="analysisTime" data-ui>Recording time</label>
+        <output id="analysisClock" for="analysisTime"></output>
+        <input id="analysisTime" type="range" min="0" step="0.01" value="0">
+        <span id="analysisDuration"></span>
+    </div>
+</div>
+<section id="analysisHistory" hidden aria-labelledby="analysisHistoryTitle">
+    <div class="history-heading">
+        <h3 id="analysisHistoryTitle" data-ui>Recording history</h3>
+        <span id="analysisHistoryCount"></span>
+    </div>
+    <table id="analysisHistoryTable" aria-labelledby="analysisHistoryTitle">
+        <thead><tr>
+            <th scope="col" class="history-time-col" data-ui>Start time</th>
+            <th scope="col" class="history-track" data-ui>Stage</th>
+            <th scope="col" class="history-car" data-ui>Car</th>
+            <th scope="col" class="history-duration" data-ui>Duration</th>
+            <th scope="col" class="history-data" data-ui>Data</th>
+        </tr></thead>
+    </table>
 </section>
-<details id="recordingNames" class="panel"><summary>Recording names (optional)</summary>
-<p id="labelsHelp" class="muted">Manual overrides for new recordings. Leave a field blank to use its simulator name when available; missing names appear as unknown-track or unknown-car. These overrides reset when the application restarts. Current and saved recordings keep their names.</p>
-<form id="labelsForm"><div class="label-fields"><label for="trackLabel">Track<input id="trackLabel" name="track" type="text" maxlength="128" autocomplete="off" placeholder="Use simulator track" aria-describedby="labelsHelp" disabled></label><label for="carLabel">Car<input id="carLabel" name="car" type="text" maxlength="128" autocomplete="off" placeholder="Use simulator car" aria-describedby="labelsHelp" disabled></label></div>
-<button id="applyLabels" type="submit" disabled>Apply to next recordings</button><button id="retryLabels" type="button" hidden>Retry loading names</button><p id="labelsNotice" role="status"></p></form>
+</section>
+<section class="panel"><h2 data-ui>Automatic recording</h2>
+<div class="automation"><strong id="autoState" data-ui>Checking session detection</strong><p id="autoMessage" aria-live="polite" data-ui>Waiting for the local server.</p><button id="toggleAuto" disabled data-ui>Enable automatic recording</button>
+<p class="muted" data-ui>Recording starts when a session becomes active and finishes when the session ends. Pausing automation leaves the current recording running until it finishes.</p></div>
+<p id="message" aria-live="polite" data-ui>Contacting the local server.</p><p id="notice" role="alert"></p>
+<div class="grid"><div class="metric"><span data-ui>CSV samples</span><strong id="samples">0</strong></div><div class="metric"><span data-ui>CSV rate (Hz)</span><strong id="rate">0</strong></div><div class="metric"><span data-ui>Capture (Hz)</span><strong id="captureRate">—</strong></div></div>
+</section>
+<details id="recordingNames" class="panel"><summary data-ui>Recording names (optional)</summary>
+<p id="labelsHelp" class="muted" data-ui>Manual overrides for new recordings. Leave a field blank to use its simulator name when available; missing names appear as unknown-track or unknown-car. These overrides reset when the application restarts. Current and saved recordings keep their names.</p>
+<form id="labelsForm"><div class="label-fields"><label for="trackLabel"><span data-ui>Track</span> <input id="trackLabel" name="track" type="text" maxlength="128" autocomplete="off" data-ui-placeholder placeholder="Use simulator track" aria-describedby="labelsHelp" disabled></label><label for="carLabel"><span data-ui>Car</span> <input id="carLabel" name="car" type="text" maxlength="128" autocomplete="off" data-ui-placeholder placeholder="Use simulator car" aria-describedby="labelsHelp" disabled></label></div>
+<button id="applyLabels" type="submit" disabled data-ui>Apply to next recordings</button><button id="retryLabels" type="button" hidden data-ui>Retry loading names</button><p id="labelsNotice" role="status"></p></form>
 </details>
-<section id="debugControls" class="panel" hidden><h2>Debug controls</h2><p class="muted">Manual controls pause automatic recording. Enable automation again to resume session detection.</p><button id="start" disabled>Start recording</button><button id="stop" disabled>Stop recording</button></section>
-<section class="panel"><h2>Live vehicle data</h2><p class="muted">Available during a recording. Field units remain subject to simulator validation.</p><div class="grid">
-<div class="metric">Speed (km/h)<strong id="speed">—</strong></div><div class="metric">Gas (%)<strong id="gas">—</strong></div><div class="metric">Brake (%)<strong id="brake">—</strong></div><div class="metric">RPM<strong id="rpm">—</strong></div>
-<div class="metric">Gear (raw)<strong id="gear">—</strong></div><div class="metric">Steering (raw)<strong id="steering">—</strong></div><div class="metric">Fuel (raw)<strong id="fuel">—</strong></div>
+<section id="debugControls" class="panel" hidden><h2 data-ui>Debug controls</h2><p class="muted" data-ui>Manual controls pause automatic recording. Enable automation again to resume session detection.</p><button id="start" disabled data-ui>Start recording</button><button id="stop" disabled data-ui>Stop recording</button></section>
+<section class="panel"><h2 data-ui>Live vehicle data</h2><p class="muted" data-ui>Available during a recording. Field units remain subject to simulator validation.</p><div class="grid">
+<div class="metric"><span data-ui>Speed (km/h)</span><strong id="speed">—</strong></div><div class="metric"><span data-ui>Gas (%)</span><strong id="gas">—</strong></div><div class="metric"><span data-ui>Brake (%)</span><strong id="brake">—</strong></div><div class="metric"><span data-ui>RPM</span><strong id="rpm">—</strong></div>
+<div class="metric"><span data-ui>Gear (raw)</span><strong id="gear">—</strong></div><div class="metric"><span data-ui>Steering (raw)</span><strong id="steering">—</strong></div><div class="metric"><span data-ui>Fuel (raw)</span><strong id="fuel">—</strong></div>
 </div></section>
-<details class="panel"><summary>Capture diagnostics</summary><p id="timer" class="muted">Timer: not started</p><div class="grid">
-<div class="metric">Est. gaps<strong id="gaps">0</strong></div><div class="metric">Unstable reads<strong id="unstable">0</strong></div><div class="metric">ID resets<strong id="resets">0</strong></div><div class="metric">Polling (Hz)<strong id="pollRate">—</strong></div><div class="metric">Estimated source loss (%)<strong id="loss">—</strong></div>
-<div class="metric">Queue drops<strong id="drops">0</strong></div><div class="metric">Queue peak / capacity<strong id="queuePeak">—</strong></div><div class="metric">Sample p50 (ms)<strong id="interval">—</strong></div><div class="metric">Wait p95 (ms)<strong id="wait">—</strong></div><div class="metric">Read mean (µs)<strong id="readTime">—</strong></div><div class="metric">Write mean (µs)<strong id="writeTime">—</strong></div>
-</div><p class="muted">Source loss assumes sequential packet IDs; resets are counted separately. Percentiles use 0.1 ms bins. CSV counts are buffered until recording stops.</p><button id="downloadDiagnostics" disabled>Download latest diagnostics JSON</button></details>
-<section class="panel"><h2>Saved recordings</h2><p class="muted">CSV and diagnostics stay on this computer. Older recordings may not have a diagnostics file. Failed or interrupted recordings may be incomplete.</p><p id="downloadsNotice" role="status"></p><ul id="sessions"></ul></section>
+<details class="panel"><summary data-ui>Capture diagnostics</summary><p id="timer" class="muted" data-ui>Timer: not started</p><div class="grid">
+<div class="metric"><span data-ui>Est. gaps</span><strong id="gaps">0</strong></div><div class="metric"><span data-ui>Unstable reads</span><strong id="unstable">0</strong></div><div class="metric"><span data-ui>ID resets</span><strong id="resets">0</strong></div><div class="metric"><span data-ui>Polling (Hz)</span><strong id="pollRate">—</strong></div><div class="metric"><span data-ui>Estimated source loss (%)</span><strong id="loss">—</strong></div>
+<div class="metric"><span data-ui>Queue drops</span><strong id="drops">0</strong></div><div class="metric"><span data-ui>Queue peak / capacity</span><strong id="queuePeak">—</strong></div><div class="metric"><span data-ui>Sample p50 (ms)</span><strong id="interval">—</strong></div><div class="metric"><span data-ui>Wait p95 (ms)</span><strong id="wait">—</strong></div><div class="metric"><span data-ui>Read mean (µs)</span><strong id="readTime">—</strong></div><div class="metric"><span data-ui>Write mean (µs)</span><strong id="writeTime">—</strong></div>
+</div><p class="muted" data-ui>Source loss assumes sequential packet IDs; resets are counted separately. Percentiles use 0.1 ms bins. CSV counts are buffered until recording stops.</p><button id="downloadDiagnostics" disabled data-ui>Download latest diagnostics JSON</button></details>
+<section class="panel"><h2 data-ui>Saved recordings</h2>
+<p class="muted" data-ui>CSV and diagnostics stay on this computer. Older recordings may not have a diagnostics file. Failed or interrupted recordings may be incomplete.</p>
+<p class="muted" data-ui>Normal recordings and measurement runs appear together. Open another local recording or run folder below without moving its files. Additional folders are remembered until the application closes.</p>
+<form id="folderForm"><label for="folderPath" data-ui>Recording folder path</label>
+<input id="folderPath" type="text" autocomplete="off" spellcheck="false" required>
+<button id="openFolder" type="submit" data-ui>Open recording folder</button>
+<button id="refreshLibrary" type="button" data-ui>Refresh history</button></form>
+<p id="libraryNotice" role="status"></p><p id="libraryWarnings" role="status" style="white-space:pre-wrap"></p>
+<p id="downloadsNotice" role="status"></p><ul id="sessions"></ul></section>
 </body>
 </html>

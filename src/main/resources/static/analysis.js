@@ -1,0 +1,499 @@
+// Post-session review. The local map follows the shared time cursor; the overview and charts are cached.
+function createRecordingAnalysis(request) {
+    'use strict';
+    const el = id => document.getElementById(id);
+    const panel = el('analysisPanel'), slider = el('analysisTime');
+    const distanceSlider = el('analysisDistance');
+    const pedals = createPedalChart({request, seek, clock, surface, bracket, valueAt});
+    let observed = null, indexRequest = null, recordingRequest = null;
+    let retryAfterConflict = 0, conflictRetried = false;
+    let data = null, time = 0, resizeObserver = null;
+    let entries = new Map();
+    let activeKey = null, loadingKey = null;
+    const savedTimes = new Map();
+    let selectionRevision = 0;
+    const history = createRecordingHistory(key => { selectionRevision++; openRecording(key); }, clock);
+
+    function clock(seconds, precise = false) {
+        const hundredths = Math.round(seconds * 100);
+        const minutes = Math.floor(hundredths / 6000);
+        const withinMinute = (hundredths % 6000) / 100;
+        const remainder = precise ? uiNumber(withinMinute, 2).padStart(5, '0')
+            : String(Math.floor(withinMinute)).padStart(2, '0');
+        return minutes + ':' + remainder;
+    }
+
+    const map = createLoadMap();
+    const widths = [50, 100, 200];
+    let mapWidth = 100;
+    let detailUrl = null, detailWindow = null, detailPending = null, failedDetailBlock = null;
+    const corners = ['fl', 'fr', 'rl', 'rr'];
+    let temperatureRange, pressureRange, startTime;
+
+    function wheelRange(rows, column) {
+        let min = Infinity, max = -Infinity;
+        for (const row of rows) {
+            for (const value of row[column] || []) {
+                if (Number.isFinite(value)) {
+                    min = Math.min(min, value);
+                    max = Math.max(max, value);
+                }
+            }
+        }
+        return {min, max};
+    }
+
+    function inRange(value, {min, max}) {
+        return max > min ? Math.max(0, Math.min(1, (value - min) / (max - min))) : .5;
+    }
+
+    function surface(id) {
+        const canvas = el(id);
+        const {width, height} = canvas.getBoundingClientRect();
+        if (!width || !height) return null;
+        const scale = Math.min(window.devicePixelRatio || 1, 2);
+        const pixelsX = Math.round(width * scale), pixelsY = Math.round(height * scale);
+        if (canvas.width !== pixelsX) canvas.width = pixelsX;
+        if (canvas.height !== pixelsY) canvas.height = pixelsY;
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        return {ctx, width, height};
+    }
+
+    function drawSpeed() {
+        const chart = surface('speedPlot');
+        if (!chart || !data.samples.length) return;
+        const {ctx, width, height} = chart;
+        const max = Math.max(1, data.samples.reduce((peak, row) => Math.max(peak, row[1]), 0));
+        ctx.strokeStyle = '#477688';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        let segment = null;
+        for (const row of data.samples) {
+            const x = row[0] / (data.durationSeconds || 1) * width;
+            const y = height - 2 - row[1] / max * (height - 4);
+            if (segment !== row[4]) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+            segment = row[4];
+        }
+        ctx.stroke();
+    }
+
+    // A missing channel stays missing through interpolation, including individual wheels.
+    function mix(a, b, weight) {
+        return Number.isFinite(a) && Number.isFinite(b) ? a + weight * (b - a) : null;
+    }
+
+    function atOrAfter(rows, seconds) {
+        let low = 0, high = rows.length;
+        while (low < high) {
+            const mid = low + Math.floor((high - low) / 2);
+            if (rows[mid][0] < seconds) low = mid + 1;
+            else high = mid;
+        }
+        return low;
+    }
+
+    function bracket(rows, seconds, segmentColumn) {
+        const low = atOrAfter(rows, seconds);
+        const before = rows[low - 1], after = rows[low];
+        if (after && after[0] === seconds) return {before: after, after, weight: 0};
+        if (!before || !after || before[segmentColumn] !== after[segmentColumn]) return null;
+        return {before, after, weight: (seconds - before[0]) / (after[0] - before[0])};
+    }
+
+    function valueAt(pair, column, wheel) {
+        if (!pair) return null;
+        const {before, after, weight} = pair;
+        if (wheel === undefined) return mix(before[column], after[column], weight);
+        return mix(before[column]?.[wheel], after[column]?.[wheel], weight);
+    }
+
+    // Use one native physics observation for all four wheels. Flags describe that sample alone.
+    function wheelSample() {
+        if (!detailWindow || time < detailWindow.fromSeconds || time >= detailWindow.toSeconds) return null;
+        const rows = detailWindow.wheels;
+        if (!rows?.length) return null;
+        const low = atOrAfter(rows, time);
+        const before = rows[low - 1], after = rows[low];
+        if (after && after[0] === time) return after;
+        if (before && after && after[0] - before[0] > .060001) return null;
+        const nearest = !before || (after && after[0] - time < time - before[0]) ? after : before;
+        return nearest && Math.abs(nearest[0] - time) <= .03 ? nearest : null;
+    }
+
+    const assessmentLabels = {candidate: 'Possible lock-up', clear: 'No lock-up signs',
+        unassessed: 'Unassessed', missing: 'No wheel data'};
+
+    function updateTyres(instruments, steer) {
+        const sample = wheelSample();
+        el('analysisSteer').textContent = Number.isFinite(steer)
+            ? (steer > 0 ? '+' : '') + uiNumber(steer * 100, 0) + '%' : '—';
+        corners.forEach((corner, index) => {
+            const pressure = valueAt(instruments, 5, index);
+            const kelvin = valueAt(instruments, 6, index);
+            el('pressure-' + corner).textContent = uiNumber(pressure, 1);
+            const bar = el('bar-' + corner);
+            bar.hidden = !Number.isFinite(pressure);
+            if (!bar.hidden) bar.style.setProperty('--fill', Math.round(100 * inRange(pressure, pressureRange)) + '%');
+            el('temp-' + corner).textContent = Number.isFinite(kelvin) ? uiNumber(kelvin - 273.15, 1) : '—';
+            const wheel = el('wheel-' + corner);
+            const rpm = sample?.[1]?.[index], candidate = sample?.[2]?.[index];
+            let assessment = Number.isFinite(rpm) ? 'unassessed' : 'missing';
+            if (Number.isFinite(rpm) && typeof candidate === 'boolean') assessment = candidate ? 'candidate' : 'clear';
+            el('rpm-' + corner).textContent = Number.isFinite(rpm) ? uiNumber(Math.round(rpm) || 0, 0) : '—';
+            const lock = el('lock-' + corner);
+            uiSetText(lock, assessmentLabels[assessment]);
+            lock.setAttribute('data-assessment', assessment);
+            wheel.setAttribute('data-assessment', assessment);
+            // The display angle visualises input travel; road-wheel degrees are unavailable.
+            if (index < 2) wheel.style.transform = Number.isFinite(steer) ? 'rotate(' + (steer * 28) + 'deg)' : '';
+            let heat = '#c4cbc6';
+            if (Number.isFinite(kelvin)) {
+                heat = 'hsl(' + (210 - 188 * inRange(kelvin, temperatureRange)) + ' 68% 63%)';
+            }
+            wheel.style.setProperty('--heat', heat);
+        });
+    }
+
+    function showLoad(value, outputId, directionId, axis, positive, negative) {
+        const magnitude = Number.isFinite(value) ? Math.abs(value) : null;
+        el(outputId).textContent = uiNumber(magnitude, 2);
+        uiSetText(el(directionId), magnitude === null || magnitude < .005 ? axis : value > 0 ? positive : negative);
+    }
+
+    function cancelDetail() {
+        if (!detailPending) return;
+        clearTimeout(detailPending.timer);
+        detailPending.controller.abort();
+        detailPending = null;
+    }
+
+    function requestDetail() {
+        const block = Math.floor(time / 10);
+        const cached = detailWindow && time >= detailWindow.fromSeconds && time < detailWindow.toSeconds;
+        const inSeries = rows => rows?.length && time >= rows[0][0] && time <= rows.at(-1)[0];
+        if (!detailUrl || cached || (loadingKey && loadingKey !== activeKey) ||
+                (!inSeries(data.trajectory) && !inSeries(data.instruments))) {
+            cancelDetail();
+            el('detailFallback').hidden = true;
+            return;
+        }
+        el('detailFallback').hidden = failedDetailBlock !== block;
+        if (detailPending?.block === block) return;
+        cancelDetail();
+        if (failedDetailBlock === block) return;
+        const controller = new AbortController();
+        const url = detailUrl + 'time=' + encodeURIComponent(time);
+        const pending = {block, controller};
+        detailPending = pending;
+        // Quick jumps or a new capture cancel even the future request.
+        pending.timer = setTimeout(async () => {
+            try {
+                const result = await request(url, 'GET', controller.signal);
+                if (detailPending !== pending || controller.signal.aborted) return;
+                detailWindow = result;
+                failedDetailBlock = null;
+                detailPending = null;
+                seek(time);
+            } catch {
+                if (detailPending !== pending || controller.signal.aborted) return;
+                failedDetailBlock = block;
+                el('detailFallback').hidden = false;
+            } finally {
+                if (detailPending === pending) detailPending = null;
+            }
+        }, 140);
+    }
+
+    function updateMap() {
+        if (!data.trajectory.length) return null;
+        const detailRows = detailWindow && time >= detailWindow.fromSeconds && time < detailWindow.toSeconds
+            ? detailWindow.trajectory : null;
+        const route = map.render(surface('trajectoryPlot'), surface('trajectoryOverview'), time, mapWidth,
+            el('trajectoryCursor'), {start: uiText('First position'), end: uiText('Last position'), metres: uiText('m')}, detailRows);
+        el('mapClockValue').textContent = el('analysisClock').textContent;
+        const distance = route?.distance ?? map.distanceAtTime(time);
+        const total = map.totalDistance();
+        distanceSlider.value = String(distance ?? 0);
+        const displayed = uiNumber(route?.distance, 0) + ' / ' + uiNumber(total, 0) + ' ' + uiText('m');
+        el('distanceValue').textContent = displayed;
+        distanceSlider.setAttribute('aria-valuetext', displayed);
+        distanceSlider.disabled = !(total > 0);
+        el('distanceBack').disabled = !(distance > 0);
+        el('distanceForward').disabled = !Number.isFinite(distance) || distance >= total;
+        el('trajectoryNotice').hidden = Boolean(route);
+        if (!route) uiSetText(el('trajectoryNotice'), 'No position at this time.');
+        return route;
+    }
+
+    function seek(seconds = time) {
+        if (!data) return;
+        time = Math.max(startTime, Math.min(data.durationSeconds, seconds));
+        slider.value = String(time);
+        el('analysisClock').textContent = clock(time, true);
+        slider.setAttribute('aria-valuetext', clock(time, true));
+
+        // Physics can have wheel observations even when the graphics page has no usable positions.
+        requestDetail();
+        const route = updateMap();
+        pedals.update(data, time, route ? map.visiblePass() : null);
+        const primary = bracket(data.samples, time, 4);
+        const instruments = bracket(data.instruments || [], time, 1);
+        el('analysisSpeed').textContent = uiNumber(valueAt(primary, 1), 1);
+        updateTyres(instruments, valueAt(primary, 5));
+        const longitudinal = route?.longitudinal ?? valueAt(instruments, 2);
+        const lateral = route?.lateral ?? valueAt(instruments, 3);
+        const slip = valueAt(instruments, 4);
+        showLoad(longitudinal, 'analysisLong', 'longDirection', 'Longitudinal', 'Rearward', 'Forward');
+        showLoad(lateral, 'analysisLat', 'latDirection', 'Lateral', 'Rightward', 'Leftward');
+        el('analysisSlip').textContent = uiNumber(slip, 1);
+        el('slipReading').setAttribute('data-slip', String(Number.isFinite(slip) && slip >= 8));
+        const rose = surface('rosePlot');
+        if (rose) map.rose(rose, longitudinal, lateral, {
+            front: uiText('Front'), back: uiText('Rear'), left: uiText('L'), right: uiText('R'), half: uiNumber(.5, 1)
+        });
+        const speedMarker = el('speedCursor');
+        speedMarker.style.left = (100 * time / (data.durationSeconds || 1)) + '%';
+        speedMarker.hidden = !data.samples.length;
+    }
+
+    function render() {
+        if (!data) return;
+        el('analysisDuration').textContent = clock(data.durationSeconds, true);
+        drawSpeed();
+        seek(time);
+    }
+
+    function clearPlots() {
+        if (data && activeKey !== null) savedTimes.set(activeKey, time);
+        activeKey = null;
+        resizeObserver?.disconnect();
+        resizeObserver = null;
+        data = null;
+        pedals.reset();
+        cancelDetail();
+        detailUrl = null;
+        detailWindow = null;
+        failedDetailBlock = null;
+        map.setRows([]);
+        el('detailFallback').hidden = true;
+        el('analysisContent').hidden = true;
+        el('trajectoryCursor').hidden = true;
+        el('signalsCursor').hidden = true;
+        for (const id of ['signalsPlot', 'trajectoryPlot', 'trajectoryOverview', 'rosePlot', 'speedPlot']) el(id).width = 0;
+    }
+
+    function cancel() {
+        indexRequest?.abort();
+        recordingRequest?.abort();
+        indexRequest = null;
+        recordingRequest = null;
+        loadingKey = null;
+        clearPlots();
+        entries = new Map();
+        history.select(null, null);
+        history.render(entries);
+    }
+
+    function hide() {
+        if (observed === null) return;
+        observed = null;
+        retryAfterConflict = 0;
+        cancel();
+        panel.hidden = true;
+    }
+
+    function errorNotice(error, retry) {
+        // Capture can begin and finish between two status polls. Refresh the index once on a later idle poll.
+        if (error.status === 409 && !conflictRetried) retryAfterConflict = Date.now() + 1000;
+        uiSetText(el('analysisNotice'), error.status === 409
+            ? 'Analysis is unavailable while a recording is active.'
+            : 'Could not open the saved recording data ({reason}).', () => ({reason: uiText(error.message)}));
+        el('analysisRetry').hidden = false;
+        el('analysisRetry').onclick = retry;
+    }
+
+    async function openRecording(id) {
+        const selected = entries.get(id);
+        if (!selected || observed === null || loadingKey === id) return;
+        recordingRequest?.abort();
+        recordingRequest = null;
+        loadingKey = null;
+        retryAfterConflict = 0;
+        if (id === activeKey && data) {
+            history.select(activeKey, null);
+            el('analysisRetry').hidden = true;
+            uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
+            requestDetail();
+            return;
+        }
+        cancelDetail();
+        pedals.cancelPending();
+        const controller = new AbortController();
+        recordingRequest = controller;
+        loadingKey = id;
+        history.select(activeKey, loadingKey);
+        el('analysisRetry').hidden = true;
+        uiSetText(el('analysisNotice'), data ? '' : 'Loading recording…');
+        try {
+            const analysisUrl = '/api/sessions/' + encodeURIComponent(selected.id) + '/analysis';
+            const result = await request(analysisUrl
+                + (selected.source ? '?source=' + encodeURIComponent(selected.source) : ''), 'GET', controller.signal);
+            if (controller.signal.aborted) return;
+            clearPlots();
+            data = result;
+            activeKey = id;
+            map.setRows(data.trajectory);
+            const hasPositions = data.trajectory.length > 0;
+            el('mapNavigation').hidden = !hasPositions;
+            el('mapWidthControls').hidden = !hasPositions;
+            el('mapClock').hidden = !hasPositions;
+            distanceSlider.max = String(map.totalDistance() || 0);
+            const instruments = data.instruments || [];
+            const sourceQuery = selected.source ? 'source=' + encodeURIComponent(selected.source) + '&' : '';
+            const detailedPath = Number.isFinite(data.trajectory[0]?.[12]);
+            if (detailedPath || instruments.length) detailUrl = analysisUrl + '/trajectory?' + sourceQuery;
+            if (detailedPath) pedals.reset(analysisUrl + '/pedals?' + sourceQuery);
+            startTime = data.samples[0]?.[0] ?? data.trajectory[0]?.[0] ?? instruments[0]?.[0] ?? 0;
+            // Capture streams open a few milliseconds apart. Start where they overlap when possible.
+            const firstCommon = Math.max(startTime, data.trajectory[0]?.[0] ?? startTime, instruments[0]?.[0] ?? startTime);
+            const initial = firstCommon - startTime <= .25 && (!data.samples.length || bracket(data.samples, firstCommon, 4))
+                ? firstCommon : startTime;
+            time = Math.max(startTime, Math.min(data.durationSeconds, savedTimes.get(id) ?? initial));
+            slider.min = String(startTime);
+            slider.max = String(data.durationSeconds);
+            slider.disabled = data.durationSeconds <= startTime;
+            pressureRange = wheelRange(instruments, 5);
+            temperatureRange = wheelRange(instruments, 6);
+            uiSetText(el('tyreHelp'), instruments.length
+                ? 'Colour shows temperature and blue bars show pressure within this run. An amber outline marks possible lock-up under straight braking. Units and wheel order are provisional.'
+                : 'Tyre pressure and temperature are unavailable for this recording.');
+            uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
+            el('trajectoryNotice').hidden = data.trajectory.length > 0;
+            el('trajectoryLegend').hidden = !data.trajectory.length;
+            uiSetText(el('trajectoryNotice'), data.trajectoryNotice || 'No position data in this recording.');
+            el('analysisContent').hidden = false;
+            history.verified(id, result);
+            render();
+            resizeObserver = new ResizeObserver(render);
+            resizeObserver.observe(el('signalsPlot'));
+            resizeObserver.observe(el('trajectoryPlot'));
+            resizeObserver.observe(el('trajectoryOverview'));
+            resizeObserver.observe(el('rosePlot'));
+            resizeObserver.observe(el('speedPlot'));
+        } catch (error) {
+            if (!controller.signal.aborted) {
+                if (activeKey === id) clearPlots();
+                errorNotice(error, error.status === 404 ? () => refreshHistory(id) : () => openRecording(id));
+            }
+        } finally {
+            if (recordingRequest === controller) {
+                recordingRequest = null;
+                loadingKey = null;
+                history.select(activeKey, null);
+            }
+        }
+    }
+
+    async function refreshHistory(preferred) {
+        if (observed === null) return;
+        indexRequest?.abort();
+        if (preferred === '') {
+            recordingRequest?.abort();
+            recordingRequest = null;
+            loadingKey = null;
+            history.select(activeKey, null);
+        }
+        const revision = selectionRevision;
+        const controller = new AbortController();
+        indexRequest = controller;
+        panel.hidden = false;
+        el('analysisRetry').hidden = true;
+        if (!entries.size) uiSetText(el('analysisNotice'), 'Looking for completed recordings…');
+        try {
+            const rows = await request('/api/analysis/sessions', 'GET', controller.signal);
+            if (controller.signal.aborted) return;
+            const previous = revision === selectionRevision && typeof preferred === 'string' ? preferred : (loadingKey ?? activeKey);
+            entries = new Map(rows.map(row => [history.keyOf(row), row]));
+            if (activeKey !== null && !entries.has(activeKey)) clearPlots();
+            if (loadingKey !== null && !entries.has(loadingKey)) {
+                recordingRequest?.abort();
+                recordingRequest = null;
+                loadingKey = null;
+            }
+            history.select(activeKey, loadingKey);
+            history.render(entries);
+            if (!rows.length) {
+                uiSetText(el('analysisNotice'), 'Analysis will appear here after a recording finishes.');
+                return;
+            }
+            if (data) history.verified(activeKey, data);
+            openRecording(entries.has(previous) ? previous : history.keyOf(rows[0]));
+        } catch (error) {
+            if (!controller.signal.aborted) errorNotice(error, () => refreshHistory(preferred));
+        } finally {
+            if (indexRequest === controller) indexRequest = null;
+        }
+    }
+
+    function recordingChanged(recording) {
+        if (!['IDLE', 'COMPLETED', 'FAILED'].includes(recording.state)) return hide();
+        const key = recording.state + '/' + (recording.recordingId || '');
+        if (observed === key) {
+            if (!retryAfterConflict || Date.now() < retryAfterConflict) return;
+            conflictRetried = true;
+        } else {
+            conflictRetried = false;
+        }
+        retryAfterConflict = 0;
+        observed = key;
+        refreshHistory('');
+    }
+
+    slider.oninput = () => seek(Number(slider.value));
+    for (const width of widths) {
+        el('mapWidth' + width).onclick = () => {
+            mapWidth = width;
+            for (const option of widths) el('mapWidth' + option).setAttribute('aria-pressed', String(option === width));
+            if (data) seek();
+        };
+    }
+    function seekDistance(metres) {
+        if (!data) return;
+        const selected = map.timeAtDistance(metres, time);
+        if (Number.isFinite(selected)) seek(selected);
+    }
+    function stepDistance(metres) {
+        const at = Number(distanceSlider.value);
+        seekDistance(Math.max(0, Math.min(map.totalDistance(), at + metres)));
+    }
+    distanceSlider.oninput = () => seekDistance(Number(distanceSlider.value));
+    distanceSlider.onkeydown = event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        stepDistance((event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 25 : 5));
+    };
+    el('distanceBack').onclick = () => stepDistance(-5);
+    el('distanceForward').onclick = () => stepDistance(5);
+    el('detailRetry').onclick = () => { failedDetailBlock = null; if (data) requestDetail(); };
+
+    function pickMap(event, overview) {
+        if (!data) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        const picked = map.pick(event.clientX - rect.left, event.clientY - rect.top, overview);
+        if (Number.isFinite(picked)) seek(picked);
+    }
+    el('trajectoryPlot').onclick = event => pickMap(event, false);
+    const overview = el('trajectoryOverview');
+    overview.onpointerdown = event => {
+        if (!data || !event.isPrimary || event.button !== 0) return;
+        overview.setPointerCapture(event.pointerId);
+        pickMap(event, true);
+    };
+    overview.onpointermove = event => {
+        if (overview.hasPointerCapture(event.pointerId)) pickMap(event, true);
+    };
+    return {recordingChanged, hide, render, refreshHistory};
+}

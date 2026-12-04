@@ -6,6 +6,7 @@ import io.github.falconts50.racelogger.application.measurement.ProbeSnapshot;
 import io.github.falconts50.racelogger.application.measurement.ProbePage;
 import io.github.falconts50.racelogger.application.measurement.ProbeSource;
 import io.github.falconts50.racelogger.configuration.ProbeSettings;
+import io.github.falconts50.racelogger.configuration.ChannelsSettings;
 import io.github.falconts50.racelogger.application.measurement.ProbeRecorder;
 import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
 import io.github.falconts50.racelogger.infrastructure.timing.JavaPollingTimer;
@@ -224,12 +225,16 @@ class RecordingServiceTest {
         }).when(store).saveDiagnostics(any(UUID.class), any(SessionDiagnostics.class));
         var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
+            var beforeCapture = service.analysisCancellation();
+            assertThat(beforeCapture.getAsBoolean()).isFalse();
             UUID id = UUID.fromString(service.start().recordingId());
+            assertThat(beforeCapture.getAsBoolean()).isTrue();
             await(() -> service.status().samples() >= 5);
             service.stop();
             assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(service.active(id)).isTrue();
             assertThat(service.busy()).isTrue();
+            assertThat(service.analysisCancellation().getAsBoolean()).isTrue();
             assertThat(service.status().state()).isEqualTo(RecordingStatus.State.STOPPING);
             assertThat(Files.readAllLines(store.path(id)))
                     .hasSize((int) pending.get().recording().samples() + 1);
@@ -239,6 +244,8 @@ class RecordingServiceTest {
             await(() -> !service.busy());
             assertThat(service.status().state()).isEqualTo(RecordingStatus.State.COMPLETED);
             assertThat(store.readDiagnostics(id)).isEqualTo(pending.get());
+            assertThat(beforeCapture.getAsBoolean()).isTrue();
+            assertThat(service.analysisCancellation().getAsBoolean()).isFalse();
         } finally {
             release.countDown();
             service.shutdown();
@@ -337,7 +344,7 @@ class RecordingServiceTest {
         var probeClosed = new AtomicBoolean();
         var probeReads = new java.util.concurrent.atomic.AtomicInteger();
         var probes = new ProbeRecorder(
-                new ProbeSettings(true, 20, 10, 100),
+                new ProbeSettings(true, 20, 10, 100), new ChannelsSettings(false, 20, null),
                 () -> {
                     Thread owner = Thread.currentThread();
                     return new ProbeSource() {
@@ -442,7 +449,7 @@ class RecordingServiceTest {
         var store = new CsvRecordingStore(temp.toString());
         var reads = new java.util.concurrent.atomic.AtomicInteger();
         var closed = new AtomicBoolean();
-        var probes = new ProbeRecorder(new ProbeSettings(true, 20, 10, 100),
+        var probes = new ProbeRecorder(new ProbeSettings(true, 20, 10, 100), new ChannelsSettings(false, 20, null),
                 () -> {
                     Thread owner = Thread.currentThread();
                     return new ProbeSource() {

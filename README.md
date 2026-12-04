@@ -1,8 +1,10 @@
 # Race Logger
 
-Race Logger records Assetto Corsa Rally telemetry on Windows x64 and saves it as CSV. Use the local browser dashboard to check recording status and download your runs.
+Race Logger records Assetto Corsa Rally telemetry on Windows x64 and saves it as CSV. The local dashboard shows recording status while you drive and opens the latest completed recording for review after capture.
 
 [English](#quick-start-windows-x64) · [Русский](#быстрый-старт-windows-x64)
+
+[![Race Logger session analysis: trajectory, tyres, pedals, speed, G-force and body slip](docs/images/session-analysis.png)](docs/images/session-analysis.png)
 
 ## Quick start (Windows x64)
 
@@ -13,6 +15,14 @@ Race Logger records Assetto Corsa Rally telemetry on Windows x64 and saves it as
 
 You can switch back to the game or minimize the browser. Closing the last Race Logger tab finishes the recording and exits the app after a short delay.
 
+The dashboard uses your browser's preferred language where available. Use the language selector in the header to switch between English and Русский. Your choice is saved in this browser. To stop the server from the page, choose **Exit application** and wait for the confirmation that you can close the tab.
+
+### If Chrome blocks the download
+
+Chrome may block the Windows ZIP containing `RaceLogger.exe`. Press **Ctrl+J** to see the warning for your download. Google lists uncommon or unfamiliar files as one possible reason. The exact trigger for this build is unknown. [Chrome download warnings](https://support.google.com/chrome/answer/6261569?hl=en)
+
+Once you launch Race Logger, it looks for saved runs in the default and configured recording folders, measurement run folders, and any local folders you explicitly add. This is how the dashboard builds its recording history. You can review the code and change how your fork finds recordings. [Folder discovery](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/RecordingLibrary.java) · [CSV listing](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/CsvRecordingStore.java)
+
 ## Быстрый старт (Windows x64)
 
 1. Открой [GitHub Releases](https://github.com/falcon-ts50/race-logger-urn/releases). В разделе **Assets** скачай ZIP с `Windows-x64` в имени (не **Source code**).
@@ -22,19 +32,76 @@ You can switch back to the game or minimize the browser. Closing the last Race L
 
 Можно переключаться в игру и сворачивать браузер. Если закрыть последнюю вкладку Race Logger, программа допишет запись и завершится после небольшой паузы.
 
+Панель подбирает язык по настройкам браузера. В шапке можно переключиться между русским и английским. Браузер запомнит выбор. Чтобы завершить работу кнопкой на странице, нажми **Выйти из приложения** и дождись сообщения, что вкладку можно закрыть.
+
+### Если Chrome блокирует скачивание
+
+Chrome может заблокировать скачивание ZIP-архива с `RaceLogger.exe`. Нажми **Ctrl+J**, чтобы увидеть предупреждение для своей загрузки. По данным Google, одна из возможных причин — редкий или незнакомый файл. Точная причина для этой сборки неизвестна. [Справка Chrome о блокировке загрузок](https://support.google.com/chrome/answer/6261569?hl=ru)
+
+Чтобы показать историю заездов, Race Logger после запуска ищет записи в стандартной и настроенной папках записей, в папках измерительных заездов и в локальных папках, которые ты добавил вручную. Можно изучить этот код и изменить правила поиска в своём форке. [Выбор папок](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/RecordingLibrary.java) · [Поиск записей CSV](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/CsvRecordingStore.java)
+
 ## Measurement profiles / Измерение нагрузки и новых каналов
 
-The Windows package includes **Measure-Baseline.cmd** and **Measure-Channels.cmd**.
-Both launch the same EXE and collect process CPU/memory and capture counters at approximately 1 Hz.
-Channels additionally records bounded, explicitly experimental raw physics/graphics page snapshots
-at a requested 50 Hz. The primary telemetry CSV keeps its existing timing and format.
-See the [measurement guide / инструкция по измерению](docs/MEASUREMENT.md).
+Launch **RaceLogger.exe** for a normal run. It saves the primary CSV and a compact `*-channels.csv` for the dashboard alongside its `*-channels.json` metadata. The default interval for the extra physics and position channels is 20 ms (50 Hz target) for the duration of the recording. Keep these files with the main CSV when moving a run.
 
-Для контрольного заезда сначала запусти **Measure-Baseline.cmd**, затем после закрытия приложения —
-**Measure-Channels.cmd**. По умолчанию каждый прогон длится 5 минут и сохраняет отдельную папку
-в `%USERPROFILE%\\RaceLogger\\measurements`. Приложение завершает запись штатно.
-Обычный **RaceLogger.exe** запускается без диагностического опроса.
-Значения новых каналов проверяются на реальном заезде; этот режим ещё не является аналитической панелью.
+Для обычного заезда запусти **RaceLogger.exe**. Рядом с основным CSV сохраняются `*-channels.csv` с данными для приборов и `*-channels.json` с описанием записи. Дополнительные каналы опрашиваются до конца заезда с целевым интервалом 20 мс. При переносе записи сохраняй папку целиком.
+
+| Windows launcher | Captured data / Что записывает |
+|---|---|
+| **Measure-Baseline.cmd** | Primary CSV only / Только основной CSV |
+| **Measure-Standard.cmd** | Same channels as RaceLogger.exe / Штатная запись с каналами дашборда |
+| **Measure-Channels.cmd** | Primary CSV and bounded raw page samples / Основной CSV и диагностические снимки страниц |
+
+The compact channel file stores 20 physics values and two position coordinates, with individual page times and validity. It includes all four wheel rotation channels. The raw Channels profile saves bounded page prefixes (800 bytes of physics and 1,588 bytes of graphics) for investigating additional fields.
+
+Штатный режим сохраняет выбранные каналы, в том числе четыре скорости колёс. Для изучения новых полей используй **Measure-Channels.cmd**: он сохраняет снимки фиксированных областей памяти физики и графики. Если поле отсутствует в компактном CSV, извлечь его задним числом можно только при наличии сырых снимков, в которые это поле попало.
+
+Each measurement launcher also records process CPU and memory. Для сравнения нагрузки пройди один спецучасток в режимах **Baseline** и **Standard**. [Measurement guide / Инструкция по измерению](docs/MEASUREMENT.md)
+
+## Review a recording / Разбор заезда
+
+The dashboard opens the latest completed recording. Move the timeline or select a point on the map or pedal chart to inspect the same instant across the instruments. To open an older run, select its row in **Recording history** below the timeline. Runs are grouped by local start date, newest first. The table shows start time, stage, car, duration and available data. Returning to a recording in the same tab restores its time cursor. Speed, throttle, brake and the steering input come from the primary CSV. The extra instruments read the compact channel file or a legacy raw Channels recording. A primary-only recording supports speed and pedals.
+
+The main map follows the car with a fixed orientation. Its width defaults to **100 m**. Choose **50 m** to inspect an apex or **200 m** for a sequence of corners. The reference car measures **4.5 × 2 m** at every zoom level. Click or drag along the full-stage overview to move the viewing window. Use the distance slider or the **−5 m / +5 m** buttons for fine adjustments. With the distance slider focused, the arrow keys step 5 m and Shift + arrow steps 25 m. During a standstill, use the timeline to move between samples at the same position.
+
+The pedal chart shows the current passage through the map window. Its time axis runs from entry to exit and follows zoom, position and window size. The vertical scale stays at 0–100%. Drag across the chart to inspect the selected interval with the time axis held steady until release. Recordings without position data use the full recording timeline.
+
+The thin reference line follows the measured position from the first observed point. Rearward load under acceleration colours the path red, steady motion green and forward load under braking blue. The ribbon extends on the side of the felt lateral load shown by the G-force plot. Hatching marks a horizontal body slip angle of at least 8° at speeds of 18 km/h or more. This angle describes the direction of travel relative to the car's longitudinal axis. Individual tyre lock-up requires separate evidence.
+
+После сохранения заезда панель открывает последнюю запись. Двигай ползунок или щёлкни по траектории либо графику педалей. Все приборы покажут один момент. Чтобы открыть другой заезд, нажми на строку в **«Истории заездов»** под шкалой времени. Записи сгруппированы по местной дате старта, свежие сверху. В таблице видны время старта, спецучасток, машина, длительность и доступные данные. При возврате к записи в той же вкладке восстанавливается положение курсора. Скорость, газ, тормоз и положение руля берутся из основного CSV. Карта, перегрузки, шины и угол скольжения используют данные из штатной записи или старого профиля **Channels**. Для старого одиночного CSV доступны скорость и педали.
+
+Основная карта следует за машиной и сохраняет ориентацию. По умолчанию окно охватывает **100 м по горизонтали**. Выбери **50 м** для разбора апекса или **200 м** для связки поворотов. Кузов условного автомобиля размером **4,5 × 2 м** масштабируется вместе с трассой. На обзорной карте внизу можно щёлкнуть по другому повороту или перетащить рамку вдоль трассы. Для точного перемещения есть ползунок пройденного пути и кнопки **−5 м / +5 м**. Когда фокус на ползунке пути, стрелки перемещают курсор на 5 м, а Shift со стрелкой — на 25 м. Для разбора остановки пользуйся шкалой времени.
+
+График педалей показывает текущий проезд через видимую область карты — от входа в кадр до выхода. При смене масштаба или положения меняется интервал времени. Шкала нажатия всегда от 0 до 100%. Пока ведёшь курсор по графику с зажатой кнопкой мыши, границы времени остаются на месте. В записях без координат график охватывает весь заезд.
+
+Тонкая линия показывает измеренную траекторию от первой доступной позиции. Красный цвет означает разгон, зелёный — движение с продольной перегрузкой около нуля, синий — замедление. Лента растёт в сторону боковой перегрузки, показанную на розе. Штриховка отмечает угол между продольной осью кузова и направлением движения от 8° при скорости от 18 км/ч. Это ориентир для разбора движения машины. Для определения блокировки отдельного колеса и момента отпускания тормоза нужна отдельная проверка.
+
+The tyre widget shows wheel RPM at the cursor. An amber outline marks sustained under-rotation during eligible straight-line braking. The assessment uses a rolling radius estimated from the same recording. A corner, low speed, light braking or insufficient calibration can leave the assessment unavailable while RPM is still visible.
+
+Под давлением каждой шины отображаются обороты на выбранный момент. Янтарный контур отмечает признаки блокировки этого колеса при торможении по прямой. Для штатной записи и старого профиля Channels обороты вычисляются из сохранённых каналов. В Baseline угловые скорости отсутствуют. [Wheel RPM and braking analysis / Обороты и разбор торможения](docs/WHEEL-SLIP.md).
+
+The front wheel drawing follows the steering command. Tyre colours run from cooler to warmer within the recording, and a blue bar at each wheel shows relative pressure. The displayed temperature and pressure units and FL/FR/RL/RR assignment are provisional for Rally 0.7. Missing samples and gaps have no reading.
+
+The saved history automatically includes the configured output, the normal `~/RaceLogger/recordings`
+directory and up to 256 run folders directly under `~/RaceLogger/measurements` (newest folder names first).
+The analysis selector includes only finalized recordings with valid completion diagnostics. The download
+list also shows legacy/partial CSVs with an explicit reason when analysis is unavailable.
+
+Чтобы посмотреть измерительный ZIP, распакуй **весь** запуск, сохранив `recordings`, вложенную
+`.sessions` и соседние файлы каналов и JSON. Обычные записи и измерения в стандартных папках появляются
+автоматически. Для архива в другом месте вставь полный путь в поле **«Путь к папке записей»**
+и нажми **«Открыть папку заезда»**. Можно указать саму `recordings` или содержащую её папку запуска.
+Перезапуск и команды PowerShell не нужны. **«Обновить историю»** перечитывает список после распаковки.
+
+This is a local path field, not a browser upload or an operating-system file picker. Additional folders
+are read-only library sources, remembered for this application session only (at most 32).
+Opening them does **not** redirect new recordings, move files, generate missing diagnostics, or modify
+archives. The source directory is displayed for each item; copied UUIDs in different directories remain
+separate. Folder selection and analysis wait until capture finishes. Both normal and debug launchers
+use the library; debug mode is not required for review. Network/UNC and relative paths are not accepted.
+
+The advanced `--race-logger.recording-directory` setting still changes the actual recording output;
+it is not needed just to inspect another folder.
 
 ## Windows portable version: advanced usage
 
@@ -114,7 +181,7 @@ Settings: `--race-logger.auto-record.enabled` (default true), `--race-logger.aut
 JDK 25 and Maven 3.9+:
 ```sh
 mvn clean verify
-node --test src/test/js/dashboard.test.mjs
+node --test "src/test/js/*.test.mjs"
 java --enable-native-access=ALL-UNNAMED -jar target/race-logger-0.1.0-SNAPSHOT.jar
 ```
 Open http://127.0.0.1:8080/. Linux can start the server and inspect/export files, but native capture is Windows x64 only. Use --server.port=8090 to change the port and --race-logger.recording-directory=/your/path to change storage.
@@ -152,6 +219,14 @@ The UI and diagnostics JSON expose requested delay, actual wait/read/sample inte
 | `GET /api/sessions` | UUIDs of finished CSVs |
 | `GET /api/sessions/details` | Readable filenames, dates, sequence, labels and origins, newest first |
 | `GET /api/sessions/{id}/export` | CSV download |
+| `GET /api/analysis/sessions` | Completed recordings grouped in the UI by local start date. The index includes source, stage, car, duration in seconds and trajectory availability when known |
+| `GET /api/sessions/{id}/analysis?source={source}` | Time-aligned overview from a library source; omission keeps the current-output API |
+| `GET /api/sessions/{id}/analysis/trajectory?time={seconds}&source={source}` | Local trajectory and native wheel RPM/braking candidates near the recording cursor, with interval bounds and cumulative horizontal distance |
+| `GET /api/sessions/{id}/analysis/pedals?from={seconds}&to={seconds}&source={source}` | Primary pedal and speed samples for the selected recording-relative interval |
+| `GET /api/library/sessions` | Source-qualified recordings, directory origins, analysis eligibility and discovery warnings |
+| `POST /api/library/folders` | Register an existing local folder for read-only review (`{"path":"absolute local path"}`); requires local mutation guard |
+| `GET /api/library/{source}/sessions/{id}/export` | Download the CSV from this source, including legacy files |
+| `GET /api/library/{source}/sessions/{id}/diagnostics` | Download this source's saved diagnostics when present |
 | `GET /api/sessions/{id}/diagnostics` | Persisted JSON download; 404 for older/missing sidecars |
 | `GET /api/application` | Desktop/debug settings, connected page count and shutdown state |
 | `WS /api/application/presence` | Same-origin page lifetime connection and shutdown notification |
@@ -159,10 +234,12 @@ The UI and diagnostics JSON expose requested delay, actual wait/read/sample inte
 | `GET /api/recording/labels`, `POST /api/recording/labels` | Read/apply optional track/car overrides for future recordings |
 | `POST /api/recording/start`, `POST /api/recording/stop` | Manual controls; debug mode only |
 | `POST /api/application/shutdown` | Acknowledge graceful application exit with HTTP 202 |
+| `POST /api/application/shutdown?wait=true` | Request exit and wait for the recorder's final shutdown result |
+| `GET /api/application?wait=true` | Observe the final result of an ongoing shutdown, or get current status if running |
 
 All POST endpoints require `X-Race-Logger: 1`. Recording commands are rejected once shutdown begins. Active CSV/diagnostics exports return 409 until finalization completes. The server binds to loopback by default; keep it local.
 
 Sidecar schema version 2 includes the recording UUID, automatic/manual trigger, requested/start/end UTC timestamps, termination reason, capture settings and final `RecordingStatus` with packet gaps, queue drops and timing summaries. Its `recordingFile` descriptor adds readable filenames, date, daily sequence and labels with their origins. Version 1 remains readable without that descriptor. Sidecars are published by a same-directory atomic rename. Failure to save metadata marks the run FAILED and pauses automation; the existing CSV stays available. A missing sidecar after a crash is not evidence that the CSV is complete.
 
 ## Limitations
-Real-game captures have exercised automatic start and capture near 333 Hz. Exact field units, broader game-version compatibility, edge-case session transitions and the new desktop lifetime still need validation on the target setup. Live values exist during recording only. Recording stops after five seconds without changed packets, one hour, debug manual stop, application exit, or the experimental all-zero heuristic after prior active telemetry. The latter is not authoritative session status and can be disabled. The WebSocket currently manages page lifetime only; graphics coordinates and advanced analysis are not implemented. See [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and [validation](docs/VALIDATION.md).
+Real-game captures have exercised automatic start and capture near 333 Hz. The offline cockpit uses candidate Rally 0.7 fields for trajectory, body attitude, loads and tyres. Absolute G scale, tyre units, wheel slip classification and EVO support require separate validation. Recording stops after five seconds without changed packets, one hour, debug manual stop, application exit, or the experimental all-zero heuristic after prior active telemetry. The heuristic can be disabled. See [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and [validation](docs/VALIDATION.md).

@@ -40,24 +40,73 @@ Diagnostics schema 2 embeds the recording-file descriptor, including raw labels 
 
 Loopback-only Tomcat, Host validation, same-origin WebSockets, frame embedding denial and a custom mutation header mitigate cross-site browser requests. Not a network service or a security boundary against local processes. CSV/sidecar export accepts UUIDs only and rejects symbolic links. Files may be partial; a successfully published sidecar records the capture result but does not promise fsync-level durability.
 
-The optional measurement probe is disabled by default. When enabled, the existing collector
-opens additional bounded physics/graphics views and copies them at a requested 20 ms cadence.
-Owned byte arrays enter a separate 512-slot SPSC queue; its writer performs Base64 serialization
-and disk I/O. Both native views close on the collector thread. Optional startup finishes before
-the shared capture clock begins. Probe sampling continues while physics packets are frozen.
-At stop, the primary CSV flushes before waiting for optional probe drain; probe atomic summary
-publication finishes before the primary recording's final diagnostics. A probe failure is
-visible through its status/report and does not invalidate the main CSV. Duration and snapshot
-limits stop only the probe. Raw prefixes and candidate packet stability are exploratory data,
-not a validated simulator schema. See [probe contract](PROBE-CHANNELS.md).
+By default the Rally adapter samples additional physics and graphics fields at a target of 50 Hz until the primary capture ends. The main CSV retains its original schema and cadence. The collector owns both read-only mappings and timestamps the pages separately on the primary monotonic clock. The bounded auxiliary writer serializes selected channels into `*-channels.csv`. Its companion JSON identifies the recording, page availability and final counters. Unavailable pages leave their instruments empty. If the source fails after capture has started, a successfully drained compact file can be read up to its last sample. Its summary records the PARTIAL state and reason. A writer or finalization failure leaves the primary recording independently available. The original raw Channels profile writes bounded Base64 page snapshots for investigating other fields. Baseline disables both auxiliary formats. See the [measurement guide](MEASUREMENT.md).
 
 The Windows measurement harness samples only its PID-verified RaceLogger process, once per
 second, and stores raw process CPU time-derived utilization, working set/private bytes and
 capture counters. Browser/game load is outside that measurement. It uses the same packaged
-application for both profiles and never kills the recorder.
+application for all three profiles and never kills the recorder.
 
-Future analysis consumes finalized recordings with bounded memory. Recording mode suspends
-analysis work, including background processing, and keeps the existing light dashboard.
-Independent physics/graphics/static time axes must be correlated by capture timestamps rather
-than equal packet IDs. SQLite metadata, binary recordings and frontend framework changes
-remain deferred until measured needs justify them.
+The local analysis view reads finalized recordings on demand and returns a bounded overview.
+`RecordingLibrary` discovers the configured writer root, the default recordings root, and one level
+of standard measurement runs. A guarded local POST can register another existing folder for the
+application session. These stores are used only for reads; the injected writer store is never replaced.
+Canonical directory deduplication and opaque directory-derived source IDs qualify the stable recording
+UUIDs, so copies in different folders cannot redirect each other's analysis or downloads. Files stay
+in place with their manifests and sidecars. Discovery is capped at 256 runs with a visible warning;
+additional local folders are capped at 32. No arbitrary disk recursion or uploaded file execution occurs.
+The original current-output API remains available. New library links carry a source identifier, not
+an arbitrary filesystem path, and retain active-recording and finalized-sidecar guards.
+Main CSV timestamps align speed and pedals with both compact and legacy raw channel data on the
+recording's monotonic clock. A missing channel file leaves the speed and pedal traces available.
+Discontinuities split the trace within the recording. A new capture takes priority over analysis.
+The Rally top-down view projects +X to screen-left and +Z to screen-up, with uniform scale and
+the same projection for the trace and time cursor. Inverting only Z mirrors the driving directions.
+This handedness is checked against the Rally 0.7 calibration annotated by the driver: first right,
+then left. The previous projection rendered the first bend counterclockwise (about 125 degrees)
+and the second clockwise (about 91 degrees); the corrected projection restores their directions.
+This establishes display handedness for that capture, not geographic north or an EVO axis contract.
+Stored coordinates retain their original axes. The overview appends optional steering to primary
+rows and optional body-relative load, heading, horizontal world velocity and slip to trajectory rows. Physics instruments have
+their own timestamped series so wheel values remain available even without a usable position.
+
+Trajectory rows also carry accumulated horizontal distance in metres. The reader sums X/Z
+displacements between consecutive valid positions in the same segment before downsampling.
+The distance increases in reverse, stays constant at a standstill and excludes the gap at a reset.
+The time cursor distinguishes multiple visits to one place and times spent at the same distance.
+
+The full-route overview provides context for a local camera with a fixed horizontal span of
+50, 100 or 200 metres. Both views keep the same orientation. The reference car uses a 4.5 m
+length and 2 m width in the local projection. Detailed trajectory reads use seek positions
+and decoder state saved during the overview scan so the local geometry uses the same origin,
+segment boundaries and distance as the full route. The server keeps seek indexes for the two
+most recently used recordings. Each detail response covers a ten-second cursor interval,
+with up to ten seconds of surrounding samples on either side. Starting a recording cancels
+analysis reads.
+
+The pedal plot traces the continuous pass containing the selected time. Its limits are the nearest
+rectangle crossings in each direction along the recorded sequence, or the ends of the current
+position segment. The client interpolates entry and exit times at the edges. The detailed primary
+CSV samples use the same recording clock. The chart holds its time axis during a drag and
+recomputes it on release. The global time slider and speed overview retain the full run.
+
+The body-forward unit vector in raw X/Z is (−sin heading, cos heading). A comparison against the
+world and local horizontal velocity vectors in the Rally recording supports this convention even in
+reverse. The raw longitudinal acceleration channel is positive under acceleration, so felt load
+points rearward on the rose. The lateral channel is positive for felt load to the driver's right.
+Both views use these same channels. Each ribbon cross-section starts on the measured line and
+ends on the corresponding side of the vehicle. An unavailable heading suppresses the ribbon.
+The cursor can still mark a measured position. Measured world velocity supplies the direction of
+travel independently of body heading, including in reverse.
+
+The experimental slip reading is the acute angle between the horizontal local velocity and the
+longitudinal body axis, atan2(|local X|, |local Z|). The absolute components handle reverse.
+Only observations with horizontal speed of at least 5 m/s qualify. The plotted hatching threshold
+of 8° is a display choice. A tyre can lock while the car still travels straight.
+
+Wheel pressures and core temperatures are candidate four-channel arrays. The UI assumes psi and
+Kelvin (displayed as °C), with FL, FR, RL, RR order. The temperature colour scale and pressure
+bars span their respective recorded ranges. No optimal operating range has been calibrated. Front-wheel rotation is a
+schematic projection of the normalized steering input.
+
+Wheel RPM and braking assessments use the native physics samples of the requested time window. The overview scan estimates four effective rolling radii from up to 4,096 coasting observations. The compact reader joins the nearest primary controls within 10 ms using sparse seek offsets and two adjacent native rows. A raw physics snapshot already has the controls for that instant. The client selects a nearby physics measurement for the cursor and clears the wheel readings when it crosses a data gap. The event thresholds and validation procedure are in the [wheel analysis guide](WHEEL-SLIP.md).

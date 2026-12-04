@@ -1,5 +1,6 @@
 package io.github.falconts50.racelogger.infrastructure.persistence;
 
+import io.github.falconts50.racelogger.application.RecordingStatus;
 import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
 import io.github.falconts50.racelogger.domain.SessionMetadata;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
@@ -154,8 +155,36 @@ public final class CsvRecordingStore {
 
     public SessionDiagnostics readDiagnostics(UUID id) throws IOException {
         refreshDescriptors();
-        try { return MAPPER.readValue(Files.readAllBytes(diagnosticsPath(id)), SessionDiagnostics.class); }
-        catch (JacksonException failure) { throw new IOException("Cannot parse session diagnostics for " + id, failure); }
+        return readFinalSidecar(id);
+    }
+
+    private SessionDiagnostics readFinalSidecar(UUID id) throws IOException {
+        try (var input = Files.newInputStream(diagnosticsPath(id), LinkOption.NOFOLLOW_LINKS)) {
+            return MAPPER.readValue(input, SessionDiagnostics.class);
+        } catch (JacksonException failure) {
+            throw new IOException("Cannot parse session diagnostics for " + id, failure);
+        }
+    }
+
+    /** Only the atomically published diagnostics can distinguish a finished CSV from a crash remnant. */
+    public Optional<SessionDiagnostics> completedDiagnostics(UUID id) {
+        if (!exists(id) || !Files.isRegularFile(diagnosticsPath(id), LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
+        try {
+            var sidecar = readFinalSidecar(id);
+            if (sidecar != null && (sidecar.schemaVersion() == 1 || sidecar.schemaVersion() == 2)
+                    && id.toString().equals(sidecar.recordingId()) && sidecar.endedAt() != null
+                    && sidecar.recording() != null && id.toString().equals(sidecar.recording().recordingId())
+                    && sidecar.recording().state() == RecordingStatus.State.COMPLETED
+                    && sidecar.recording().samples() > 0 && sidecar.startedAt() != null)
+                return Optional.of(sidecar);
+        } catch (IOException unreadable) {
+            log.debug("Cannot read final diagnostics for {}", id, unreadable);
+        }
+        return Optional.empty();
+    }
+
+    public Optional<Instant> completedStart(UUID id) {
+        return completedDiagnostics(id).map(SessionDiagnostics::startedAt);
     }
 
     public List<UUID> list() throws IOException {

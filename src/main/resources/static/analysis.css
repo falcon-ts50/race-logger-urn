@@ -1,0 +1,277 @@
+/* Keep the lightweight recorder narrow; give the completed run its full instrument panel. */
+:root:has(#analysisPanel:not([hidden])) {
+    color-scheme: light;
+    background: #edf0eb;
+    color: #172820;
+}
+body:has(#analysisPanel:not([hidden])) {
+    max-width: 1500px;
+    margin-top: clamp(14px, 2vw, 28px);
+    --page-card: #fafbf8;
+    --page-rule: #c4cfc5;
+    --page-muted: #485e53;
+}
+body:has(#analysisPanel:not([hidden])) :is(.muted, .language-picker, .session-meta, #applicationMessage) { color: var(--page-muted); }
+body:has(#analysisPanel:not([hidden])) :is(.panel, .metric) {
+    background: var(--page-card); border-color: var(--page-rule);
+}
+body:has(#analysisPanel:not([hidden])) .metric { background: #edf1ec; }
+body:has(#analysisPanel:not([hidden])) :is(button#exit, .language-picker select, .label-fields input, #folderPath) {
+    color: #21382c; border-color: #8d9f90; background: var(--page-card);
+}
+body:has(#analysisPanel:not([hidden])) :is(a, .download-link) { color: #265e8b; }
+body:has(#analysisPanel:not([hidden])) .automation strong { color: #17653d; }
+body:has(#analysisPanel:not([hidden])) :is(#notice, #downloadsNotice, #presenceMessage, #labelsNotice) { color: #864214; }
+body:has(#analysisPanel:not([hidden])) #analysisPanel { background: #e6ebe4; border-color: #bfcac0; }
+body:has(#analysisPanel:not([hidden])) header h1 { letter-spacing: -.045em; }
+body:has(#analysisPanel:not([hidden])) header p { margin: 4px 0 0; }
+body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
+.analysis {
+    --surface: #fcfcf9;
+    --rule: #c6d0c7;
+    --muted: #485e53;
+    --gas: #168455;
+    --brake: #bb4738;
+    background: #e6ebe4;
+    padding: clamp(12px, 1.4vw, 22px);
+}
+.analysis *, .analysis *::before, .analysis *::after { box-sizing: border-box; }
+.analysis-heading, .card-heading, .pedal-values, .path-keys, .scrubber {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+}
+.analysis-heading, .card-heading { justify-content: space-between; }
+.analysis-heading h2 { margin: 0; font-size: clamp(20px, 2vw, 28px); letter-spacing: -.04em; }
+.analysis-heading { min-height: 36px; }
+#analysisCurrent { color: var(--muted); font-size: 13px; text-align: right; overflow-wrap: anywhere; }
+.analysis-plots {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) minmax(140px, .48fr);
+    grid-template-areas: "path controls rail";
+    gap: 10px;
+    margin-top: 16px;
+}
+.analysis-card {
+    min-width: 0; display: flex; flex-direction: column;
+    border: 1px solid var(--rule); border-radius: 9px; padding: clamp(12px, 1.1vw, 18px);
+    background: var(--surface);
+}
+.analysis-card h3 { margin: 0; font-size: clamp(15px, 1.2vw, 19px); font-weight: 650; letter-spacing: -.025em; }
+.analysis :is(b, strong, output, dd), .scrubber { font-variant-numeric: tabular-nums; }
+.path-card { grid-area: path; }
+.controls-column {
+    grid-area: controls; display: grid; min-width: 0; gap: 10px;
+    grid-template-areas: "tyres" "pedals"; grid-template-rows: minmax(max-content, 3fr) minmax(150px, 2fr);
+}
+.tyres-card { grid-area: tyres; }
+.pedals-card { grid-area: pedals; }
+.instrument-rail { grid-area: rail; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.plot-frame { position: relative; }
+.map-frame {
+    flex: 1; min-height: 240px; margin: 12px 0 14px;
+    background: #f1f4f0;
+    border-radius: 5px; overflow: hidden;
+}
+.plot-frame canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+#trajectoryPlot { cursor: crosshair; touch-action: pan-y; }
+#signalsPlot { cursor: crosshair; touch-action: none; }
+#trajectoryNotice {
+    position: absolute; inset: 0; display: grid; place-content: center;
+    margin: 0; padding: 16px; color: var(--muted); text-align: center; font-size: 14px;
+}
+.map-marker, .chart-marker { position: absolute; pointer-events: none; }
+.map-marker { width: 1px; height: 1px; }
+.map-marker[data-course="true"]::before {
+    content: ""; position: absolute; top: 50%; left: 50%; width: 10px;
+    height: calc(var(--car-half-length, 0px) + var(--car-half-length, 0px) + 25px);
+    transform: translate(-50%, -50%) rotate(var(--course-angle));
+    background: #173a2a;
+    clip-path: polygon(50% 0, 100% 14%, 59% 11%, 59% 27%, 41% 27%, 41% 11%, 0 14%);
+}
+.cursor-load { display: none; }
+.map-marker:is([data-lateral="left"], [data-lateral="right"]) .cursor-load {
+    display: block; position: absolute; left: 50%; top: 50%; z-index: 1;
+    width: var(--load-length); height: 7px; margin-top: -3.5px; transform-origin: left center;
+    background: #1b5645; clip-path: polygon(0 34%, 72% 34%, 72% 0, 100% 50%, 72% 100%, 72% 66%, 0 66%);
+}
+.map-marker[data-lateral="left"] .cursor-load { transform: rotate(180deg); left: calc(50% - var(--car-half-width, 0px)); }
+.map-marker[data-lateral="right"] .cursor-load { left: calc(50% + var(--car-half-width, 0px)); }
+.map-legend, .analysis-note, .steering-readout, .pedal-values, .load-values { color: var(--muted); font-size: 12px; }
+.map-scale {
+    display: flex; justify-content: space-between; gap: 6px; margin-bottom: 10px; padding-top: 5px;
+    background: linear-gradient(90deg, #2b63a6, #168455 50%, #c94d3f) top / 100% 3px no-repeat;
+}
+.path-keys { flex-wrap: wrap; column-gap: 16px; row-gap: 5px; }
+.path-keys > span { display: inline-flex; align-items: center; gap: 5px; }
+.axis-key, .load-key, .slip-key { width: 17px; height: 9px; display: inline-block; flex-shrink: 0; }
+.axis-key { background: linear-gradient(transparent 40%, #233c32 40% 58%, transparent 58%); }
+.load-key { background: #70aa86; border-bottom: 1px solid #233c32; clip-path: polygon(0 100%, 100% 0, 100% 100%); }
+.slip-key { background: repeating-linear-gradient(124deg, transparent 0 3px, #9b5b12 3px 5px); }
+.analysis-note { line-height: 1.4; margin: 7px 0 0; font-size: 12px; }
+.card-heading { flex-wrap: wrap; gap: 4px 10px; }
+.steering-readout b { color: #22392e; }
+.tyre-grid {
+    display: grid; grid-template-columns: minmax(0, 1fr) clamp(94px, 10.8vw, 165px) minmax(0, 1fr);
+    grid-template-rows: 1fr 1fr; grid-template-areas: "fl car fr" "rl car rr";
+    margin-block: auto; align-items: center; column-gap: 4px; row-gap: 8px; padding: 12px 0;
+}
+.tyre-reading { display: flex; flex-direction: column; line-height: 1.18; }
+.tyre-reading.fl { grid-area: fl; } .tyre-reading.fr { grid-area: fr; }
+.tyre-reading.rl { grid-area: rl; } .tyre-reading.rr { grid-area: rr; }
+.tyre-reading:is(.fl,.rl) { align-items: flex-end; text-align: right; }
+.wheel-label { font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+.tyre-temp { font-size: 12px; color: #233b30; }
+.tyre-temp strong { font-size: clamp(19px, 1.5vw, 22px); font-weight: 650; }
+.tyre-pressure { display: flex; gap: 3px; align-items: center; font-size: 13px; color: #4c6055; }
+.tyre-pressure strong, .tyre-rpm strong { font-weight: 500; }
+.tyre-rpm { margin-top: 2px; max-width: 100%; font-size: clamp(11px, 2.8vw, 13px); color: #334d41; overflow-wrap: anywhere; }
+.lock-state { margin-top: 2px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.lock-state[data-assessment="candidate"] { color: #805014; font-weight: 650; }
+.tyre[data-assessment="candidate"] { outline: 3px solid #bb791f; outline-offset: 2px; }
+.chassis { grid-area: car; position: relative; justify-self: center; width: 88%; aspect-ratio: 0.76; }
+.shell {
+    position: absolute; inset: 0 25%; background: #dbe1da; border: 1px solid #839688;
+    border-radius: 44% 44% 30% 30% / 21% 21% 12% 12%;
+}
+.shell::before {
+    content: ""; position: absolute; inset: 25% 12% 23%; border: 1px solid #85988a; border-width: 6px 1px 4px;
+    border-radius: 45% 45% 24% 24% / 30% 30% 20% 20%; background: #c3cec5;
+}
+.axle { position: absolute; left: 10%; right: 10%; height: 3px; background: #849489; }
+.axle.front { top: 20%; } .axle.rear { bottom: 20%; }
+.tyre {
+    --heat: #c4cbc6;
+    position: absolute; width: 18%; height: 29%; border: 1px solid #738578; border-radius: 4px;
+    background: repeating-linear-gradient(0deg, transparent 0 3px, #162d1c30 3px 4px), var(--heat);
+}
+.tyre.fl, .tyre.fr { top: 6%; } .tyre.rl, .tyre.rr { bottom: 6%; }
+.tyre.fl, .tyre.rl { left: 2%; } .tyre.fr, .tyre.rr { right: 2%; }
+.pedal-values { flex-wrap: wrap; font-size: 11px; gap: 3px 10px; }
+.pedal-values > span { white-space: nowrap; }
+.pedal-values i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
+.gas-value i { background: var(--gas); } .brake-value i { background: var(--brake); }
+.gas-value b { color: var(--gas); } .brake-value b { color: var(--brake); }
+.pedal-frame { min-height: 110px; margin-top: 10px; flex: 1; }
+#pedalNotice { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+.chart-marker { top: 8px; bottom: 23px; width: 1px; background: #345141a6; }
+.speed-reading, .slip-reading { display: flex; align-items: baseline; gap: 4px; color: var(--muted); }
+.speed-reading strong { font-size: clamp(30px, 3.2vw, 49px); line-height: 1.15; font-weight: 650; color: #183127; letter-spacing: -.055em; }
+.speed-reading span { font-size: 12px; }
+.rose-card { flex: 1; }
+#rosePlot { display: block; width: 100%; max-width: 200px; height: clamp(100px, 8.7vw, 140px); margin: 4px auto; }
+.load-values { display: grid; gap: 3px; margin: 0; }
+.load-values div { display: flex; gap: 4px; justify-content: space-between; }
+.load-values dd { margin: 0; color: #22382c; }
+.slip-reading strong { font-size: 27px; color: #183127; }
+.slip-reading .slip-key { display: none; }
+.slip-reading[data-slip="true"] { color: #85500e; }
+.slip-reading[data-slip="true"] strong { color: inherit; }
+.slip-reading[data-slip="true"] .slip-key { display: inline-block; align-self: center; }
+.scrubber { border-top: 1px solid var(--rule); margin-top: 14px; padding-top: 12px; font-size: 13px; color: var(--muted); }
+.scrubber output { color: #183127; font-weight: 600; }
+.scrubber input { flex: 1; min-width: 50px; accent-color: #226d4a; }
+#analysisNotice { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
+#analysisNotice:empty { display: none; }
+#analysisRetry { margin-top: 10px; }
+.speed-frame { height: 29px; margin-top: 4px; }
+.speed-frame .chart-marker { top: 0; bottom: 0; }
+.pedal-dot {
+    width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--surface);
+    position: absolute; pointer-events: none; transform: translate(-50%, -50%);
+}
+#gasCursor { background: var(--gas); }
+#brakeCursor { background: var(--brake); }
+.pressure-bar {
+    display: inline-block; width: 17px; height: 4px; border-radius: 1px;
+    background: linear-gradient(to right, #347ca6 var(--fill, 0%), #d1dfdf var(--fill, 0%));
+}
+.map-width, .map-width > div, .distance-heading, .overview-heading, .distance-controls {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
+}
+.map-width, .distance-heading, .overview-heading, #detailFallback { color: var(--muted); font-size: 12px; }
+.map-width > div { gap: 0; padding: 2px; border: 1px solid var(--rule); border-radius: 6px; background: #edf2eb; }
+.map-width button, .distance-controls button, #detailRetry {
+    margin: 0; color: #20382b; font: inherit; padding: 5px 9px; border: 1px solid var(--rule);
+    border-radius: 4px; background: var(--surface); white-space: nowrap;
+}
+.map-width button { border: 0; background: transparent; }
+.map-width button[aria-pressed="true"] { background: #206647; color: white; }
+#mapNavigation { border-top: 1px solid var(--rule); margin-top: 10px; padding-top: 10px; }
+.distance-heading, .overview-heading { justify-content: space-between; }
+.distance-heading output, .overview-heading h4 { color: #1d392c; font-weight: 600; }
+.distance-controls { flex-wrap: nowrap; gap: 8px; margin: 5px 0 10px; }
+.distance-controls input { flex: 1; min-width: 45px; accent-color: #226d4a; }
+.overview-heading h4 { margin: 0; font-size: 13px; }
+.overview-frame { height: clamp(96px, 11vw, 156px); margin-top: 6px; background: #f1f4f0; border-radius: 5px; }
+#trajectoryOverview { cursor: crosshair; touch-action: none; }
+.map-clock {
+    position: absolute; top: 8px; right: 8px; padding: 3px 7px;
+    color: var(--muted); background: var(--surface); border: 1px solid var(--rule);
+    border-radius: 4px; font-size: 12px; pointer-events: none;
+}
+.map-clock b { color: #1d392c; }
+#detailFallback { margin-top: 6px; }
+@media (pointer: coarse) {
+    .map-width button, .distance-controls button, .distance-controls input, #detailRetry { min-height: 44px; }
+}
+@media (max-width: 880px) {
+    .analysis-plots { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-template-areas: "path controls" "rail rail"; }
+    .instrument-rail { display: grid; grid-template-columns: .8fr 1.15fr 1fr; }
+    #rosePlot { height: 96px; }
+}
+@media (max-width: 600px) {
+    body:has(#analysisPanel:not([hidden])) { padding: 0 12px; }
+    .analysis-heading { flex-wrap: wrap; }
+    #analysisCurrent { width: 100%; min-height: 36px; align-content: center; text-align: left; }
+    .analysis-plots { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: "path" "tyres" "pedals" "rail"; }
+    .controls-column { display: contents; }
+    .map-frame { min-height: 260px; }
+    .instrument-rail { grid-template-columns: minmax(0,.85fr) minmax(0,1.15fr); }
+    .rose-card { grid-column: 2; grid-row: 1 / span 2; }
+    #rosePlot { height: 115px; }
+    .scrubber { flex-wrap: wrap; gap: 8px; }
+    .scrubber label { flex-basis: 100%; }
+}
+
+#analysisHistory {
+    margin-top: 16px; background: var(--surface); border: 1px solid var(--rule);
+    border-radius: 8px; overflow: hidden;
+}
+.history-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 15px 8px; }
+.history-heading h3 { margin: 0; font-size: 19px; letter-spacing: -.025em; }
+#analysisHistoryCount { color: var(--muted); font-size: 12px; }
+#analysisHistoryTable { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+#analysisHistoryTable :is(th, td) { padding: 8px 10px; text-align: left; overflow-wrap: anywhere; }
+#analysisHistoryTable thead th { color: var(--muted); font-weight: 600; font-size: 12px; }
+#analysisHistoryTable .history-time-col { padding-left: 33px; }
+#analysisHistoryTable .history-duration { text-align: right; white-space: nowrap; }
+#analysisHistoryTable .history-day th { background: #eef2eb; color: var(--muted); font-size: 12px; font-weight: 600; padding: 5px 15px; }
+#analysisHistoryTable .history-row { cursor: pointer; border-top: 1px solid var(--rule); }
+#analysisHistoryTable .history-row:hover { background: #f0f4ed; }
+#analysisHistoryTable .history-row[data-current="true"] { background: #dfede1; box-shadow: inset 3px 0 #226d4a; }
+#analysisHistoryTable .history-row:has(button:focus-visible) { outline: 2px solid #226d4a; outline-offset: -2px; }
+#analysisHistoryTable .history-row > :first-child { padding: 0; }
+#analysisHistoryTable .history-start {
+    display: inline-flex; align-items: center; gap: 5px; margin: 0; padding: 9px 5px 9px 10px;
+    color: #233b30; background: transparent; border: 0; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+#analysisHistoryTable .history-start[aria-current="true"] { color: #155638; }
+.history-mark { width: 17px; text-align: center; flex: none; }
+#analysisHistoryTable .history-row[aria-busy="true"] .history-mark::before { content: "…"; }
+.history-secondary, .history-mobile-car, .history-mobile-data { color: var(--muted); font-size: 12px; font-weight: 400; }
+.history-secondary { display: block; }
+.history-mobile-car, .history-mobile-data { display: none; }
+@media (max-width: 660px) {
+    #analysisHistoryTable .history-car, #analysisHistoryTable .history-data { display: none; }
+    #analysisHistoryTable :is(th, td) { padding: 7px 5px; }
+    #analysisHistoryTable .history-start { gap: 2px; padding-left: 5px; font-size: 12px; }
+    #analysisHistoryTable .history-time-col { padding-left: 19px; }
+    #analysisHistoryTable .history-duration { padding-right: 8px; }
+    .history-heading { padding: 10px; }
+    .history-mark { width: 12px; }
+    .history-mobile-car, .history-mobile-data { display: block; white-space: normal; }
+}
+@media (pointer: coarse) {
+    #analysisHistoryTable .history-start { min-height: 44px; }
+}
