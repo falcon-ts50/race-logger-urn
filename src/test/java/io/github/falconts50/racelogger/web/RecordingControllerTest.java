@@ -39,7 +39,7 @@ class RecordingControllerTest {
         verifyNoInteractions(automatic);
 
         when(application.debugControls()).thenReturn(true);
-        when(application.status()).thenReturn(new ApplicationStatus(true, true, false, 10, 120, 1, null));
+        when(application.status()).thenReturn(new ApplicationStatus(true, true, false, 10, 120, 1, null, null));
         when(automatic.startManually()).thenReturn(RecordingStatus.idle());
         when(automatic.stopManually()).thenReturn(RecordingStatus.idle());
         assertThat(controller.start().getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
@@ -52,7 +52,7 @@ class RecordingControllerTest {
     void shutdownBlocksNewRecordingCommands() {
         var automatic = mock(AutoRecordingService.class);
         var application = mock(ApplicationLifecycle.class);
-        when(application.status()).thenReturn(new ApplicationStatus(true, false, true, 10, 120, 1, "USER_REQUEST"));
+        when(application.status()).thenReturn(new ApplicationStatus(true, false, true, 10, 120, 1, "USER_REQUEST", null));
         var controller = new RecordingController(mock(RecordingService.class), new CsvRecordingStore(directory.toString()),
                 automatic, application, new RecordingLabelsService());
         assertThatThrownBy(() -> controller.automatic(true)).isInstanceOf(ResponseStatusException.class)

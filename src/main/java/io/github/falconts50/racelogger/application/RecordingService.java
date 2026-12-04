@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.locks.LockSupport;
 
 import static io.github.falconts50.racelogger.application.RecordingStatus.State.*;
@@ -43,6 +44,7 @@ public final class RecordingService {
     private volatile TerminationReason requestedStopReason = TerminationReason.MANUAL_STOP;
     private Thread worker;
     private boolean closing;
+    private volatile long analysisGeneration;
     private Completion completion = Completion.STOPPED;
 
     private enum Completion { STOPPED, SESSION_ENDED, STALE_SOURCE, SOURCE_UNAVAILABLE, TIME_LIMIT, FAILED }
@@ -50,6 +52,14 @@ public final class RecordingService {
     public boolean supported() { return factory.supported(); }
     public RecordingStatus status() { return status; }
     public synchronized boolean busy() { return worker != null; }
+
+    /** A reader from this idle period stays cancelled even after a short intervening capture finishes. */
+    public synchronized BooleanSupplier analysisCancellation() {
+        if (closing || worker != null) return () -> true;
+        long generation = analysisGeneration;
+        return () -> analysisGeneration != generation;
+    }
+
     synchronized boolean mayAutomaticallyRestart() {
         return worker == null && (completion == Completion.SESSION_ENDED || completion == Completion.STALE_SOURCE
                 || completion == Completion.SOURCE_UNAVAILABLE);
@@ -69,6 +79,7 @@ public final class RecordingService {
     private RecordingStatus start(boolean automatic) {
         if (closing || worker != null) throw new IllegalStateException("Recorder is busy or shutting down");
         if (!supported()) throw new UnsupportedOperationException("AC Rally capture requires Windows x64");
+        analysisGeneration++;
         UUID id = UUID.randomUUID();
         completion = Completion.STOPPED;
         stopRequested = false;
@@ -266,6 +277,7 @@ public final class RecordingService {
         Thread running;
         synchronized (this) {
             closing = true;
+            analysisGeneration++;
             stop();
             running = worker;
         }

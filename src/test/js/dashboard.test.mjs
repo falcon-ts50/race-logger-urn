@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const script = fs.readFileSync(new URL('../../main/resources/static/dashboard.js', import.meta.url), 'utf8');
 const html = fs.readFileSync(new URL('../../main/resources/static/index.html', import.meta.url), 'utf8');
+const script = Array.from(html.matchAll(/<script src="\/([^"]+)" defer><\/script>/g), ([, file]) =>
+    fs.readFileSync(new URL('../../main/resources/static/' + file, import.meta.url), 'utf8')).join('\n');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 function application(overrides = {}) {
@@ -30,12 +31,14 @@ function descriptor(id, overrides = {}) {
         legacy: false, ...overrides};
 }
 
-function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080'} = {}) {
+function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
+    languages = ['en'], storage = new Map()} = {}) {
     const elements = new Map(), requests = [], timers = new Map(), listeners = new Map();
     const sockets = [], downloads = [], blobs = new Map();
     let now = 10000, timerId = 0, closeCalls = 0;
     class Element {
         children = [];
+        style = {};
         disabled = false;
         hidden = false;
         open = false;
@@ -44,6 +47,10 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080'} =
         get textContent() {return this._text;}
         set textContent(value) {this._text = String(value); this.children = [];}
         setAttribute(name, value) {this[name] = value;}
+        getBoundingClientRect() {return {left: 0, top: 0, width: 400, height: 160};}
+        getContext() {
+            return {setTransform() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {}, fillText() {}};
+        }
         append(...items) {this.children.push(...items);}
         replaceChildren(...items) {this.children = items; this._text = '';}
         click() {if (this.download) downloads.push({name: this.download, blob: blobs.get(this.href)});}
@@ -62,11 +69,21 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080'} =
         if (!elements.has(id)) elements.set(id, new Element());
         return elements.get(id);
     };
+    function addEventListener(name, callback) {
+        if (!listeners.has(name)) listeners.set(name, []);
+        listeners.get(name).push(callback);
+    }
+    function dispatchEvent(event) {
+        for (const listener of listeners.get(event.type) || []) listener(event);
+    }
+    const localStorage = {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value)};
     const document = {getElementById: el, createElement: () => new Element(), body: new Element(),
-        visibilityState: 'visible', addEventListener(name, callback) {listeners.set(name, callback);}};
-    const context = vm.createContext({console, Blob, AbortController, WebSocket: Socket,
+        documentElement: new Element(), visibilityState: 'visible', addEventListener,
+        querySelectorAll: selector => [...elements.values()].filter(node => selector.slice(1, -1) in node)};
+    const context = vm.createContext({console, Blob, AbortController, Event, navigator: {languages}, WebSocket: Socket,
+        ResizeObserver: class {observe() {} disconnect() {}},
         Date: class extends Date {static now() {return now;}}, document, location: {protocol, host},
-        window: {addEventListener(name, callback) {listeners.set(name, callback);}, close() {closeCalls++;}},
+        window: {addEventListener, dispatchEvent, localStorage, close() {closeCalls++;}},
         URL: {createObjectURL(blob) {const url = 'blob:' + blobs.size; blobs.set(url, blob); return url;}, revokeObjectURL() {}},
         setTimeout(callback, delay = 0) {const id = ++timerId; timers.set(id, {at: now + delay, callback}); return id;},
         clearTimeout(id) {timers.delete(id);},
@@ -111,7 +128,12 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080'} =
     vm.runInContext(script, context);
     return {el, document, requests, sockets, downloads, listeners, take, respond, advance,
         get closeCalls() {return closeCalls;},
-        event(name) {listeners.get(name)?.({persisted: true});},
+        event(name) {dispatchEvent({type: name, persisted: true});},
+        selectLanguage(language) {
+            const selector = el('interfaceLanguage');
+            selector.value = language;
+            selector.onchange({target: selector});
+        },
         click(id) {assert.equal(el(id).disabled, false, `${id} is enabled`); return el(id).onclick();},
         openLabels() {el('recordingNames').open = true; el('recordingNames').ontoggle();},
         submitLabels() {assert.equal(el('applyLabels').disabled, false); return el('labelsForm').onsubmit({preventDefault() {}});},
@@ -216,26 +238,25 @@ test('presence stays open in the background, reconnects after drops, and closes 
     assert.equal(p.sockets.length, 4, 'duplicate pageshow must not open another socket');
 });
 
-test('Exit waits for drain, ignores delayed status failures, and never claims files were saved or closes the browser', async () => {
+test('Exit displays a terminal state only after the server finishes, including when the socket closes first', async () => {
     const p = page({honorAbort: false});
     await p.ready();
     await p.advance(200);
     const old = p.take('/api/status');
     const exit = p.click('exit');
+    const result = p.take('/api/application/shutdown?wait=true', 'POST');
     assert.equal(p.el('shutdownTitle').textContent, 'Requesting shutdown');
-    await p.respond(p.take('/api/application/shutdown', 'POST'), application({shuttingDown: true}), 202);
-    await exit;
+    p.sockets[0].message(application({shuttingDown: true}));
     old.reject(new Error('Delayed status failure')); await settle();
-    assert.equal(p.el('shutdownTitle').textContent, 'Finishing and closing');
-    assert.equal(p.el('state').textContent, 'CLOSING');
-    assert.equal(p.el('toggleAuto').disabled, true);
-    assert.equal(p.el('exit').disabled, true);
-    p.sockets[0].message(application({shuttingDown: false}));
-    assert.equal(p.el('state').textContent, 'CLOSING');
     p.sockets[0].close(1001, 'Server closing');
-    assert.equal(p.el('shutdownTitle').textContent, 'Connection closed');
-    assert.match(p.el('shutdownMessage').textContent, /request was accepted/);
-    assert.doesNotMatch(p.el('shutdownMessage').textContent, /saved successfully|application stopped/i);
+    assert.equal(p.el('state').textContent, 'CLOSING');
+    assert.equal(p.el('exit').disabled, true);
+    await p.respond(result, application({shuttingDown: true, shutdownResult: 'FINISHED'}));
+    await exit;
+    assert.equal(p.el('state').textContent, 'CLOSED');
+    assert.equal(p.el('shutdownTitle').textContent, 'Shutdown complete');
+    assert.equal(p.el('shutdownMessage').textContent, 'You can close this tab.');
+    assert.equal(p.el('toggleAuto').disabled, true);
     const requestsAfterClose = p.requests.length;
     await p.advance(10_000);
     assert.equal(p.requests.length, requestsAfterClose);
@@ -263,32 +284,75 @@ test('an unconfirmed Exit can be retried without resuming capture controls', asy
     await p.ready();
     const exit = p.click('exit');
     p.sockets[0].fail();
-    p.take('/api/application/shutdown', 'POST').reject(new Error('Connection interrupted'));
+    p.take('/api/application/shutdown?wait=true', 'POST').reject(new Error('Connection interrupted'));
     await exit;
+    assert.equal(p.el('state').textContent, 'UNCONFIRMED');
     assert.equal(p.el('exit').disabled, false);
     assert.equal(p.el('exit').textContent, 'Retry exit');
     assert.equal(p.el('toggleAuto').disabled, true);
     const retry = p.click('exit');
-    await p.respond(p.take('/api/application/shutdown', 'POST'), application({shuttingDown: true}), 202);
+    await p.respond(p.take('/api/application/shutdown?wait=true', 'POST'), application({
+        shuttingDown: true, shutdownResult: 'FINISHED'}));
     await retry;
-    assert.equal(p.el('shutdownTitle').textContent, 'Connection closed');
-    assert.match(p.el('shutdownMessage').textContent, /request was accepted/);
+    assert.equal(p.el('state').textContent, 'CLOSED');
+    assert.equal(p.sockets.length, 1, 'explicit Exit cancels reconnect');
 });
 
-test('Exit still notices the server connection closing if WebSocket presence is unavailable', async () => {
+test('the final confirmation switches languages while the server is offline', async () => {
+    const p = page({languages: ['ru-RU']});
+    await p.ready();
+    const exit = p.click('exit');
+    p.sockets[0].fail();
+    await p.respond(p.take('/api/application/shutdown?wait=true', 'POST'),
+        application({shuttingDown: true, shutdownResult: 'FINISHED'}));
+    await exit;
+    assert.equal(p.el('shutdownTitle').textContent, 'Работа завершена');
+    assert.equal(p.el('shutdownMessage').textContent, 'Теперь можно закрыть вкладку.');
+    const count = p.requests.length;
+    p.selectLanguage('en');
+    assert.equal(p.el('state').textContent, 'CLOSED');
+    assert.equal(p.el('shutdownMessage').textContent, 'You can close this tab.');
+    p.selectLanguage('ru');
+    assert.equal(p.el('state').textContent, 'ЗАВЕРШЕНО');
+    assert.equal(p.requests.length, count);
+});
+
+test('other tabs can receive HTTP completion even when the final socket message is lost', async () => {
     const p = page();
     await p.ready();
+    p.sockets[0].message(application({shuttingDown: true}));
+    const result = p.take('/api/application?wait=true');
     p.sockets[0].fail();
+    assert.equal(p.el('state').textContent, 'CLOSING');
+    await p.respond(result, application({shuttingDown: true, shutdownResult: 'RECORDING_FAILED'}));
+    assert.equal(p.el('shutdownTitle').textContent, 'Recording ended with an error');
+    assert.match(p.el('shutdownMessage').textContent, /Check the application log/);
+    assert.equal(p.el('state').textContent, 'CLOSED');
+});
+
+test('late network errors and stale shutdown notices cannot overwrite a terminal WebSocket result', async () => {
+    const p = page();
+    await p.ready();
     const exit = p.click('exit');
-    await p.respond(p.take('/api/application/shutdown', 'POST'), application({shuttingDown: true}), 202);
+    p.sockets[0].message(application({shuttingDown: true, shutdownResult: 'FINISHED'}));
+    p.sockets[0].message(application({shuttingDown: true}));
+    p.sockets[0].fail();
+    p.take('/api/application/shutdown?wait=true', 'POST').reject(new Error('Server closed'));
     await exit;
-    await p.advance(500);
-    await p.respond(p.take('/api/application'), application({shuttingDown: true}));
-    assert.equal(p.el('shutdownTitle').textContent, 'Finishing and closing');
-    await p.advance(500);
-    p.take('/api/application').reject(new Error('Server closed')); await settle();
-    assert.equal(p.el('shutdownTitle').textContent, 'Connection closed');
-    assert.equal(p.sockets.length, 1, 'explicit Exit cancels reconnect');
+    assert.equal(p.el('state').textContent, 'CLOSED');
+    assert.equal(p.el('shutdownMessage').textContent, 'You can close this tab.');
+});
+
+test('failed recorder cleanup never produces a safe-to-close confirmation', async () => {
+    const p = page();
+    await p.ready();
+    const exit = p.click('exit');
+    await p.respond(p.take('/api/application/shutdown?wait=true', 'POST'),
+        application({shuttingDown: true, shutdownResult: 'CLEANUP_FAILED'}));
+    await exit;
+    assert.equal(p.el('state').textContent, 'ERROR');
+    assert.equal(p.el('shutdownTitle').textContent, 'Shutdown failed');
+    assert.doesNotMatch(p.el('shutdownMessage').textContent, /You can close/);
 });
 
 test('saved diagnostics download on demand and a legacy 404 remains on the dashboard', async () => {
@@ -442,7 +506,7 @@ for (const fails of [false, true]) {
         const labels = p.take('/api/recording/labels');
         const notice = p.el('labelsNotice').textContent;
         const exit = p.click('exit');
-        await p.respond(p.take('/api/application/shutdown', 'POST'), application({shuttingDown: true}), 202);
+        await p.respond(p.take('/api/application/shutdown?wait=true', 'POST'), application({shuttingDown: true}), 202);
         await exit;
         await p.respond(labels, {track: 'Late track', car: 'Late car'}, fails ? 500 : 200);
         assert.equal(p.el('trackLabel').value, '');
@@ -488,4 +552,131 @@ test('labels loading can be retried after failure and recovers when restored fro
     assert.equal(p.el('trackLabel').value, 'Fresh track');
     assert.equal(p.el('applyLabels').disabled, false);
     assert.equal(p.el('retryLabels').hidden, true);
+});
+
+const analysisData = {
+    durationSeconds: 4,
+    samples: [[0, 0, 0, 0, 0], [2, 40, 1, 0, 0], [3, 0, 0, 1, 1], [4, 8, 0, 0, 1]],
+    trajectory: [[0, 0, 0, null, 0], [2, 0, 12, .4, 0], [3, 10, 30, -.8, 1], [4, 10, 32, 0, 1]]
+};
+
+test('completed history opens newest once; time controls both charts without bridging a reset', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    const [latest, older] = [descriptor('latest'), descriptor('older')];
+    await p.respond(p.take('/api/analysis/sessions'), [latest, older]);
+    await p.respond(p.take('/api/sessions/latest/analysis'), analysisData);
+    assert.equal(p.el('analysisSession').value, 'latest');
+    assert.equal(p.el('analysisContent').hidden, false);
+    const slider = p.el('analysisTime');
+    slider.value = '1';
+    slider.oninput();
+    assert.equal(p.el('analysisSpeed').textContent, '20.0');
+    assert.equal(p.el('analysisGas').textContent, '50');
+    assert.equal(p.el('trajectoryCursor').hidden, false);
+    slider.value = '2.5';
+    slider.oninput();
+    assert.equal(p.el('analysisClock').textContent, '0:02.50');
+    assert.equal(p.el('analysisSpeed').textContent, '—');
+    assert.equal(p.el('trajectoryCursor').hidden, true);
+    await p.fresh(status('IDLE'));
+    assert.equal(p.requests.filter(r => r.url === '/api/analysis/sessions').length, 1);
+    assert.equal(p.requests.filter(r => r.url.endsWith('/analysis')).length, 1);
+    const select = p.el('analysisSession');
+    select.value = 'older';
+    select.onchange();
+    await p.respond(p.take('/api/sessions/older/analysis'), {...analysisData, trajectory: []});
+    assert.equal(p.el('trajectoryNotice').hidden, false);
+    assert.match(p.el('trajectoryNotice').textContent, /No position data/);
+    assert.equal(p.el('analysisContent').hidden, false);
+    assert.equal(p.el('analysisSpeed').textContent, '0.0');
+    assert.equal(p.el('trajectoryCursor').hidden, true);
+});
+
+test('capture cancels an in-flight analysis and a late response cannot restore it', async () => {
+    const p = page({honorAbort: false});
+    await p.ready({recording: status('COMPLETED')});
+    await p.respond(p.take('/api/analysis/sessions'), [descriptor('old')]);
+    const old = p.take('/api/sessions/old/analysis');
+    await p.fresh(status('STARTING'));
+    assert.equal(old.signal.aborted, true);
+    for (const state of ['RECORDING', 'STOPPING']) await p.fresh(status(state));
+    await p.respond(old, analysisData);
+    assert.equal(p.el('analysisPanel').hidden, true);
+    assert.equal(p.el('analysisContent').hidden, true);
+    assert.equal(p.requests.filter(r => r.url === '/api/analysis/sessions').length, 1);
+    await p.fresh(status('COMPLETED'));
+    await p.respond(p.take('/api/analysis/sessions'), [descriptor('new'), descriptor('old')]);
+    await p.respond(p.take('/api/sessions/new/analysis'), analysisData);
+    assert.equal(p.el('analysisSession').value, 'new');
+    assert.equal(p.el('analysisContent').hidden, false);
+});
+
+test('a new completed recording supersedes a pending index even when polling missed capture', async () => {
+    const p = page({honorAbort: false});
+    await p.ready({recording: status('COMPLETED')});
+    const oldList = p.take('/api/analysis/sessions');
+    const newStatus = status('COMPLETED');
+    newStatus.recording.recordingId = 'newer';
+    await p.fresh(newStatus);
+    assert.equal(oldList.signal.aborted, true);
+    await p.respond(p.take('/api/analysis/sessions'), [descriptor('newer')]);
+    await p.respond(oldList, [descriptor('old')]);
+    assert.equal(p.requests.some(r => r.url === '/api/sessions/old/analysis'), false);
+    await p.respond(p.take('/api/sessions/newer/analysis'), analysisData);
+    assert.equal(p.el('analysisSession').value, 'newer');
+});
+
+test('a conflict from a capture missed between status polls gets one automatic retry', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.respond(p.take('/api/analysis/sessions'), [], 409);
+    for (let i = 0; i < 5; i++) await p.fresh(status('IDLE'));
+    await p.respond(p.take('/api/analysis/sessions'), [], 409);
+    for (let i = 0; i < 10; i++) await p.fresh(status('IDLE'));
+    assert.equal(p.requests.filter(r => r.url === '/api/analysis/sessions').length, 2);
+    assert.equal(p.el('analysisRetry').hidden, false);
+});
+
+test('language follows browser preferences until chosen, persists, and switches without reloading or changing drafts', async () => {
+    const storage = new Map();
+    const p = page({languages: ['de-DE', 'ru-RU', 'en'], storage});
+    await p.ready();
+    assert.equal(p.document.documentElement.lang, 'ru');
+    assert.equal(p.el('interfaceLanguage').value, 'ru');
+    assert.equal(p.el('exit').textContent, 'Выйти из приложения');
+    p.el('trackLabel').value = 'Nordschleife';
+    const requestCount = p.requests.length;
+    p.selectLanguage('en');
+    assert.equal(p.document.documentElement.lang, 'en');
+    assert.equal(p.el('exit').textContent, 'Exit application');
+    assert.equal(p.el('trackLabel').value, 'Nordschleife');
+    assert.equal(p.requests.length, requestCount);
+    assert.equal(p.sockets.length, 1);
+    assert.equal(page({languages: ['ru'], storage}).document.documentElement.lang, 'en');
+    assert.equal(page({languages: ['ja-JP']}).document.documentElement.lang, 'en');
+});
+
+test('changing language keeps the selected recording and cursor, and translates simulator diagnostics', async () => {
+    const p = page();
+    const current = status('IDLE');
+    current.autoRecording.message = 'Waiting for simulator telemetry: OpenFileMappingW failed for testmap (Win32 error 2)';
+    await p.ready({recording: current, ids: ['recorded']});
+    await p.respond(p.take('/api/analysis/sessions'), [descriptor('recorded')]);
+    await p.respond(p.take('/api/sessions/recorded/analysis'), analysisData);
+    const slider = p.el('analysisTime');
+    slider.value = '1.25';
+    slider.oninput();
+    const requestCount = p.requests.length;
+    p.selectLanguage('ru');
+    assert.equal(p.el('analysisSession').value, 'recorded');
+    assert.equal(slider.value, '1.25');
+    assert.equal(p.el('analysisSpeed').textContent, '25,0');
+    assert.equal(p.el('analysisClock').textContent, '0:01,25');
+    assert.equal(p.el('autoMessage').textContent, 'Ожидаем телеметрию симулятора: Не удалось открыть область памяти testmap (код ошибки Win32: 2)');
+    assert.equal(p.el('sessions').children[0].children[2].textContent, 'Трасса: Monte Carlo · Автомобиль: Audi');
+    p.selectLanguage('en');
+    assert.equal(p.el('analysisClock').textContent, '0:01.25');
+    assert.equal(p.el('autoMessage').textContent, current.autoRecording.message);
+    assert.equal(p.requests.length, requestCount);
 });

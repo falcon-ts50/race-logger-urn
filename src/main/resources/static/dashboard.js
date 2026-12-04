@@ -1,18 +1,17 @@
 (() => {
     'use strict';
     const el = id => document.getElementById(id);
-    const number = (value, digits = 1) => typeof value === 'number' && Number.isFinite(value)
-        ? value.toFixed(digits) : '—';
     let state = 'IDLE', supported = false, autoEnabled = false, lastStatus = null;
     let application = null, commandRevision = 0, pendingCommand = null, sessionRefresh = 0;
     let pageAvailable = true, refreshPending = false, applicationPending = false;
-    let refreshTimer, applicationTimer, reconnectTimer, shutdownTimer;
+    let refreshTimer, applicationTimer, reconnectTimer;
     let refreshController, applicationController;
     let presence = null, reconnectDelay = 500;
-    let exitPhase = 'none', shutdownConfirmed = false, closedDuringExit = false;
+    let exitPhase = 'none', shutdownPostPending = false, shutdownMonitor = null;
     let labelsLoaded = false, labelsPending = false, labelsRevision = 0, labelsController;
     const dirtyLabelFields = new Set();
-    let sessionDescriptors = new Map();
+    let sessionDescriptors = null;
+    const analysis = createRecordingAnalysis(request);
 
     function currentRefresh(revision) {
         return pageAvailable && exitPhase === 'none' && pendingCommand === null && revision === commandRevision;
@@ -26,11 +25,11 @@
         el('start').disabled = !available || !debug || active || !supported;
         el('stop').disabled = !available || !debug || !active || state === 'STOPPING';
         el('toggleAuto').disabled = !available || !supported;
-        el('toggleAuto').textContent = autoEnabled ? 'Pause automatic recording' : 'Enable automatic recording';
+        uiSetText(el('toggleAuto'), autoEnabled ? 'Pause automatic recording' : 'Enable automatic recording');
         el('toggleAuto').setAttribute('aria-pressed', String(autoEnabled));
         el('exit').disabled = !pageAvailable || !application || pendingCommand !== null
             || !['none', 'uncertain'].includes(exitPhase);
-        el('exit').textContent = exitPhase === 'uncertain' ? 'Retry exit' : 'Exit application';
+        uiSetText(el('exit'), exitPhase === 'uncertain' ? 'Retry exit' : 'Exit application');
         el('downloadDiagnostics').disabled = exitPhase !== 'none' || !['COMPLETED', 'FAILED'].includes(state);
         const editLabels = available && labelsLoaded && !labelsPending;
         el('trackLabel').disabled = !editLabels;
@@ -41,8 +40,8 @@
 
     function automation(value) {
         autoEnabled = value.enabled;
-        el('autoState').textContent = 'Automatic recording: ' + (autoEnabled ? 'ON' : 'PAUSED');
-        el('autoMessage').textContent = value.message;
+        uiSetText(el('autoState'), autoEnabled ? 'Automatic recording: ON' : 'Automatic recording: PAUSED');
+        setServerMessage(el('autoMessage'), value.message);
     }
 
     async function response(path, method = 'GET', signal, body) {
@@ -64,11 +63,12 @@
 
     function applyApplication(value) {
         application = value;
-        if (value.shuttingDown) beginShutdown();
+        if (value.shuttingDown) observeShutdown(value);
         else if (exitPhase === 'none') {
-            el('applicationMessage').textContent = value.desktopMode
-                ? `Closing the last Race Logger tab closes the application after ${value.closeGraceSeconds} seconds. Keep a tab open while playing; it can stay in the background.`
-                : 'Server mode: closing this tab leaves the server running. Use Exit application to stop it.';
+            uiSetText(el('applicationMessage'), value.desktopMode
+                ? 'Closing the last Race Logger tab closes the application after {seconds} seconds. Keep a tab open while playing; it can stay in the background.'
+                : 'Server mode: closing this tab leaves the server running. Use Exit application to stop it.',
+                {seconds: value.closeGraceSeconds});
         }
         buttons();
     }
@@ -82,7 +82,7 @@
             if (pageAvailable) applyApplication(value);
         } catch (error) {
             if (pageAvailable && exitPhase === 'none' && !application) {
-                el('applicationMessage').textContent = 'Application controls unavailable. Reconnecting…';
+                uiSetText(el('applicationMessage'), 'Application controls unavailable. Reconnecting…');
                 clearTimeout(applicationTimer);
                 applicationTimer = setTimeout(loadApplication, 2000);
             }
@@ -100,8 +100,13 @@
         const recordings = await request('/api/sessions/details', 'GET', signal);
         if (!currentRefresh(revision)) return;
         sessionDescriptors = new Map(recordings.map(recording => [recording.id, recording]));
+        renderSessions();
+    }
+
+    function renderSessions() {
+        if (!sessionDescriptors) return;
         el('sessions').replaceChildren();
-        for (const recording of recordings) {
+        for (const recording of sessionDescriptors.values()) {
             const id = recording.id;
             const item = document.createElement('li'), csv = document.createElement('a');
             csv.textContent = recording.fileName;
@@ -109,17 +114,19 @@
             const diagnostics = document.createElement('button');
             diagnostics.type = 'button';
             diagnostics.className = 'download-link';
-            diagnostics.textContent = 'Diagnostics JSON';
+            diagnostics.textContent = uiText('Diagnostics JSON');
             diagnostics.onclick = () => downloadSessionDiagnostics(id, recording.diagnosticsFileName);
             const metadata = document.createElement('span');
             metadata.className = 'session-meta';
-            metadata.textContent = recording.legacy ? 'Legacy recording'
-                : 'Track: ' + (recording.metadata?.track || 'Unknown track')
-                    + ' · Car: ' + (recording.metadata?.car || 'Unknown car');
+            metadata.textContent = recording.legacy ? uiText('Legacy recording')
+                : uiText('Track: {track} · Car: {car}', {
+                    track: recording.metadata?.track || uiText('Unknown track'),
+                    car: recording.metadata?.car || uiText('Unknown car')
+                });
             item.append(csv, diagnostics, metadata);
             el('sessions').append(item);
         }
-        if (!recordings.length) el('sessions').textContent = 'No saved recordings';
+        if (!sessionDescriptors.size) el('sessions').textContent = uiText('No saved recordings');
     }
 
     async function loadLabels() {
@@ -129,7 +136,7 @@
         labelsPending = true;
         labelsController = new AbortController();
         el('retryLabels').hidden = true;
-        el('labelsNotice').textContent = 'Loading recording names…';
+        uiSetText(el('labelsNotice'), 'Loading recording names…');
         buttons();
         try {
             const labels = await request('/api/recording/labels', 'GET', labelsController.signal);
@@ -138,10 +145,10 @@
                 if (!dirtyLabelFields.has(name)) el(name + 'Label').value = labels[name] || '';
             }
             labelsLoaded = true;
-            el('labelsNotice').textContent = dirtyLabelFields.size ? 'Changes are not applied yet.' : '';
+            uiSetText(el('labelsNotice'), dirtyLabelFields.size ? 'Changes are not applied yet.' : '');
         } catch (error) {
             if (!pageAvailable || exitPhase !== 'none' || revision !== labelsRevision) return;
-            el('labelsNotice').textContent = 'Could not load recording names: ' + error.message;
+            uiSetText(el('labelsNotice'), 'Could not load recording names: {reason}', () => ({reason: uiText(error.message)}));
             el('retryLabels').hidden = false;
         } finally {
             labelsPending = false;
@@ -154,55 +161,63 @@
         if (!pageAvailable || exitPhase !== 'none' || pendingCommand !== null || !labelsLoaded || labelsPending) return;
         const labels = {track: el('trackLabel').value, car: el('carLabel').value};
         if (labels.track.length > 128 || labels.car.length > 128) {
-            el('labelsNotice').textContent = 'Track and car must each contain at most 128 characters.';
+            uiSetText(el('labelsNotice'), 'Track and car must each contain at most 128 characters.');
             return;
         }
         return mutate('/api/recording/labels', saved => {
             el('trackLabel').value = saved.track;
             el('carLabel').value = saved.car;
             dirtyLabelFields.clear();
-            el('labelsNotice').textContent = 'Applied to future recordings. Current and saved recordings keep their names.';
+            uiSetText(el('labelsNotice'), 'Applied to future recordings. Current and saved recordings keep their names.');
         }, {body: labels, noticeId: 'labelsNotice', errorText: error => error.status === 400
             ? 'Use at most 128 printable characters for each name, or leave it blank.'
-            : 'Could not apply recording names: ' + error.message});
+            : 'Could not apply recording names: {reason}'});
     }
 
     function renderRecording(data) {
-        const recording = data.recording, diagnostics = recording.diagnostics;
+        const recording = data.recording;
         lastStatus = data;
         state = recording.state;
+        analysis.recordingChanged(recording);
         supported = data.captureSupported;
         automation(data.autoRecording);
-        el('state').textContent = state;
-        el('message').textContent = supported ? recording.message
-            : 'Capture requires Windows x64; existing files can still be exported.';
+        uiSetText(el('state'), state);
+        setServerMessage(el('message'), supported ? recording.message
+            : 'Capture requires Windows x64; existing files can still be exported.');
+        renderMeasurements(recording);
+        buttons();
+    }
+
+    function renderMeasurements(recording) {
+        const diagnostics = recording.diagnostics;
         for (const [id, value] of Object.entries({samples: recording.samples, gaps: recording.estimatedGaps,
             unstable: recording.unstableReads, resets: recording.discontinuities, drops: diagnostics.queueDrops})) {
             el(id).textContent = value;
         }
         const elapsed = recording.elapsedSeconds;
-        el('rate').textContent = number(elapsed > 0 ? recording.samples / elapsed : 0);
-        el('captureRate').textContent = number(elapsed > 0 ? diagnostics.capturedSamples / elapsed : 0);
-        el('pollRate').textContent = number(elapsed > 0 ? diagnostics.readTiming.count / elapsed : 0);
+        el('rate').textContent = uiNumber(elapsed > 0 ? recording.samples / elapsed : 0);
+        el('captureRate').textContent = uiNumber(elapsed > 0 ? diagnostics.capturedSamples / elapsed : 0);
+        el('pollRate').textContent = uiNumber(elapsed > 0 ? diagnostics.readTiming.count / elapsed : 0);
         const expected = diagnostics.capturedSamples + recording.estimatedGaps;
-        el('loss').textContent = number(expected > 0 ? 100 * recording.estimatedGaps / expected : 0, 2);
-        el('timer').textContent = 'Timer: ' + diagnostics.timerMode + (diagnostics.requestedWaitNanos
-            ? ' / requested wait ' + number(diagnostics.requestedWaitNanos / 1000, 0) + ' µs' : '');
+        el('loss').textContent = uiNumber(expected > 0 ? 100 * recording.estimatedGaps / expected : 0, 2);
+        el('timer').textContent = uiText(diagnostics.requestedWaitNanos
+            ? 'Timer: {mode} / requested wait {wait} µs' : 'Timer: {mode}', {
+            mode: uiText(diagnostics.timerMode), wait: uiNumber(diagnostics.requestedWaitNanos / 1000, 0)
+        });
         el('queuePeak').textContent = diagnostics.queueHighWater + ' / ' + diagnostics.queueCapacity;
-        el('interval').textContent = number(diagnostics.sampleIntervalTiming.count
+        el('interval').textContent = uiNumber(diagnostics.sampleIntervalTiming.count
             ? diagnostics.sampleIntervalTiming.p50Nanos / 1e6 : undefined, 3);
-        el('wait').textContent = number(diagnostics.waitTiming.count ? diagnostics.waitTiming.p95Nanos / 1e6 : undefined, 3);
-        el('readTime').textContent = number(diagnostics.readTiming.count ? diagnostics.readTiming.meanNanos / 1000 : undefined, 3);
-        el('writeTime').textContent = number(diagnostics.writeTiming.count ? diagnostics.writeTiming.meanNanos / 1000 : undefined, 3);
+        el('wait').textContent = uiNumber(diagnostics.waitTiming.count ? diagnostics.waitTiming.p95Nanos / 1e6 : undefined, 3);
+        el('readTime').textContent = uiNumber(diagnostics.readTiming.count ? diagnostics.readTiming.meanNanos / 1000 : undefined, 3);
+        el('writeTime').textContent = uiNumber(diagnostics.writeTiming.count ? diagnostics.writeTiming.meanNanos / 1000 : undefined, 3);
         const frame = state === 'RECORDING' ? recording.latest : null;
-        el('speed').textContent = number(frame?.speedKmh);
-        el('gas').textContent = number(frame?.gas * 100, 0);
-        el('brake').textContent = number(frame?.brake * 100, 0);
-        el('rpm').textContent = number(frame?.rpm, 0);
-        el('gear').textContent = number(frame?.gearRaw, 0);
-        el('steering').textContent = number(frame?.steeringRaw, 3);
-        el('fuel').textContent = number(frame?.fuel);
-        buttons();
+        el('speed').textContent = uiNumber(frame?.speedKmh);
+        el('gas').textContent = uiNumber(frame?.gas * 100, 0);
+        el('brake').textContent = uiNumber(frame?.brake * 100, 0);
+        el('rpm').textContent = uiNumber(frame?.rpm, 0);
+        el('gear').textContent = uiNumber(frame?.gearRaw, 0);
+        el('steering').textContent = uiNumber(frame?.steeringRaw, 3);
+        el('fuel').textContent = uiNumber(frame?.fuel);
     }
 
     async function refresh() {
@@ -223,8 +238,9 @@
             if (!currentRefresh(revision)) return;
             supported = false;
             state = 'OFFLINE';
-            el('state').textContent = state;
-            el('message').textContent = 'No connection to the local server. Reconnecting…';
+            analysis.hide();
+            uiSetText(el('state'), state);
+            uiSetText(el('message'), 'No connection to the local server. Reconnecting…');
             buttons();
         } finally {
             refreshPending = false;
@@ -232,18 +248,21 @@
         }
     }
 
-    async function mutate(path, apply, {debug = false, body, noticeId = 'notice', errorText = error => error.message} = {}) {
+    async function mutate(path, apply, {debug = false, body, noticeId = 'notice', errorText = () => '{reason}'} = {}) {
         if (!pageAvailable || exitPhase !== 'none' || pendingCommand !== null
                 || (debug && application?.debugControls !== true)) return;
         const revision = ++commandRevision;
         pendingCommand = revision;
+        if (path === '/api/recording/start') analysis.hide();
         buttons();
-        el(noticeId).textContent = '';
+        uiSetText(el(noticeId), '');
         try {
             const result = await request(path, 'POST', undefined, body);
             if (pageAvailable && exitPhase === 'none' && revision === commandRevision) apply(result);
         } catch (error) {
-            if (pageAvailable && exitPhase === 'none' && revision === commandRevision) el(noticeId).textContent = errorText(error);
+            if (pageAvailable && exitPhase === 'none' && revision === commandRevision) {
+                uiSetText(el(noticeId), errorText(error), () => ({reason: uiText(error.message)}));
+            }
         } finally {
             if (pendingCommand === revision) pendingCommand = null;
             buttons();
@@ -254,14 +273,16 @@
     function manual(action) {
         return mutate('/api/recording/' + action, recording => {
             state = recording.state;
-            el('state').textContent = state;
-            el('message').textContent = recording.message;
+            analysis.recordingChanged(recording);
+            uiSetText(el('state'), state);
+            setServerMessage(el('message'), recording.message);
             sessionRefresh = 0;
             automation({enabled: false, message: 'Manual control paused automatic recording. Enable it to resume session detection.'});
         }, {debug: true});
     }
 
     function stopReadRequests() {
+        analysis.hide();
         clearTimeout(refreshTimer);
         clearTimeout(applicationTimer);
         refreshController?.abort();
@@ -270,68 +291,89 @@
         labelsController?.abort();
     }
 
-    function renderShutdown(title, message) {
+    function renderShutdown(stateLabel, title, message) {
         el('shutdownPanel').hidden = false;
-        el('shutdownTitle').textContent = title;
-        el('shutdownMessage').textContent = message;
-        el('state').textContent = 'CLOSING';
-        el('presenceMessage').textContent = '';
+        uiSetText(el('shutdownTitle'), title);
+        uiSetText(el('shutdownMessage'), message);
+        uiSetText(el('state'), stateLabel);
+        uiSetText(el('presenceMessage'), '');
         buttons();
     }
 
-    function connectionClosed() {
-        closedDuringExit = true;
-        exitPhase = shutdownConfirmed ? 'disconnected' : 'uncertain';
-        clearTimeout(shutdownTimer);
-        renderShutdown('Connection closed', shutdownConfirmed
-            ? 'The shutdown request was accepted and the connection has closed. You can close this tab.'
-            : 'The connection closed before shutdown was confirmed. Use Retry exit if the application is still running.');
+    function unconfirmedShutdown() {
+        if (exitPhase === 'finished') return;
+        exitPhase = 'uncertain';
+        renderShutdown('UNCONFIRMED', 'Shutdown not confirmed',
+            'The connection was lost before the recorder confirmed completion. Retry if the application is still running.');
     }
 
-    async function checkShutdown() {
-        if (!pageAvailable || exitPhase !== 'draining') return;
+    async function waitForShutdown() {
+        if (!pageAvailable || exitPhase !== 'draining' || shutdownPostPending || shutdownMonitor) return;
+        const controller = new AbortController();
+        shutdownMonitor = controller;
         try {
-            await request('/api/application');
-            if (pageAvailable && exitPhase === 'draining') shutdownTimer = setTimeout(checkShutdown, 500);
+            const result = await request('/api/application?wait=true', 'GET', controller.signal);
+            if (!controller.signal.aborted && exitPhase !== 'finished') {
+                if (result.shutdownResult) observeShutdown(result);
+                else unconfirmedShutdown();
+            }
         } catch (error) {
-            if (!pageAvailable || exitPhase !== 'draining') return;
-            if (error.status) shutdownTimer = setTimeout(checkShutdown, 500);
-            else connectionClosed();
+            if (!controller.signal.aborted) unconfirmedShutdown();
+        } finally {
+            if (shutdownMonitor === controller) shutdownMonitor = null;
         }
     }
 
-    function beginShutdown() {
-        shutdownConfirmed = true;
-        commandRevision++;
-        pendingCommand = null;
-        stopReadRequests();
-        clearTimeout(reconnectTimer);
-        if (closedDuringExit) return connectionClosed();
-        exitPhase = 'draining';
-        renderShutdown('Finishing and closing', 'Shutdown accepted. Waiting for the recorder to finish saving and for the server connection to close.');
-        clearTimeout(shutdownTimer);
-        if (pageAvailable) shutdownTimer = setTimeout(checkShutdown, 500);
+    function observeShutdown(value) {
+        if (exitPhase === 'finished') return;
+        if (exitPhase !== 'draining') {
+            commandRevision++;
+            pendingCommand = null;
+            stopReadRequests();
+            clearTimeout(reconnectTimer);
+        }
+        switch (value.shutdownResult) {
+            case 'FINISHED':
+                exitPhase = 'finished';
+                renderShutdown('CLOSED', 'Shutdown complete', 'You can close this tab.');
+                break;
+            case 'RECORDING_FAILED':
+                exitPhase = 'finished';
+                renderShutdown('CLOSED', 'Recording ended with an error',
+                    'You can close this tab. Check the application log before using the last recording.');
+                break;
+            case 'CLEANUP_FAILED':
+                exitPhase = 'finished';
+                renderShutdown('ERROR', 'Shutdown failed',
+                    'The recorder could not confirm that its files were closed. Check the application log.');
+                break;
+            default:
+                exitPhase = 'draining';
+                renderShutdown('CLOSING', 'Finishing and closing', 'Waiting for the recorder to finish writing its files.');
+                waitForShutdown();
+        }
     }
 
     async function exitApplication() {
-        if (!pageAvailable || !application || pendingCommand !== null || !['none', 'uncertain'].includes(exitPhase)) return;
+        if (!pageAvailable || !application || shutdownPostPending || pendingCommand !== null
+                || !['none', 'uncertain'].includes(exitPhase)) return;
         const revision = ++commandRevision;
         pendingCommand = revision;
+        shutdownPostPending = true;
         exitPhase = 'requesting';
         stopReadRequests();
         clearTimeout(reconnectTimer);
-        renderShutdown('Requesting shutdown', 'Asking the application to finish the current recording and close.');
+        renderShutdown('CLOSING', 'Requesting shutdown', 'Asking the application to finish the current recording and close.');
         try {
-            await request('/api/application/shutdown', 'POST');
-            beginShutdown();
+            const result = await request('/api/application/shutdown?wait=true', 'POST');
+            if (result.shuttingDown) observeShutdown(result);
+            else unconfirmedShutdown();
         } catch (error) {
-            if (!shutdownConfirmed && !closedDuringExit) {
-                exitPhase = 'uncertain';
-                renderShutdown('Shutdown not confirmed', 'The exit request could not be confirmed (' + error.message
-                    + '). The application may already be closing. Use Retry exit if it is still running.');
-            }
+            if (exitPhase === 'requesting') unconfirmedShutdown();
         } finally {
+            shutdownPostPending = false;
             if (pendingCommand === revision) pendingCommand = null;
+            if (exitPhase === 'draining') waitForShutdown();
             buttons();
         }
     }
@@ -352,7 +394,7 @@
             socket.onopen = () => {
                 if (presence !== socket || !pageAvailable) return;
                 reconnectDelay = 500;
-                el('presenceMessage').textContent = '';
+                uiSetText(el('presenceMessage'), '');
             };
             socket.onmessage = event => {
                 if (presence !== socket || !pageAvailable) return;
@@ -362,8 +404,8 @@
                 if (presence !== socket) return;
                 presence = null;
                 if (!pageAvailable) return;
-                if (exitPhase !== 'none') return connectionClosed();
-                el('presenceMessage').textContent = 'Connection to the application interrupted. Reconnecting…';
+                if (exitPhase !== 'none') return; // The HTTP result remains authoritative after a lost WebSocket.
+                uiSetText(el('presenceMessage'), 'Connection to the application interrupted. Reconnecting…');
                 scheduleReconnect();
             };
             socket.onerror = () => {}; // Close handles reconnect; no JavaScript heartbeat is needed.
@@ -395,18 +437,18 @@
         return plain ? (plain[1] === undefined ? plain[2].trim() : plain[1].replace(/\\(.)/g, '$1')) || fallback : fallback;
     }
 
-    async function downloadSessionDiagnostics(id, filename = sessionDescriptors.get(id)?.diagnosticsFileName) {
+    async function downloadSessionDiagnostics(id, filename = sessionDescriptors?.get(id)?.diagnosticsFileName) {
         if (!pageAvailable || exitPhase !== 'none') return;
-        el('downloadsNotice').textContent = '';
+        uiSetText(el('downloadsNotice'), '');
         try {
             const result = await response('/api/sessions/' + encodeURIComponent(id) + '/diagnostics');
             const blob = await result.blob();
             if (pageAvailable && exitPhase === 'none') downloadBlob(blob, responseFilename(result, filename || 'recording-diagnostics.json'));
         } catch (error) {
             if (!pageAvailable || exitPhase !== 'none') return;
-            el('downloadsNotice').textContent = error.status === 404
+            uiSetText(el('downloadsNotice'), error.status === 404
                 ? 'This recording has no saved diagnostics JSON. Its CSV is still available.'
-                : 'Could not download diagnostics: ' + error.message;
+                : 'Could not download diagnostics: {reason}', () => ({reason: uiText(error.message)}));
         }
     }
 
@@ -426,15 +468,21 @@
     for (const name of ['track', 'car']) el(name + 'Label').oninput = () => {
         if (!pageAvailable || exitPhase !== 'none') return;
         dirtyLabelFields.add(name);
-        el('labelsNotice').textContent = 'Changes are not applied yet.';
+        uiSetText(el('labelsNotice'), 'Changes are not applied yet.');
     };
+    window.addEventListener('race-logger-languagechange', () => {
+        if (lastStatus) renderMeasurements(lastStatus.recording);
+        renderSessions();
+        analysis.render();
+    });
     window.addEventListener('pagehide', () => {
         pageAvailable = false;
         commandRevision++;
         pendingCommand = null;
         stopReadRequests();
         clearTimeout(reconnectTimer);
-        clearTimeout(shutdownTimer);
+        shutdownMonitor?.abort();
+        shutdownMonitor = null;
         const socket = presence;
         presence = null;
         socket?.close(1000, 'Page closed');
@@ -445,7 +493,7 @@
         loadApplication();
         if (el('recordingNames').open) loadLabels();
         scheduleRefresh(0);
-        if (exitPhase === 'draining') shutdownTimer = setTimeout(checkShutdown, 500);
+        if (exitPhase === 'draining') waitForShutdown();
         buttons();
     });
     buttons();
