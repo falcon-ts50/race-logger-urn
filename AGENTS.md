@@ -4,7 +4,7 @@
 
 - Start each new task from the current `main` on a branch named `feature/YYYY-MM-DD-NN-short-description`.
 - Use the task's start date in `Europe/Moscow` and a zero-padded daily sequence (`01`, `02`, ...). Check existing local/remote branches and pull-request head names before selecting the next number; never reuse an identifier from a deleted branch.
-- Keep the shared `feature/` prefix for features, fixes, reviews and maintenance so names sort chronologically together and match the existing CI trigger. Use an ASCII kebab-case description.
+- Keep the shared `feature/` prefix for features, fixes, reviews and maintenance so names sort chronologically together. Use an ASCII kebab-case description. CI runs for pull requests, pushes to `main`/`develop`, and manual dispatch; feature-branch pushes do not launch a duplicate build.
 - Keep a task's identifier when work continues on a later day. Put the same identifier at the start of its PR title, for example `[2026-12-03-01] Review capture lifecycle`.
 
 ## Code and validation
