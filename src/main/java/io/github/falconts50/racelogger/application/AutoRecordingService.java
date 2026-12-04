@@ -55,7 +55,7 @@ public final class AutoRecordingService {
     public synchronized AutoRecordingStatus setEnabled(boolean requested) {
         if (closing) throw new IllegalStateException("Recorder is shutting down");
         if (requested && !recordings.supported()) {
-            throw new UnsupportedOperationException("AC Rally capture requires Windows x64");
+            throw new UnsupportedOperationException(factory.simulatorName() + " capture requires Windows x64");
         }
         if (requested && enabled) return status();
         // Enabling after a terminal result is an explicit retry. Enabling during a run
@@ -64,7 +64,7 @@ public final class AutoRecordingService {
         enabled = requested;
         generation++;
         status = requested
-                ? new AutoRecordingStatus(true, WAITING_FOR_GAME, "Waiting for Assetto Corsa Rally")
+                ? new AutoRecordingStatus(true, WAITING_FOR_GAME, "Waiting for " + factory.simulatorName())
                 : new AutoRecordingStatus(false, DISABLED, "Automatic recording is disabled; an active recording continues");
         LockSupport.unpark(worker);
         return status();
@@ -141,6 +141,7 @@ public final class AutoRecordingService {
             long lastChange = System.nanoTime();
             while (eligible(token)) {
                 var frame = source.read();
+                if (source.sessionState() == TelemetrySource.SessionState.INACTIVE) break;
                 long now = System.nanoTime();
                 if (frame != null && (!hasPacket || frame.packetId() != lastPacket)) {
                     hasPacket = true;

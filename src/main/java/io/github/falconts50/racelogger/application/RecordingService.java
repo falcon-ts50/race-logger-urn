@@ -50,6 +50,7 @@ public final class RecordingService {
     private enum Completion { STOPPED, SESSION_ENDED, STALE_SOURCE, SOURCE_UNAVAILABLE, TIME_LIMIT, FAILED }
 
     public boolean supported() { return factory.supported(); }
+    public String simulatorName() { return factory.simulatorName(); }
     public RecordingStatus status() { return status; }
     public synchronized boolean busy() { return worker != null; }
 
@@ -78,7 +79,7 @@ public final class RecordingService {
 
     private RecordingStatus start(boolean automatic) {
         if (closing || worker != null) throw new IllegalStateException("Recorder is busy or shutting down");
-        if (!supported()) throw new UnsupportedOperationException("AC Rally capture requires Windows x64");
+        if (!supported()) throw new UnsupportedOperationException(factory.simulatorName() + " capture requires Windows x64");
         analysisGeneration++;
         UUID id = UUID.randomUUID();
         completion = Completion.STOPPED;
@@ -166,9 +167,15 @@ public final class RecordingService {
                                 TelemetryFrame frame = source.read();
                                 now = System.nanoTime();
                                 run.reads.add(now - readStart);
+                                var sessionState = source.sessionState();
+                                if (sessionState == TelemetrySource.SessionState.INACTIVE) {
+                                    message = "Simulator session is no longer live";
+                                    outcome = Completion.SESSION_ENDED;
+                                    break;
+                                }
                                 if (run.accept(frame, now)) {
                                     writer.offer(run.sampleTime(now), frame);
-                                    if (run.sessionEnded(frame, now)) {
+                                    if (sessionState == TelemetrySource.SessionState.UNKNOWN && run.sessionEnded(frame, now)) {
                                         message = "Session ended (experimental all-zero-frame heuristic)";
                                         outcome = Completion.SESSION_ENDED;
                                         break;

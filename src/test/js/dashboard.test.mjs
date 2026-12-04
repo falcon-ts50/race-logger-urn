@@ -1178,6 +1178,27 @@ test('wheel details work without graphics and show individual native states, gap
     assert.equal(p.requests.filter(r => r.url.includes('/analysis/trajectory?')).length, 1);
 });
 
+test('EVO wheel readings open without position or instruments and have no lock assessment', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.respond(p.take('/api/analysis/sessions'), [descriptor('evo')]);
+    await p.respond(p.take('/api/sessions/evo/analysis'), {durationSeconds: 1, trajectory: [], instruments: [],
+        samples: [[0, 65, 0, 1, 0], [1, 60, 0, 1, 0]], nativeWheelSpeeds: true});
+    await p.advance(145);
+    await p.respond(p.take('/api/sessions/evo/analysis/trajectory?time=0'), {fromSeconds: 0, toSeconds: 10,
+        trajectory: [], wheels: [[0, [0, 123, -45, null], null]]});
+    assert.equal(p.el('rpm-fr').textContent, '123');
+    assert.equal(p.el('rpm-rl').textContent, '-45');
+    assert.equal(p.el('lock-fl').textContent, 'Unassessed');
+    assert.equal(p.el('lock-rr').textContent, 'No wheel data');
+    assert.equal(p.el('analysisSteer').textContent, '—');
+    assert.equal(p.el('mapNavigation').hidden, true);
+    assert.equal(historyRow(p, 'evo').children[4].textContent, 'EVO · speed, pedals & wheel RPM');
+    p.selectLanguage('ru');
+    assert.match(p.el('tyreHelp').textContent, /калибровка/);
+    assert.equal(historyRow(p, 'evo').children[4].textContent, 'EVO · скорость, педали и обороты колёс');
+});
+
 test('a new source, a failed detail or capture cannot inherit an old candidate', async () => {
     const p = page({honorAbort: false});
     await p.ready({recording: status('IDLE')});

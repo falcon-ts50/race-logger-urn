@@ -1,5 +1,7 @@
 package io.github.falconts50.racelogger.infrastructure.analysis;
 
+import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
@@ -18,8 +20,6 @@ import static io.github.falconts50.racelogger.infrastructure.analysis.RallyAnaly
 
 /** Primary control samples from a finalized recording, with sparse file offsets for local chart reads. */
 final class PrimaryAnalysisRows {
-    private static final String PRIMARY_HEADER = "elapsed_ns,packet_id,gas,brake,fuel,gear_raw,rpm,steering_raw,speed_kmh";
-
     private static final int MAX_CHECKPOINTS = 256;
     private static final int NATIVE_LIMIT = 8192;
 
@@ -28,7 +28,7 @@ final class PrimaryAnalysisRows {
     // The preceding sample restores the global segment ID and brackets the left edge even at a seek boundary.
     private record Checkpoint(long offset, double[] previous) {}
 
-    record Index(double duration, long count, List<double[]> overview, List<Checkpoint> checkpoints) {
+    record Index(double duration, long count, List<double[]> overview, List<Checkpoint> checkpoints, RecordingCsvFormat format) {
         private Checkpoint checkpointBefore(double time) {
             var start = checkpoints.getFirst();
             for (var candidate : checkpoints) {
@@ -39,7 +39,42 @@ final class PrimaryAnalysisRows {
         }
 
         Controls controls(Path path, double from, BooleanSupplier cancelled) throws IOException {
-            return new Controls(path, checkpointBefore(from), duration, cancelled);
+            return new Controls(path, checkpointBefore(from), duration, format, cancelled);
+        }
+
+        List<AnalysisData.WheelPoint> wheels(Path path, double from, double to, BooleanSupplier cancelled) throws IOException {
+            // Allow the UI's 30 ms nearest-sample tolerance on either side of a detail-block boundary.
+            double start = Math.max(0, from - 0.030), end = to + 0.030;
+            var points = new ArrayList<AnalysisData.WheelPoint>();
+            int previousBucket = -1;
+            try (var csv = new RecordingCsv(path, checkpointBefore(start).offset())) {
+                String line;
+                int rows = 0;
+                while ((line = csv.readLine()) != null) {
+                    if ((rows++ & 127) == 0) checkCancelled(cancelled);
+                    String[] fields = line.split(",", -1);
+                    if (fields.length != 13) throw new IOException("Invalid EVO recording row.");
+                    double time = elapsed(fields[0]);
+                    if (time > end) break;
+                    if (time < start) continue;
+                    // Take actual simultaneous wheel samples even from unusually dense external recordings.
+                    int bin = bucket(time - start, end - start, NATIVE_LIMIT);
+                    if (bin == previousBucket) continue;
+                    previousBucket = bin;
+                    var rpm = new Double[4];
+                    for (int i = 0; i < rpm.length; i++) {
+                        String value = fields[9 + i];
+                        if (value.isEmpty()) continue;
+                        try {
+                            double omega = Float.parseFloat(value);
+                            if (Double.isFinite(omega)) rpm[i] = omega * (60 / (2 * Math.PI));
+                        } catch (NumberFormatException ignored) { /* One unavailable wheel does not hide the others. */ }
+                    }
+                    points.add(new AnalysisData.WheelPoint(time, rpm, null));
+                }
+            }
+            checkCancelled(cancelled);
+            return points;
         }
 
         PedalWindow pedals(Path path, double from, double to, BooleanSupplier cancelled) throws IOException {
@@ -58,7 +93,7 @@ final class PrimaryAnalysisRows {
                 int rows = 0;
                 while ((line = csv.readLine()) != null) {
                     if ((rows++ & 127) == 0) checkCancelled(cancelled);
-                    var point = parse(line, previous, duration);
+                    var point = parse(line, previous, duration, format);
                     previous = point;
                     if (point[0] < from) {
                         before = point;
@@ -89,13 +124,15 @@ final class PrimaryAnalysisRows {
         private static final double MAX_AGE_SECONDS = 0.010;
         private static final double TIME_EPSILON = 1e-12; // Smaller than one recorded nanosecond.
         private final RecordingCsv csv;
+        private final RecordingCsvFormat format;
         private final double duration;
         private final BooleanSupplier cancelled;
         private double[] before, after;
         private boolean exhausted;
 
-        private Controls(Path path, Checkpoint checkpoint, double duration, BooleanSupplier cancelled) throws IOException {
+        private Controls(Path path, Checkpoint checkpoint, double duration, RecordingCsvFormat format, BooleanSupplier cancelled) throws IOException {
             this.csv = new RecordingCsv(path, checkpoint.offset());
+            this.format = format;
             this.duration = duration;
             this.cancelled = cancelled;
             this.before = checkpoint.previous();
@@ -111,7 +148,7 @@ final class PrimaryAnalysisRows {
                     exhausted = true;
                     after = null;
                 } else {
-                    after = parse(line, before, duration);
+                    after = parse(line, before, duration, format);
                     if ((++rows & 127) == 0) checkCancelled(cancelled);
                 }
             }
@@ -131,8 +168,9 @@ final class PrimaryAnalysisRows {
         long stride = Math.max(64 * 1024L, 1 + size / MAX_CHECKPOINTS);
         long count = 0;
         double[] previous = null;
+        RecordingCsvFormat format;
         try (var csv = new RecordingCsv(path)) {
-            if (!PRIMARY_HEADER.equals(csv.readLine())) throw new IOException("Unsupported main recording CSV header.");
+            format = format(csv.readLine());
             long nextOffset = csv.bytePosition();
             while (true) {
                 if (csv.bytePosition() >= nextOffset && checkpoints.size() < MAX_CHECKPOINTS) {
@@ -142,17 +180,24 @@ final class PrimaryAnalysisRows {
                 String line = csv.readLine();
                 if (line == null) break;
                 if ((count++ & 127) == 0) checkCancelled(cancelled);
-                previous = parse(line, previous, duration);
+                previous = parse(line, previous, duration, format);
                 buckets.add(previous);
             }
         }
         checkCancelled(cancelled);
-        return new Index(duration, count, buckets.finish(), List.copyOf(checkpoints));
+        return new Index(duration, count, buckets.finish(), List.copyOf(checkpoints), format);
     }
 
-    private static double[] parse(String line, double[] previous, double duration) throws IOException {
+    private static RecordingCsvFormat format(String header) throws IOException {
+        for (var format : RecordingCsvFormat.values()) {
+            if (format.header().equals(header)) return format;
+        }
+        throw new IOException("Unsupported main recording CSV header.");
+    }
+
+    private static double[] parse(String line, double[] previous, double duration, RecordingCsvFormat format) throws IOException {
         String[] fields = line.split(",", -1);
-        if (fields.length != 9) throw new IOException("Invalid main recording CSV row.");
+        if (fields.length != (format == RecordingCsvFormat.EVO ? 13 : 9)) throw new IOException("Invalid main recording CSV row.");
         double time = elapsed(fields[0]);
         if (time > duration || previous != null && time < previous[0]) throw new IOException("Unordered recording timestamps.");
         int segment = previous == null ? 0 : (int) previous[4];
@@ -162,7 +207,7 @@ final class PrimaryAnalysisRows {
             double brake = Double.parseDouble(fields[3]);
             if (!Double.isFinite(speed) || !Double.isFinite(gas) || !Double.isFinite(brake))
                 throw new IOException("Non-finite main recording sample.");
-            double steer = steeringCommand(fields[7]);
+            double steer = format == RecordingCsvFormat.RALLY ? steeringCommand(fields[7]) : Double.NaN;
             return Double.isFinite(steer) ? new double[]{time, speed, gas, brake, segment, steer}
                     : new double[]{time, speed, gas, brake, segment};
         } catch (NumberFormatException e) {
@@ -212,7 +257,10 @@ final class PrimaryAnalysisRows {
             while (start > 0 && bytes[start - 1] != '\n') start--;
             if (start == 0 && length < size) throw new IOException("Invalid final recording row.");
             String last = new String(bytes, start, end - start, StandardCharsets.US_ASCII);
-            if (last.equals(PRIMARY_HEADER)) return 0;
+            if (last.startsWith("elapsed_ns,")) {
+                format(last); // Accept a header-only file for either supported simulator.
+                return 0;
+            }
             int comma = last.indexOf(',');
             if (comma < 0) throw new IOException("Invalid final recording row.");
             return elapsed(last.substring(0, comma));

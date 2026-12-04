@@ -21,7 +21,7 @@ function createRecordingHistory(open, clock) {
     function facts(view) {
         const row = view.entry;
         view.duration.textContent = Number.isFinite(row.durationSeconds) ? clock(row.durationSeconds, true) : '—';
-        const kind = row.hasTrajectory === true ? uiText('With trajectory') :
+        const kind = row.nativeWheelSpeeds ? uiText('EVO · speed, pedals & wheel RPM') : row.hasTrajectory === true ? uiText('With trajectory') :
             row.hasTrajectory === false ? uiText('Speed & pedals') : '—';
         view.data.textContent = view.mobileData.textContent = kind;
     }
@@ -141,6 +141,7 @@ function createRecordingHistory(open, clock) {
         if (!view) return;
         view.entry.durationSeconds ??= analysis.durationSeconds;
         view.entry.hasTrajectory = analysis.trajectory.length > 0;
+        view.entry.nativeWheelSpeeds = analysis.nativeWheelSpeeds;
         facts(view);
     }
 

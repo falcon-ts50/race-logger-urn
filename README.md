@@ -20,6 +20,8 @@ You can switch back to the game or minimize the browser. Closing the last race-l
 
 The dashboard uses your browser's preferred language where available. Use the language selector in the header to switch between English and Русский. **Auto** follows your system colour scheme. Select **Light** or **Dark** to override it. The browser remembers both settings. To stop the server from the page, choose **Exit application** and wait for the confirmation that you can close the tab.
 
+**Assetto Corsa EVO (experimental)** has its own launcher. In a Windows build that includes `RaceLoggerEvo.exe`, run it for EVO and look for **Assetto Corsa EVO** in the dashboard header. It records speed, pedals and four wheel angular speeds for braking analysis. [EVO setup and first driving test](docs/EVO.md)
+
 ### If Chrome blocks the download
 
 Chrome may block the Windows ZIP containing `RaceLogger.exe`. Press **Ctrl+J** to see the warning for your download. Google lists uncommon or unfamiliar files as one possible reason. The exact trigger for this build is unknown. [Chrome download warnings](https://support.google.com/chrome/answer/6261569?hl=en)
@@ -38,6 +40,8 @@ Once you launch race-logger-urn, it looks for saved runs in the default and conf
 Можно переключаться в игру и сворачивать браузер. Если закрыть последнюю вкладку race-logger-urn, программа допишет запись и завершится после небольшой паузы.
 
 Панель подбирает язык по настройкам браузера. В шапке можно переключиться между русским и английским. Режим **Авто** следует системной теме. Рядом можно выбрать **Светлая** или **Тёмная**. Браузер запомнит язык и тему. Чтобы завершить работу кнопкой на странице, нажми **Выйти из приложения** и дождись сообщения, что вкладку можно закрыть.
+
+**Для Assetto Corsa EVO** в экспериментальной сборке есть отдельный `RaceLoggerEvo.exe`. Запусти его и проверь, что в шапке панели указано **Assetto Corsa EVO**. Для разбора торможения пишутся скорость, педали и угловые скорости четырёх колёс. [Как запустить EVO и проверить первый заезд](docs/EVO.md#первый-заезд)
 
 ### Если Chrome блокирует скачивание
 
@@ -69,7 +73,7 @@ The dashboard opens the latest completed recording. Move the timeline or select 
 
 The main map follows the car with a fixed orientation. Its width defaults to **100 m**. Choose **50 m** to inspect an apex or **200 m** for a sequence of corners. The reference car measures **4.5 × 2 m** at every zoom level. Click or drag along the full-stage overview to move the viewing window. Use the distance slider or the **−5 m / +5 m** buttons for fine adjustments. With the distance slider focused, the arrow keys step 5 m and Shift + arrow steps 25 m. During a standstill, use the timeline to move between samples at the same position.
 
-The pedal chart shows the current passage through the map window. Its time axis runs from entry to exit and follows zoom, position and window size. The vertical scale stays at 0–100%. Drag across the chart to inspect the selected interval with the time axis held steady until release. Recordings without position data use the full recording timeline.
+The pedal chart shows the current passage through the map window. Its time axis runs from entry to exit and follows zoom, position and window size. The red line shows throttle input and the blue line shows brake input, both on a 0–100% scale. Drag across the chart to inspect the selected interval with the time axis held steady until release. Recordings without position data use the full recording timeline.
 
 The thin reference line follows the measured position from the first observed point. Rearward load under acceleration colours the path red, steady motion green and forward load under braking blue. The ribbon extends on the side of the felt lateral load shown by the G-force plot. Hatching marks a horizontal body slip angle of at least 8° at speeds of 18 km/h or more. This angle describes the direction of travel relative to the car's longitudinal axis. Individual tyre lock-up requires separate evidence.
 
@@ -77,7 +81,7 @@ The thin reference line follows the measured position from the first observed po
 
 Основная карта следует за машиной и сохраняет ориентацию. По умолчанию окно охватывает **100 м по горизонтали**. Выбери **50 м** для разбора апекса или **200 м** для связки поворотов. Кузов условного автомобиля размером **4,5 × 2 м** масштабируется вместе с трассой. На обзорной карте внизу можно щёлкнуть по другому повороту или перетащить рамку вдоль трассы. Для точного перемещения есть ползунок пройденного пути и кнопки **−5 м / +5 м**. Когда фокус на ползунке пути, стрелки перемещают курсор на 5 м, а Shift со стрелкой — на 25 м. Для разбора остановки пользуйся шкалой времени.
 
-График педалей показывает текущий проезд через видимую область карты — от входа в кадр до выхода. При смене масштаба или положения меняется интервал времени. Шкала нажатия всегда от 0 до 100%. Пока ведёшь курсор по графику с зажатой кнопкой мыши, границы времени остаются на месте. В записях без координат график охватывает весь заезд.
+График педалей показывает текущий проезд через видимую область карты — от входа в кадр до выхода. При смене масштаба или положения меняется интервал времени. Красная линия показывает нажатие газа, синяя — тормоза. Шкала обеих педалей — от 0 до 100%. Пока ведёшь курсор по графику с зажатой кнопкой мыши, границы времени остаются на месте. В записях без координат график охватывает весь заезд.
 
 Тонкая линия показывает измеренную траекторию от первой доступной позиции. Красный цвет означает разгон, зелёный — движение с продольной перегрузкой около нуля, синий — замедление. Лента растёт в сторону боковой перегрузки, показанную на розе. Штриховка отмечает угол между продольной осью кузова и направлением движения от 8° при скорости от 18 км/ч. Это ориентир для разбора движения машины. Для определения блокировки отдельного колеса и момента отпускания тормоза нужна отдельная проверка.
 

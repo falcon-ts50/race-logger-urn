@@ -272,6 +272,39 @@ class RecordingServiceTest {
     }
 
     @Test
+    void inactiveSessionClosesAndRearmsWithoutWritingTheLastFrame() throws Exception {
+        var store = new CsvRecordingStore(temp.toString());
+        var factory = new TelemetrySourceFactory() {
+            @Override public boolean supported() { return true; }
+            @Override public TelemetrySource open() {
+                return new TelemetrySource() {
+                    private int packet;
+                    @Override public SessionState sessionState() {
+                        return packet < 4 ? SessionState.LIVE : SessionState.INACTIVE;
+                    }
+                    @Override public TelemetryFrame read() {
+                        return new TelemetryFrame(++packet, .5f, 0, 20, 3, 5000, 0, 100);
+                    }
+                    @Override public void close() {}
+                };
+            }
+        };
+        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000),
+                settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
+        try {
+            UUID id = UUID.fromString(service.start().recordingId());
+            await(() -> !service.busy());
+            var diagnostics = store.readDiagnostics(id);
+            assertThat(diagnostics.terminationReason()).isEqualTo(SessionDiagnostics.TerminationReason.SESSION_ENDED);
+            assertThat(diagnostics.recording().state()).isEqualTo(RecordingStatus.State.COMPLETED);
+            assertThat(diagnostics.recording().samples()).isEqualTo(3);
+            assertThat(service.mayAutomaticallyRestart()).isTrue();
+        } finally {
+            service.shutdown();
+        }
+    }
+
+    @Test
     void shutdownDrainsTheRecordingAndPersistsApplicationShutdownAsItsReason() throws Exception {
         var store = new CsvRecordingStore(temp.toString());
         var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));

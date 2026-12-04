@@ -20,6 +20,6 @@ public final class MeasurementController {
     /** Lets the local harness verify the exact process before collecting metrics or requesting its shutdown. */
     @GetMapping("/api/measurement")
     public Measurement status() {
-        return new Measurement(ProcessHandle.current().pid(), settings.enabled(), settings, probes.status(), probes.compactEnabled(), channels);
+        return new Measurement(ProcessHandle.current().pid(), probes.rawEnabled(), settings, probes.status(), probes.compactEnabled(), channels);
     }
 }

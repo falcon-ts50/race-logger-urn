@@ -4,6 +4,8 @@ import io.github.falconts50.racelogger.application.measurement.ProbePage;
 import io.github.falconts50.racelogger.application.measurement.ProbeSnapshot;
 import io.github.falconts50.racelogger.application.measurement.ProbeSource;
 import io.github.falconts50.racelogger.application.measurement.ProbeSourceFactory;
+import io.github.falconts50.racelogger.infrastructure.simulator.WindowsMapping;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -17,6 +19,7 @@ import java.util.Objects;
  * No native state is initialized until open() is called on Windows x64.
  */
 @Component
+@Profile("!evo")
 public final class AcrProbeSourceFactory implements ProbeSourceFactory {
     private static final List<Request> REQUESTS = List.of(
             new Request("physics", "Local\\acpmf_physics", 800),
