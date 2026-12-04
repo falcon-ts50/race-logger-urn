@@ -45,13 +45,26 @@ After saving finishes, use the timeline to inspect speed and pedals at the same 
 
 После сохранения заезда панель показывает скорость и педали на общей шкале времени. Передвинь курсор или выбери другой заезд из истории. Для Channels с координатами рядом появится карта. Время отсчитывается от начала записи, координаты — от первой измеренной позиции. В обычном режиме и Baseline доступны графики скорости и педалей.
 
-To review an older measurement ZIP, extract it, keep the entire run's `recordings` folder (including `.sessions` and the sidecars), and point the new executable at that folder. Close any running logger first. For example, in PowerShell, replace the path with the extracted folder on your computer.
+The saved history automatically includes the configured output, the normal `~/RaceLogger/recordings`
+directory and up to 256 run folders directly under `~/RaceLogger/measurements` (newest folder names first).
+The analysis selector includes only finalized recordings with valid completion diagnostics. The download
+list also shows legacy/partial CSVs with an explicit reason when analysis is unavailable.
 
-Чтобы посмотреть старый измерительный ZIP, распакуй его и укажи новой сборке папку `recordings` конкретного запуска. Сохрани вложенную `.sessions`, основной CSV и файлы диагностики рядом с ним. Закрой запущенный логгер и подставь свой путь в команду PowerShell.
+Чтобы посмотреть измерительный ZIP, распакуй **весь** запуск, сохранив `recordings`, вложенную
+`.sessions` и соседние JSON/probe. Обычные записи и измерения в стандартных папках появляются
+автоматически. Для архива в другом месте вставь полный путь в поле **«Путь к папке записей»**
+и нажми **«Открыть папку заезда»**. Можно указать саму `recordings` или содержащую её папку запуска.
+Перезапуск и команды PowerShell не нужны. **«Обновить историю»** перечитывает список после распаковки.
 
-```powershell
-.\RaceLogger.exe "--race-logger.recording-directory=D:\Rally\run\recordings" --race-logger.auto-record.enabled=false
-```
+This is a local path field, not a browser upload or an operating-system file picker. Additional folders
+are read-only library sources, remembered for this application session only (at most 32).
+Opening them does **not** redirect new recordings, move files, generate missing diagnostics, or modify
+archives. The source directory is displayed for each item; copied UUIDs in different directories remain
+separate. Folder selection and analysis wait until capture finishes. Both normal and debug launchers
+use the library; debug mode is not required for review. Network/UNC and relative paths are not accepted.
+
+The advanced `--race-logger.recording-directory` setting still changes the actual recording output;
+it is not needed just to inspect another folder.
 
 ## Windows portable version: advanced usage
 
@@ -170,7 +183,11 @@ The UI and diagnostics JSON expose requested delay, actual wait/read/sample inte
 | `GET /api/sessions/details` | Readable filenames, dates, sequence, labels and origins, newest first |
 | `GET /api/sessions/{id}/export` | CSV download |
 | `GET /api/analysis/sessions` | Completed recordings available for analysis, latest capture start first |
-| `GET /api/sessions/{id}/analysis` | Time-aligned overview of speed, pedals and optional Channels trajectory |
+| `GET /api/sessions/{id}/analysis?source={source}` | Time-aligned overview from a library source; omission keeps the current-output API |
+| `GET /api/library/sessions` | Source-qualified recordings, directory origins, analysis eligibility and discovery warnings |
+| `POST /api/library/folders` | Register an existing local folder for read-only review (`{"path":"absolute local path"}`); requires local mutation guard |
+| `GET /api/library/{source}/sessions/{id}/export` | Download the CSV from this source, including legacy files |
+| `GET /api/library/{source}/sessions/{id}/diagnostics` | Download this source's saved diagnostics when present |
 | `GET /api/sessions/{id}/diagnostics` | Persisted JSON download; 404 for older/missing sidecars |
 | `GET /api/application` | Desktop/debug settings, connected page count and shutdown state |
 | `WS /api/application/presence` | Same-origin page lifetime connection and shutdown notification |
