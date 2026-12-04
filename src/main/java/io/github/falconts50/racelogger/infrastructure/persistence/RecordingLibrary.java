@@ -87,8 +87,10 @@ public final class RecordingLibrary {
     }
 
     public synchronized Source open(String value) throws IOException {
+        if (value != null && value.chars().anyMatch(Character::isISOControl))
+            throw new IllegalArgumentException("Folder paths must not contain control characters");
         if (value != null) value = value.strip();
-        if (value == null || value.isBlank() || value.chars().anyMatch(Character::isISOControl)
+        if (value == null || value.isBlank()
                 || value.startsWith("\\\\") || value.startsWith("//"))
             throw new IllegalArgumentException("Enter an absolute local folder path without line breaks");
         var path = Path.of(value.strip());
@@ -113,12 +115,18 @@ public final class RecordingLibrary {
     }
 
     public History history() {
+        return history(() -> false);
+    }
+
+    public History history(java.util.function.BooleanSupplier cancelled) {
         var snapshot = snapshot();
         var warnings = new ArrayList<>(snapshot.warnings());
         var entries = new ArrayList<Entry>();
         for (var source : snapshot.sources()) {
+            if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
             try {
                 for (var descriptor : source.recordings().listDescriptors()) {
+                    if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
                     var start = source.recordings().completedStart(descriptor.id());
                     entries.add(new Entry(source.id(), source.directory().toString(), descriptor,
                             start.orElse(null), start.isPresent(),

@@ -39,7 +39,10 @@ public final class AnalysisController {
         var cancelled = recorder.analysisCancellation();
         requireIdle(cancelled);
         var result = new ArrayList<Session>();
-        for (var entry : library.history().recordings()) {
+        final RecordingLibrary.History history;
+        try { history = library.history(cancelled); }
+        catch (CancellationException interrupted) { throw busy(); }
+        for (var entry : history.recordings()) {
             requireIdle(cancelled);
             if (entry.analysisAvailable()) {
                 var descriptor = entry.recording();

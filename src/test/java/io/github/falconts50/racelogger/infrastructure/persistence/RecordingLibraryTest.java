@@ -66,6 +66,16 @@ class RecordingLibraryTest {
     }
 
     @Test
+    void historyStopsReadingMetadataWhenCaptureResumes() throws Exception {
+        var standard = Files.createDirectories(home.resolve("RaceLogger/recordings"));
+        Files.writeString(standard.resolve(UUID.randomUUID() + ".csv"), "first");
+        Files.writeString(standard.resolve(UUID.randomUUID() + ".csv"), "second");
+        var checks = new java.util.concurrent.atomic.AtomicInteger();
+        assertThatThrownBy(() -> library(standard).history(() -> checks.incrementAndGet() >= 3))
+                .isInstanceOf(java.util.concurrent.CancellationException.class);
+    }
+
+    @Test
     void discoveryIsShallowAndWarnsAtItsBound() throws Exception {
         var measurements = Files.createDirectories(home.resolve("RaceLogger/measurements"));
         for (int i = 0; i < 257; i++) Files.createDirectories(measurements.resolve("run-" + i).resolve("recordings"));
