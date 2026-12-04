@@ -44,6 +44,26 @@ final class RallyTrajectoryReader {
 
     private RallyTrajectoryReader() {}
 
+    // Probe reports describe mapped pages, not the number of usable positions. Inspect a
+    // bounded prefix; a later valid point remains possible after an inconclusive prefix.
+    static Boolean hasTrajectory(Path path, BooleanSupplier cancelled) {
+        if (path == null) return false;
+        var decoder = new Decoder();
+        var noPrimary = new Speeds(List.of());
+        try (var csv = new RecordingCsv(path)) {
+            if (!PROBE_HEADER.equals(csv.readLine())) return false;
+            for (int i = 0; i < 16; i++) {
+                checkCancelled(cancelled);
+                String line = csv.readLine();
+                if (line == null) return false;
+                if (decoder.decode(line, noPrimary) instanceof TrackPoint) return true;
+            }
+        } catch (IOException | IllegalArgumentException unreadable) {
+            return false; // The full reader also rejects this sidecar while retaining primary channels.
+        }
+        return null;
+    }
+
     static Channels read(Path path, double duration, List<double[]> primary,
                          BooleanSupplier cancelled) throws IOException {
         var track = new DisplayBuckets<TrackPoint>(duration);
@@ -127,6 +147,7 @@ final class RallyTrajectoryReader {
         }
 
         double nearest(double time) {
+            if (times.length == 0) return Double.NaN;
             int lo = 0, hi = times.length - 1;
             while (lo < hi) {
                 int mid = (lo + hi) >>> 1;

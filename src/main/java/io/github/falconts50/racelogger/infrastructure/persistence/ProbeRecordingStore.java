@@ -48,6 +48,14 @@ public final class ProbeRecordingStore {
 
     /** Partial or unclaimed probe files must not prevent the primary channels from being viewed. */
     public Path finalizedCsv(UUID id, Instant startedAt) {
+        return finalizedCsv(id, startedAt, false);
+    }
+
+    public Path finalizedGraphicsCsv(UUID id, Instant startedAt) {
+        return finalizedCsv(id, startedAt, true);
+    }
+
+    private Path finalizedCsv(UUID id, Instant startedAt, boolean graphicsOnly) {
         Path primary = recordings.path(id);
         Path csv = sibling(primary, "-probe.csv");
         Path summary = sibling(primary, "-probe.json");
@@ -58,6 +66,8 @@ public final class ProbeRecordingStore {
             if (report == null || report.schemaVersion() != 1 || !id.toString().equals(report.recordingId())
                     || !startedAt.equals(report.recordingStartedAt()) || report.endedAt() == null
                     || !primary.getFileName().toString().equals(report.primaryFileName())) return null;
+            if (graphicsOnly && report.pages() != null && !report.pages().isEmpty()
+                    && report.pages().stream().noneMatch(p -> p != null && p.available() && "graphics".equals(p.page()))) return null;
             var status = report.status();
             if (status != null && id.toString().equals(status.recordingId())
                     && csv.getFileName().toString().equals(status.fileName()) && status.written() > 0

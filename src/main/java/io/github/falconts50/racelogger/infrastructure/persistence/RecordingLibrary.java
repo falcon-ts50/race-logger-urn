@@ -1,5 +1,6 @@
 package io.github.falconts50.racelogger.infrastructure.persistence;
 
+import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -15,6 +16,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 
 /** Read-only catalogue. Registering a directory never changes the recorder's output directory. */
 @Component
@@ -118,26 +121,38 @@ public final class RecordingLibrary {
         return history(() -> false);
     }
 
-    public History history(java.util.function.BooleanSupplier cancelled) {
+    public History history(BooleanSupplier cancelled) {
+        var entries = new ArrayList<Entry>();
+        var warnings = visitRecordings(cancelled, (source, descriptor, completed) -> {
+            entries.add(new Entry(source.id(), source.directory().toString(), descriptor,
+                    completed == null ? null : completed.startedAt(), completed != null,
+                    Files.isRegularFile(source.recordings().diagnosticsPath(descriptor.id()), LinkOption.NOFOLLOW_LINKS)));
+        });
+        entries.sort(java.util.Comparator.comparing((Entry e) -> e.recording().createdAt()).reversed()
+                .thenComparing(e -> e.recording().fileName()).thenComparing(Entry::source));
+        return new History(List.copyOf(entries), warnings);
+    }
+
+    @FunctionalInterface
+    public interface RecordingVisitor {
+        void accept(Source source, RecordingDescriptor file, SessionDiagnostics completed);
+    }
+
+    /** Discover folders once and parse each final sidecar once for the requested catalogue. */
+    public List<String> visitRecordings(BooleanSupplier cancelled, RecordingVisitor visitor) {
         var snapshot = snapshot();
         var warnings = new ArrayList<>(snapshot.warnings());
-        var entries = new ArrayList<Entry>();
         for (var source : snapshot.sources()) {
-            if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
+            if (cancelled.getAsBoolean()) throw new CancellationException();
             try {
                 for (var descriptor : source.recordings().listDescriptors()) {
-                    if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
-                    var start = source.recordings().completedStart(descriptor.id());
-                    entries.add(new Entry(source.id(), source.directory().toString(), descriptor,
-                            start.orElse(null), start.isPresent(),
-                            Files.isRegularFile(source.recordings().diagnosticsPath(descriptor.id()), LinkOption.NOFOLLOW_LINKS)));
+                    if (cancelled.getAsBoolean()) throw new CancellationException();
+                    visitor.accept(source, descriptor, source.recordings().completedDiagnostics(descriptor.id()).orElse(null));
                 }
             } catch (IOException | SecurityException failure) {
                 warnings.add("Cannot read directory: " + source.directory());
             }
         }
-        entries.sort(java.util.Comparator.comparing((Entry e) -> e.recording().createdAt()).reversed()
-                .thenComparing(e -> e.recording().fileName()).thenComparing(Entry::source));
-        return new History(List.copyOf(entries), List.copyOf(warnings));
+        return List.copyOf(warnings);
     }
 }
