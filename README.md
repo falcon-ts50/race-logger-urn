@@ -15,6 +15,12 @@ You can switch back to the game or minimize the browser. Closing the last Race L
 
 The dashboard uses your browser's preferred language where available. Use the language selector in the header to switch between English and Русский. Your choice is saved in this browser. To stop the server from the page, choose **Exit application** and wait for the confirmation that you can close the tab.
 
+### If Chrome blocks the download
+
+Chrome may block the Windows ZIP containing `RaceLogger.exe`. Press **Ctrl+J** to see the warning for your download. Google lists uncommon or unfamiliar files as one possible reason. The exact trigger for this build is unknown. [Chrome download warnings](https://support.google.com/chrome/answer/6261569?hl=en)
+
+Once you launch Race Logger, it looks for saved runs in the default and configured recording folders, measurement run folders, and any local folders you explicitly add. This is how the dashboard builds its recording history. You can review the code and change how your fork finds recordings. [Folder discovery](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/RecordingLibrary.java) · [CSV listing](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/CsvRecordingStore.java)
+
 ## Быстрый старт (Windows x64)
 
 1. Открой [GitHub Releases](https://github.com/falcon-ts50/race-logger-urn/releases). В разделе **Assets** скачай ZIP с `Windows-x64` в имени (не **Source code**).
@@ -25,6 +31,12 @@ The dashboard uses your browser's preferred language where available. Use the la
 Можно переключаться в игру и сворачивать браузер. Если закрыть последнюю вкладку Race Logger, программа допишет запись и завершится после небольшой паузы.
 
 Панель подбирает язык по настройкам браузера. В шапке можно переключиться между русским и английским. Браузер запомнит выбор. Чтобы завершить работу кнопкой на странице, нажми **Выйти из приложения** и дождись сообщения, что вкладку можно закрыть.
+
+### Если Chrome блокирует скачивание
+
+Chrome может заблокировать скачивание ZIP-архива с `RaceLogger.exe`. Нажми **Ctrl+J**, чтобы увидеть предупреждение для своей загрузки. По данным Google, одна из возможных причин — редкий или незнакомый файл. Точная причина для этой сборки неизвестна. [Справка Chrome о блокировке загрузок](https://support.google.com/chrome/answer/6261569?hl=ru)
+
+Чтобы показать историю заездов, Race Logger после запуска ищет записи в стандартной и настроенной папках записей, в папках измерительных заездов и в локальных папках, которые ты добавил вручную. Можно изучить этот код и изменить правила поиска в своём форке. [Выбор папок](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/RecordingLibrary.java) · [Поиск записей CSV](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/CsvRecordingStore.java)
 
 ## Measurement profiles / Измерение нагрузки и новых каналов
 
