@@ -4,7 +4,15 @@ import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 
 const source = readFileSync(new URL('../../main/resources/static/load-map.js', import.meta.url), 'utf8');
-const createLoadMap = runInNewContext(source + '\ncreateLoadMap');
+const makeMap = runInNewContext(source + '\ncreateLoadMap');
+const palette = {surface: '#fcfcf9', muted: '#53685d', accent: '#186248', amber: '#ac6413',
+    'plot-bg': '#f1f4f0', 'chart-grid': '#bdcdbf', 'chart-axis': '#233c32', 'chart-route': '#75897e',
+    'chart-window': 'rgba(39,116,82,.22)', 'load-neutral': '#168455', 'load-accel': '#c94d3f', 'load-decel': '#2b63a6'};
+function createLoadMap() {
+    const map = makeMap();
+    map.setPalette(palette);
+    return map;
+}
 const labels = {start: 'Начало записи', end: 'Конец записи', metres: 'м'};
 
 function surface(width = 200, height = 200) {
@@ -273,4 +281,24 @@ test('rose saturation preserves direction, neutral colour, localized scales, and
     map.rose(missing, null, null, {front: 'Вперёд', back: 'Назад', right: 'П', left: 'Л', half: '0,5'});
     assert.ok(missing.drawn.some(mark => mark.text === '0,5'));
     assert.equal(missing.drawn.filter(mark => mark.type === 'fill').length, 0);
+});
+
+test('changing palette redraws the cached stage overview and keeps the current passage', () => {
+    const map = createLoadMap(), main = surface(), mini = surface(), backgrounds = [], marker = dot();
+    mini.ctx.canvas = {width: 200, height: 200, ownerDocument: {createElement() {
+        const base = surface();
+        backgrounds.push(base);
+        return {getContext: () => ({...base.ctx, setTransform() {}})};
+    }}};
+    mini.ctx.drawImage = () => {};
+    map.setRows([point(0, 0, 0), point(1, 0, 10)]);
+    map.render(main, mini, .4, 100, marker, labels);
+    map.render(main, mini, .4, 100, marker, labels);
+    assert.equal(backgrounds.length, 1);
+    const pass = map.visiblePass();
+    map.setPalette({...palette, 'chart-route': '#efdecd'});
+    map.render(main, mini, .4, 100, marker, labels);
+    assert.deepEqual(map.visiblePass(), pass);
+    assert.equal(backgrounds.length, 2);
+    assert.equal(backgrounds[1].drawn[0].style, '#efdecd');
 });

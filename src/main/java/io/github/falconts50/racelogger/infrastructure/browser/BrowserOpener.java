@@ -37,7 +37,7 @@ public final class BrowserOpener {
         for (Path executable : chromeCandidates) {
             try {
                 if (platform.openChrome(executable, url)) {
-                    log.info("Opened Race Logger in Google Chrome: {}", url);
+                    log.info("Opened race-logger-urn in Google Chrome: {}", url);
                     return;
                 }
             } catch (IOException | RuntimeException failure) {
@@ -52,7 +52,7 @@ public final class BrowserOpener {
         } catch (IOException | RuntimeException failure) {
             log.warn("Cannot open the system browser: {}", failure.toString());
         }
-        log.warn("Open the Race Logger UI manually: {}", url);
+        log.warn("Open the race-logger-urn UI manually: {}", url);
     }
 
     static List<Path> chromeCandidates(String osName, Map<String, String> environment,

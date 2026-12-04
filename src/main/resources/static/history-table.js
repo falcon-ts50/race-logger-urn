@@ -3,6 +3,7 @@ function createRecordingHistory(open, clock) {
     'use strict';
     const section = document.getElementById('analysisHistory');
     const table = document.getElementById('analysisHistoryTable');
+    const title = document.getElementById('analysisTitle');
     const caption = document.getElementById('analysisCurrent');
     const count = document.getElementById('analysisHistoryCount');
     const keyOf = row => row.source ? row.source + '/' + row.id : row.id;
@@ -41,8 +42,9 @@ function createRecordingHistory(open, clock) {
         pending = loading;
         for (const key of touched) mark(key);
         const view = views.get(active);
-        caption.hidden = !view;
-        caption.textContent = view ? view.label : '';
+        title.textContent = view?.entry.track || view?.entry.fileName || uiText('Session analysis');
+        caption.textContent = view?.metadata ?? '';
+        caption.hidden = !caption.textContent;
     }
 
     function render(list) {
@@ -111,9 +113,10 @@ function createRecordingHistory(open, clock) {
             const duration = append(length, 'span');
             const mobileData = append(length, 'span', 'history-mobile-data');
             const data = append(row, 'td', 'history-data');
-            const label = [stage, entry.car, time, suffix].filter(Boolean).join(' · ');
+            const metadata = [entry.car, time === '—' ? '' : time, suffix].filter(Boolean).join(' · ');
+            const label = [stage, metadata].filter(Boolean).join(' · ');
             button.setAttribute('aria-label', uiText('Open recording: {name}', {name: label}));
-            const view = {entry, row, button, mark: marker, label, duration, mobileData, data};
+            const view = {entry, row, button, mark: marker, metadata, duration, mobileData, data};
             views.set(key, view);
             facts(view);
             row.onclick = () => { button.focus({preventScroll: true}); open(key); };
@@ -141,6 +144,7 @@ function createRecordingHistory(open, clock) {
         facts(view);
     }
 
-    window.addEventListener('race-logger-languagechange', () => { if (entries.size) render(entries); });
+    select(null, null);
+    window.addEventListener('race-logger-languagechange', () => render(entries));
     return {keyOf, render, select, verified};
 }

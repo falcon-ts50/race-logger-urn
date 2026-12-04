@@ -38,7 +38,7 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
     let now = 10000, timerId = 0, closeCalls = 0;
     class Element {
         children = [];
-        style = {setProperty(name, value) {this[name] = value;}};
+        style = {setProperty(name, value) {this[name] = value;}, removeProperty(name) {delete this[name];}};
         disabled = false;
         hidden = false;
         open = false;
@@ -50,11 +50,12 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
         setAttribute(name, value) {this[name] = value;}
         getBoundingClientRect() {return {left: 0, top: 0, width: 400, height: 160};}
         getContext() {
+            const commands = this.drawCommands;
             return {setTransform() {}, beginPath() {}, clearRect() {}, closePath() {}, measureText: label => ({width: 6 * label.length}),
                 moveTo: (x, y) => this.drawCommands.push(['moveTo', x, y]),
                 lineTo: (x, y) => this.drawCommands.push(['lineTo', x, y]),
                 save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, roundRect() {}, fillRect() {}, strokeRect() {},
-                stroke() {}, arc() {}, fill() {}, fillText: (label, x, y) => this.drawCommands.push(['fillText', label, x, y])};
+                stroke() {commands.push(['stroke', this.strokeStyle]);}, arc() {}, fill() {}, fillText: (label, x, y) => this.drawCommands.push(['fillText', label, x, y])};
         }
         setPointerCapture(id) {this.capturedPointer = id;}
         hasPointerCapture(id) {return this.capturedPointer === id;}
@@ -89,6 +90,7 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
         documentElement: new Element(), visibilityState: 'visible', addEventListener,
         querySelectorAll: selector => [...elements.values()].filter(node => selector.slice(1, -1) in node)};
     const context = vm.createContext({console, Blob, AbortController, Event, navigator: {languages}, WebSocket: Socket,
+        getComputedStyle: element => ({getPropertyValue: () => element['data-theme'] === 'dark' ? '#cdefdb' : '#394e42'}),
         ResizeObserver: class {observe() {} disconnect() {}},
         Date: class extends Date {static now() {return now;}}, document, location: {protocol, host},
         window: {addEventListener, dispatchEvent, localStorage, close() {closeCalls++;}},
@@ -612,6 +614,8 @@ test('history groups local days and keeps focus, language and the visited cursor
     await p.respond(p.take('/api/sessions/same/analysis?source=a'), analysisData);
     assert.equal(p.el('analysisHistoryTable').children.length, 2);
     assert.equal(p.el('analysisHistoryCount').textContent, '2 recordings');
+    assert.equal(p.el('analysisTitle').textContent, '<Mountain>');
+    assert.match(p.el('analysisCurrent').textContent, /^Xsara · \d{2}:\d{2}:\d{2}$/);
     assert.equal(historyRow(p, 'a/same').children[1].children[0].textContent, '<Mountain>');
     assert.equal(historyRow(p, 'b/same').children[4].textContent, 'Speed & pedals');
     const first = historyRow(p, 'a/same').children[0].children[0];
@@ -661,16 +665,19 @@ test('history groups local days and keeps focus, language and the visited cursor
 test('an unreadable first recording leaves its siblings selectable; subsequent failures retain the displayed run', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
-    const entries = [descriptor('bad'), descriptor('good')];
+    const entries = [descriptor('bad'), descriptor('good', {fileName: 'legacy.csv'})];
     await p.respond(p.take('/api/analysis/sessions'), entries);
     await p.respond(p.take('/api/sessions/bad/analysis'), {}, 500);
     assert.equal(activeKey(p), undefined);
+    assert.equal(p.el('analysisTitle').textContent, 'Session analysis');
     assert.equal(p.el('analysisCurrent').hidden, true);
     assert.equal(p.el('analysisHistory').hidden, false);
     assert.equal(p.el('analysisRetry').hidden, false);
     assert.equal(historyRow(p, 'good').children[4].textContent, '—');
     choose(p, 'good');
     await p.respond(p.take('/api/sessions/good/analysis'), analysisData);
+    assert.equal(p.el('analysisTitle').textContent, entries[1].fileName);
+    assert.equal(p.el('analysisCurrent').hidden, true);
     timeAt(p, 3);
     const label = p.el('analysisCurrent').textContent;
     choose(p, 'bad');
@@ -1202,4 +1209,26 @@ test('a new source, a failed detail or capture cannot inherit an old candidate',
     assert.equal(pending.signal.aborted, true);
     await p.respond(pending, candidate);
     assert.equal(p.el('analysisContent').hidden, true);
+});
+
+test('a theme change repaints the loaded instruments and cached pedals at the current time and zoom', async () => {
+    const p = page();
+    await openPass(p);
+    const ids = ['trajectoryPlot', 'trajectoryOverview', 'signalsPlot', 'speedPlot', 'rosePlot'];
+    const interval = p.el('signalsPlot')['aria-description'];
+    const count = p.requests.length;
+    for (const id of ids) p.el(id).drawCommands.length = 0;
+    p.document.documentElement.setAttribute('data-theme', 'dark');
+    p.event('race-theme-change');
+    for (const id of ids) {
+        assert.ok(p.el(id).drawCommands.some(c => c[0] === 'stroke' && c[1] === '#cdefdb'), id);
+    }
+    assert.equal(p.el('analysisTime').value, '10');
+    assert.equal(p.el('mapWidth50')['aria-pressed'], 'true');
+    assert.equal(p.el('signalsPlot')['aria-description'], interval);
+    assert.equal(p.requests.length, count);
+    await p.fresh(status('RECORDING'));
+    for (const id of ids) p.el(id).drawCommands.length = 0;
+    p.event('race-theme-change');
+    for (const id of ids) assert.equal(p.el(id).drawCommands.length, 0, id);
 });
