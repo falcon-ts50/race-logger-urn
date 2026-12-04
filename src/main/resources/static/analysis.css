@@ -43,11 +43,8 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
 }
 .analysis-heading, .card-heading { justify-content: space-between; }
 .analysis-heading h2 { margin: 0; font-size: clamp(20px, 2vw, 28px); letter-spacing: -.04em; }
-.analysis-heading label { display: flex; min-width: 0; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
-.analysis-heading select {
-    font: inherit; color: #21382c; min-width: 0; max-width: min(53vw, 520px);
-    padding: 7px 10px; background: var(--surface); border: 1px solid #9dae9e; border-radius: 5px;
-}
+.analysis-heading { min-height: 36px; }
+#analysisCurrent { color: var(--muted); font-size: 13px; text-align: right; overflow-wrap: anywhere; }
 .analysis-plots {
     display: grid;
     grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) minmax(140px, .48fr);
@@ -222,8 +219,7 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
 @media (max-width: 600px) {
     body:has(#analysisPanel:not([hidden])) { padding: 0 12px; }
     .analysis-heading { flex-wrap: wrap; }
-    .analysis-heading label { width: 100%; }
-    .analysis-heading select { max-width: 100%; flex: 1; }
+    #analysisCurrent { width: 100%; min-height: 36px; align-content: center; text-align: left; }
     .analysis-plots { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: "path" "tyres" "pedals" "rail"; }
     .controls-column { display: contents; }
     .map-frame { min-height: 260px; }
@@ -232,4 +228,46 @@ body:has(#analysisPanel:not([hidden])) #applicationMessage { font-size: 13px; }
     #rosePlot { height: 115px; }
     .scrubber { flex-wrap: wrap; gap: 8px; }
     .scrubber label { flex-basis: 100%; }
+}
+
+#analysisHistory {
+    margin-top: 16px; background: var(--surface); border: 1px solid var(--rule);
+    border-radius: 8px; overflow: hidden;
+}
+.history-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 15px 8px; }
+.history-heading h3 { margin: 0; font-size: 19px; letter-spacing: -.025em; }
+#analysisHistoryCount { color: var(--muted); font-size: 12px; }
+#analysisHistoryTable { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+#analysisHistoryTable :is(th, td) { padding: 8px 10px; text-align: left; overflow-wrap: anywhere; }
+#analysisHistoryTable thead th { color: var(--muted); font-weight: 600; font-size: 12px; }
+#analysisHistoryTable .history-time-col { padding-left: 33px; }
+#analysisHistoryTable .history-duration { text-align: right; white-space: nowrap; }
+#analysisHistoryTable .history-day th { background: #eef2eb; color: var(--muted); font-size: 12px; font-weight: 600; padding: 5px 15px; }
+#analysisHistoryTable .history-row { cursor: pointer; border-top: 1px solid var(--rule); }
+#analysisHistoryTable .history-row:hover { background: #f0f4ed; }
+#analysisHistoryTable .history-row[data-current="true"] { background: #dfede1; box-shadow: inset 3px 0 #226d4a; }
+#analysisHistoryTable .history-row:has(button:focus-visible) { outline: 2px solid #226d4a; outline-offset: -2px; }
+#analysisHistoryTable .history-row > :first-child { padding: 0; }
+#analysisHistoryTable .history-start {
+    display: inline-flex; align-items: center; gap: 5px; margin: 0; padding: 9px 5px 9px 10px;
+    color: #233b30; background: transparent; border: 0; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+#analysisHistoryTable .history-start[aria-current="true"] { color: #155638; }
+.history-mark { width: 17px; text-align: center; flex: none; }
+#analysisHistoryTable .history-row[aria-busy="true"] .history-mark::before { content: "…"; }
+.history-secondary, .history-mobile-car, .history-mobile-data { color: var(--muted); font-size: 12px; font-weight: 400; }
+.history-secondary { display: block; }
+.history-mobile-car, .history-mobile-data { display: none; }
+@media (max-width: 660px) {
+    #analysisHistoryTable .history-car, #analysisHistoryTable .history-data { display: none; }
+    #analysisHistoryTable :is(th, td) { padding: 7px 5px; }
+    #analysisHistoryTable .history-start { gap: 2px; padding-left: 5px; font-size: 12px; }
+    #analysisHistoryTable .history-time-col { padding-left: 19px; }
+    #analysisHistoryTable .history-duration { padding-right: 8px; }
+    .history-heading { padding: 10px; }
+    .history-mark { width: 12px; }
+    .history-mobile-car, .history-mobile-data { display: block; white-space: normal; }
+}
+@media (pointer: coarse) {
+    #analysisHistoryTable .history-start { min-height: 44px; }
 }

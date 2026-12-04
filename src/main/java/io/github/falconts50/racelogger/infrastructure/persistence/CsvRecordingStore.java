@@ -167,7 +167,7 @@ public final class CsvRecordingStore {
     }
 
     /** Only the atomically published diagnostics can distinguish a finished CSV from a crash remnant. */
-    public Optional<Instant> completedStart(UUID id) {
+    public Optional<SessionDiagnostics> completedDiagnostics(UUID id) {
         if (!exists(id) || !Files.isRegularFile(diagnosticsPath(id), LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
         try {
             var sidecar = readFinalSidecar(id);
@@ -175,12 +175,16 @@ public final class CsvRecordingStore {
                     && id.toString().equals(sidecar.recordingId()) && sidecar.endedAt() != null
                     && sidecar.recording() != null && id.toString().equals(sidecar.recording().recordingId())
                     && sidecar.recording().state() == RecordingStatus.State.COMPLETED
-                    && sidecar.recording().samples() > 0)
-                return Optional.ofNullable(sidecar.startedAt());
+                    && sidecar.recording().samples() > 0 && sidecar.startedAt() != null)
+                return Optional.of(sidecar);
         } catch (IOException unreadable) {
             log.debug("Cannot read final diagnostics for {}", id, unreadable);
         }
         return Optional.empty();
+    }
+
+    public Optional<Instant> completedStart(UUID id) {
+        return completedDiagnostics(id).map(SessionDiagnostics::startedAt);
     }
 
     public List<UUID> list() throws IOException {

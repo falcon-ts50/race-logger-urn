@@ -25,6 +25,21 @@ class RallyAnalysisReaderTest {
     @TempDir Path temp;
 
     @Test
+    void historyRecognizesPositionsInABoundedPrefixWithoutReadingTheFullChannelCapture() throws Exception {
+        var probe = temp.resolve("probe.csv");
+        Files.writeString(probe, PROBE_HEADER + position(1_000_000, Float.NaN, 4));
+        assertThat(RallyAnalysisReader.hasTrajectory(probe, () -> false)).isFalse();
+        Files.writeString(probe, PROBE_HEADER + position(1_000_000, 3, 4));
+        assertThat(RallyAnalysisReader.hasTrajectory(probe, () -> false)).isTrue();
+        String initialPhysics = physics(1_000_000, false, 0, 0).repeat(100);
+        Files.writeString(probe, PROBE_HEADER + initialPhysics + position(3_000_000, 3, 4));
+        assertThat(RallyAnalysisReader.hasTrajectory(probe, () -> false)).isNull();
+        assertThat(RallyAnalysisReader.read(primary(), probe, () -> false).trajectory()).hasSize(1);
+        assertThatThrownBy(() -> RallyAnalysisReader.hasTrajectory(probe, () -> true))
+                .isInstanceOf(CancellationException.class);
+    }
+
+    @Test
     void boundsPrimaryOutputAndPreservesShortPedalPeaksAndTimeGaps() throws Exception {
         var primary = temp.resolve("primary.csv");
         var input = new StringBuilder(HEADER);

@@ -33,25 +33,28 @@ public final class AnalysisController {
     // Separate from the recorder lock: two browser tabs share one disk reader, capture never waits.
     private final RallyAnalysisReader reader = new RallyAnalysisReader();
 
-    public record Session(UUID id, String fileName, Instant startedAt, String source, String directory) { }
+    public record Session(UUID id, String fileName, Instant startedAt, String source, String directory,
+                          String track, String car, Double durationSeconds, Boolean hasTrajectory) { }
 
     @GetMapping("/analysis/sessions")
     public List<Session> sessions() throws IOException {
         var cancelled = recorder.analysisCancellation();
         requireIdle(cancelled);
         var result = new ArrayList<Session>();
-        final RecordingLibrary.History history;
-        try { history = library.history(cancelled); }
-        catch (CancellationException interrupted) { throw busy(); }
-        for (var entry : history.recordings()) {
-            requireIdle(cancelled);
-            if (entry.analysisAvailable()) {
-                var descriptor = entry.recording();
-                result.add(new Session(descriptor.id(), descriptor.fileName(), entry.startedAt(),
-                        entry.source(), entry.directory()));
-            }
-        }
-        result.sort(Comparator.comparing(Session::startedAt).reversed().thenComparing(Session::fileName));
+        try {
+            library.visitRecordings(cancelled, (source, descriptor, completed) -> {
+                if (completed == null) return;
+                var labels = descriptor.metadata();
+                var probe = source.probes().finalizedGraphicsCsv(descriptor.id(), completed.startedAt());
+                double elapsed = completed.recording().elapsedSeconds();
+                result.add(new Session(descriptor.id(), descriptor.fileName(), completed.startedAt(),
+                        source.id(), source.directory().toString(), labels.track(), labels.car(),
+                        Double.isFinite(elapsed) && elapsed > 0 ? elapsed : null,
+                        RallyAnalysisReader.hasTrajectory(probe, cancelled)));
+            });
+        } catch (CancellationException interrupted) { throw busy(); }
+        result.sort(Comparator.comparing(Session::startedAt).reversed().thenComparing(Session::fileName)
+                .thenComparing(Session::source).thenComparing(Session::id));
         requireIdle(cancelled);
         return result;
     }

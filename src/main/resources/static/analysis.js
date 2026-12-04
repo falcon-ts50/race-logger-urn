@@ -2,14 +2,17 @@
 function createRecordingAnalysis(request) {
     'use strict';
     const el = id => document.getElementById(id);
-    const panel = el('analysisPanel'), history = el('analysisSession'), slider = el('analysisTime');
+    const panel = el('analysisPanel'), slider = el('analysisTime');
     const distanceSlider = el('analysisDistance');
     const pedals = createPedalChart({request, seek, clock, surface, bracket, valueAt});
     let observed = null, indexRequest = null, recordingRequest = null;
     let retryAfterConflict = 0, conflictRetried = false;
     let data = null, time = 0, resizeObserver = null;
     let entries = new Map();
-    const entryKey = row => row.source ? row.source + '/' + row.id : row.id;
+    let activeKey = null, loadingKey = null;
+    const savedTimes = new Map();
+    let selectionRevision = 0;
+    const history = createRecordingHistory(key => { selectionRevision++; openRecording(key); }, clock);
 
     function clock(seconds, precise = false) {
         const hundredths = Math.round(seconds * 100);
@@ -232,6 +235,8 @@ function createRecordingAnalysis(request) {
     }
 
     function clearPlots() {
+        if (data && activeKey !== null) savedTimes.set(activeKey, time);
+        activeKey = null;
         resizeObserver?.disconnect();
         resizeObserver = null;
         data = null;
@@ -253,7 +258,11 @@ function createRecordingAnalysis(request) {
         recordingRequest?.abort();
         indexRequest = null;
         recordingRequest = null;
+        loadingKey = null;
         clearPlots();
+        entries = new Map();
+        history.select(null, null);
+        history.render(entries);
     }
 
     function hide() {
@@ -276,20 +285,33 @@ function createRecordingAnalysis(request) {
 
     async function openRecording(id) {
         const selected = entries.get(id);
-        if (!selected || observed === null) return;
+        if (!selected || observed === null || loadingKey === id) return;
         recordingRequest?.abort();
+        recordingRequest = null;
+        loadingKey = null;
         retryAfterConflict = 0;
+        if (id === activeKey && data) {
+            history.select(activeKey, null);
+            el('analysisRetry').hidden = true;
+            uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
+            return;
+        }
+        cancelDetail();
+        pedals.cancelPending();
         const controller = new AbortController();
         recordingRequest = controller;
-        clearPlots();
+        loadingKey = id;
+        history.select(activeKey, loadingKey);
         el('analysisRetry').hidden = true;
-        uiSetText(el('analysisNotice'), 'Loading recording…');
+        uiSetText(el('analysisNotice'), data ? '' : 'Loading recording…');
         try {
             const analysisUrl = '/api/sessions/' + encodeURIComponent(selected.id) + '/analysis';
             const result = await request(analysisUrl
                 + (selected.source ? '?source=' + encodeURIComponent(selected.source) : ''), 'GET', controller.signal);
             if (controller.signal.aborted) return;
+            clearPlots();
             data = result;
+            activeKey = id;
             map.setRows(data.trajectory);
             const hasPositions = data.trajectory.length > 0;
             el('mapNavigation').hidden = !hasPositions;
@@ -305,8 +327,9 @@ function createRecordingAnalysis(request) {
             startTime = data.samples[0]?.[0] ?? data.trajectory[0]?.[0] ?? instruments[0]?.[0] ?? 0;
             // Capture streams open a few milliseconds apart. Start where they overlap when possible.
             const firstCommon = Math.max(startTime, data.trajectory[0]?.[0] ?? startTime, instruments[0]?.[0] ?? startTime);
-            time = firstCommon - startTime <= .25 && (!data.samples.length || bracket(data.samples, firstCommon, 4))
+            const initial = firstCommon - startTime <= .25 && (!data.samples.length || bracket(data.samples, firstCommon, 4))
                 ? firstCommon : startTime;
+            time = Math.max(startTime, Math.min(data.durationSeconds, savedTimes.get(id) ?? initial));
             slider.min = String(startTime);
             slider.max = String(data.durationSeconds);
             slider.disabled = data.durationSeconds <= startTime;
@@ -320,6 +343,7 @@ function createRecordingAnalysis(request) {
             el('trajectoryLegend').hidden = !data.trajectory.length;
             uiSetText(el('trajectoryNotice'), data.trajectoryNotice || 'No position data in this recording. Map available with Channels.');
             el('analysisContent').hidden = false;
+            history.verified(id, result);
             render();
             resizeObserver = new ResizeObserver(render);
             resizeObserver.observe(el('signalsPlot'));
@@ -329,78 +353,54 @@ function createRecordingAnalysis(request) {
             resizeObserver.observe(el('speedPlot'));
         } catch (error) {
             if (!controller.signal.aborted) {
-                clearPlots();
-                errorNotice(error, error.status === 404 ? refreshHistory : () => openRecording(id));
+                if (activeKey === id) clearPlots();
+                errorNotice(error, error.status === 404 ? () => refreshHistory(id) : () => openRecording(id));
             }
         } finally {
-            if (recordingRequest === controller) recordingRequest = null;
-        }
-    }
-
-    function historyOptionLabels(rows) {
-        const groups = new Map();
-        for (const row of rows) {
-            if (!groups.has(row.fileName)) groups.set(row.fileName, []);
-            groups.get(row.fileName).push(row);
-        }
-        const result = new Map();
-        for (const [name, group] of groups) {
-            if (group.length === 1) {
-                result.set(group[0], name);
-                continue;
-            }
-            const sources = group.map(row => {
-                const started = row.startedAt && new Date(row.startedAt);
-                const time = started && Number.isFinite(started.valueOf()) ? started.toLocaleTimeString('en-GB') : null;
-                return {row, time, path: (row.directory || '').split(/[\\/]+/).filter(Boolean)};
-            });
-            for (const source of sources) {
-                let prefix = source.time;
-                if (!prefix || sources.some(peer => peer !== source && peer.time === prefix)) {
-                    // Identical copies may share their timestamp; use the shortest distinguishing directory suffix.
-                    for (let n = 1; n <= source.path.length; n++) {
-                        prefix = source.path.slice(-n).join('/');
-                        if (!sources.some(peer => peer !== source && peer.path.slice(-n).join('/') === prefix)) break;
-                    }
-                }
-                result.set(source.row, prefix ? prefix + ' · ' + name : name);
+            if (recordingRequest === controller) {
+                recordingRequest = null;
+                loadingKey = null;
+                history.select(activeKey, null);
             }
         }
-        return result;
     }
 
     async function refreshHistory(preferred) {
         if (observed === null) return;
-        const previous = typeof preferred === 'string' ? preferred : history.value;
-        cancel();
+        indexRequest?.abort();
+        if (preferred === '') {
+            recordingRequest?.abort();
+            recordingRequest = null;
+            loadingKey = null;
+            history.select(activeKey, null);
+        }
+        const revision = selectionRevision;
         const controller = new AbortController();
         indexRequest = controller;
         panel.hidden = false;
-        el('analysisHistory').hidden = true;
         el('analysisRetry').hidden = true;
-        uiSetText(el('analysisNotice'), 'Looking for completed recordings…');
+        if (!entries.size) uiSetText(el('analysisNotice'), 'Looking for completed recordings…');
         try {
             const rows = await request('/api/analysis/sessions', 'GET', controller.signal);
             if (controller.signal.aborted) return;
-            entries = new Map(rows.map(row => [entryKey(row), row]));
-            history.replaceChildren();
-            const labels = historyOptionLabels(rows);
-            for (const row of rows) {
-                const option = document.createElement('option');
-                option.value = entryKey(row);
-                option.textContent = labels.get(row);
-                option.title = row.directory ? row.fileName + ' — ' + row.directory : row.fileName;
-                history.append(option);
+            const previous = revision === selectionRevision && typeof preferred === 'string' ? preferred : (loadingKey ?? activeKey);
+            entries = new Map(rows.map(row => [history.keyOf(row), row]));
+            if (activeKey !== null && !entries.has(activeKey)) clearPlots();
+            if (loadingKey !== null && !entries.has(loadingKey)) {
+                recordingRequest?.abort();
+                recordingRequest = null;
+                loadingKey = null;
             }
+            history.select(activeKey, loadingKey);
+            history.render(entries);
             if (!rows.length) {
                 uiSetText(el('analysisNotice'), 'Analysis will appear here after a recording finishes.');
                 return;
             }
-            el('analysisHistory').hidden = false;
-            history.value = entries.has(previous) ? previous : entryKey(rows[0]);
-            openRecording(history.value);
+            if (data) history.verified(activeKey, data);
+            openRecording(entries.has(previous) ? previous : history.keyOf(rows[0]));
         } catch (error) {
-            if (!controller.signal.aborted) errorNotice(error, refreshHistory);
+            if (!controller.signal.aborted) errorNotice(error, () => refreshHistory(preferred));
         } finally {
             if (indexRequest === controller) indexRequest = null;
         }
@@ -420,7 +420,6 @@ function createRecordingAnalysis(request) {
         refreshHistory('');
     }
 
-    history.onchange = () => { if (observed !== null && history.value) openRecording(history.value); };
     slider.oninput = () => seek(Number(slider.value));
     for (const width of widths) {
         el('mapWidth' + width).onclick = () => {

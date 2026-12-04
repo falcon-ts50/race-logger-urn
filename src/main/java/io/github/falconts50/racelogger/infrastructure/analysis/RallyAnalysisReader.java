@@ -40,6 +40,10 @@ public final class RallyAnalysisReader {
         }
     }
 
+    public static Boolean hasTrajectory(Path probe, BooleanSupplier cancelled) {
+        return RallyTrajectoryReader.hasTrajectory(probe, cancelled);
+    }
+
     public static AnalysisData read(Path csv, Path probeCsv, BooleanSupplier cancelled) throws IOException {
         return new RallyAnalysisReader().overview(csv, probeCsv, cancelled);
     }

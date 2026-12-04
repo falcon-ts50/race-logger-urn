@@ -23,6 +23,7 @@ body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([h
 <script src="/locale.js" defer></script>
 <script src="/load-map.js" defer></script>
 <script src="/pedal-chart.js" defer></script>
+<script src="/history-table.js" defer></script>
 <script src="/analysis.js" defer></script>
 <script src="/dashboard.js" defer></script>
 </head>
@@ -33,7 +34,7 @@ body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([h
 <section id="analysisPanel" class="panel analysis" hidden aria-labelledby="analysisTitle">
 <div class="analysis-heading">
     <h2 id="analysisTitle" data-ui>Session analysis</h2>
-    <label id="analysisHistory" hidden><span data-ui>Recording file</span> <select id="analysisSession"></select></label>
+    <span id="analysisCurrent" aria-live="polite" aria-atomic="true" hidden></span>
 </div>
 <p id="analysisNotice" role="status"></p><button id="analysisRetry" type="button" hidden data-ui>Retry analysis</button>
 <div id="analysisContent" hidden>
@@ -153,6 +154,21 @@ body:has(#shutdownPanel:not([hidden])) #applicationMessage,#shutdownPanel:not([h
         <span id="analysisDuration"></span>
     </div>
 </div>
+<section id="analysisHistory" hidden aria-labelledby="analysisHistoryTitle">
+    <div class="history-heading">
+        <h3 id="analysisHistoryTitle" data-ui>Recording history</h3>
+        <span id="analysisHistoryCount"></span>
+    </div>
+    <table id="analysisHistoryTable" aria-labelledby="analysisHistoryTitle">
+        <thead><tr>
+            <th scope="col" class="history-time-col" data-ui>Start time</th>
+            <th scope="col" class="history-track" data-ui>Stage</th>
+            <th scope="col" class="history-car" data-ui>Car</th>
+            <th scope="col" class="history-duration" data-ui>Duration</th>
+            <th scope="col" class="history-data" data-ui>Data</th>
+        </tr></thead>
+    </table>
+</section>
 </section>
 <section class="panel"><h2 data-ui>Automatic recording</h2>
 <div class="automation"><strong id="autoState" data-ui>Checking session detection</strong><p id="autoMessage" aria-live="polite" data-ui>Waiting for the local server.</p><button id="toggleAuto" disabled data-ui>Enable automatic recording</button>
