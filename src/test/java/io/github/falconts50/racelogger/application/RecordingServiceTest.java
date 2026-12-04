@@ -71,7 +71,7 @@ class RecordingServiceTest {
             }
         };
         var store = new CsvRecordingStore(temp.toString());
-        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
+        var service = new RecordingService(List.of(factory), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
             var start = service.start();
             UUID id = UUID.fromString(start.recordingId());
@@ -142,7 +142,7 @@ class RecordingServiceTest {
             }
         };
         var store = new CsvRecordingStore(temp.toString());
-        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings(), labels, mock(ProbeRecorder.class));
+        var service = new RecordingService(List.of(factory), store, () -> new JavaPollingTimer(500_000), settings(), labels, mock(ProbeRecorder.class));
         try {
             var id = UUID.fromString(service.start().recordingId());
             assertThat(entered.await(3, TimeUnit.SECONDS)).isTrue();
@@ -179,7 +179,7 @@ class RecordingServiceTest {
             }
         };
         var store = new CsvRecordingStore(temp.toString());
-        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
+        var service = new RecordingService(List.of(factory), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
             var id = UUID.fromString(service.start().recordingId());
             await(() -> service.status().samples() >= 5);
@@ -196,10 +196,10 @@ class RecordingServiceTest {
     @Test
     void missingSimulatorDoesNotCreateRecording() throws Exception {
         var store = new CsvRecordingStore(temp.toString());
-        var service = new RecordingService(new TelemetrySourceFactory() {
+        var service = new RecordingService(List.of(new TelemetrySourceFactory() {
             @Override public boolean supported() { return true; }
             @Override public TelemetrySource open() throws IOException { throw new TelemetryUnavailableException("Game not running"); }
-        }, store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
+        }), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
             service.start();
             await(() -> service.status().state() == RecordingStatus.State.FAILED);
@@ -223,7 +223,7 @@ class RecordingServiceTest {
             if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("Diagnostics gate timed out");
             return invocation.callRealMethod();
         }).when(store).saveDiagnostics(any(UUID.class), any(SessionDiagnostics.class));
-        var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
+        var service = new RecordingService(List.of(advancingSource(0)), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
             var beforeCapture = service.analysisCancellation();
             assertThat(beforeCapture.getAsBoolean()).isFalse();
@@ -255,7 +255,7 @@ class RecordingServiceTest {
     @Test
     void savesFailureReasonAndFinalCountersForAPartialCapture() throws Exception {
         var store = new CsvRecordingStore(temp.toString());
-        var service = new RecordingService(advancingSource(10), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
+        var service = new RecordingService(List.of(advancingSource(10)), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
             UUID id = UUID.fromString(service.start().recordingId());
             await(() -> !service.busy());
@@ -289,7 +289,7 @@ class RecordingServiceTest {
                 };
             }
         };
-        var service = new RecordingService(factory, store, () -> new JavaPollingTimer(500_000),
+        var service = new RecordingService(List.of(factory), store, () -> new JavaPollingTimer(500_000),
                 settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
             UUID id = UUID.fromString(service.start().recordingId());
@@ -307,7 +307,7 @@ class RecordingServiceTest {
     @Test
     void shutdownDrainsTheRecordingAndPersistsApplicationShutdownAsItsReason() throws Exception {
         var store = new CsvRecordingStore(temp.toString());
-        var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
+        var service = new RecordingService(List.of(advancingSource(0)), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         UUID id = UUID.fromString(service.start().recordingId());
         try {
             await(() -> service.status().samples() >= 5);
@@ -326,7 +326,7 @@ class RecordingServiceTest {
         var store = spy(new CsvRecordingStore(temp.toString()));
         doThrow(new IOException("Test diagnostics storage failure")).when(store)
                 .saveDiagnostics(any(UUID.class), any(SessionDiagnostics.class));
-        var service = new RecordingService(advancingSource(0), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
+        var service = new RecordingService(List.of(advancingSource(0)), store, () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
         try {
             UUID id = UUID.fromString(service.start().recordingId());
             await(() -> service.status().samples() >= 5);
@@ -397,7 +397,7 @@ class RecordingServiceTest {
                         }
                     };
                 }, new ProbeRecordingStore(store));
-        var service = new RecordingService(advancingSource(0), store,
+        var service = new RecordingService(List.of(advancingSource(0)), store,
                 () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), probes);
         try {
             UUID id = UUID.fromString(service.start().recordingId());
@@ -427,7 +427,7 @@ class RecordingServiceTest {
             opened.countDown();
             return null;
         }).when(probes).open(any(UUID.class));
-        var service = new RecordingService(advancingSource(0), store,
+        var service = new RecordingService(List.of(advancingSource(0)), store,
                 () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), probes);
         try {
             UUID id = UUID.fromString(service.start().recordingId());
@@ -453,7 +453,7 @@ class RecordingServiceTest {
             if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("Probe drain gate timed out");
             return null;
         }).when(probe).close();
-        var service = new RecordingService(advancingSource(0), store,
+        var service = new RecordingService(List.of(advancingSource(0)), store,
                 () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), probes);
         try {
             UUID id = UUID.fromString(service.start().recordingId());
@@ -513,7 +513,7 @@ class RecordingServiceTest {
                 };
             }
         };
-        var service = new RecordingService(frozenPhysics, store,
+        var service = new RecordingService(List.of(frozenPhysics), store,
                 () -> new JavaPollingTimer(500_000), settings(), new RecordingLabelsService(), probes);
         try {
             service.start();

@@ -165,21 +165,33 @@
         <span id="analysisDuration"></span>
     </div>
 </div>
-<section id="analysisHistory" hidden aria-labelledby="analysisHistoryTitle">
+</section>
+<section id="analysisHistory" class="panel" aria-labelledby="analysisHistoryTitle">
     <div class="history-heading">
-        <h3 id="analysisHistoryTitle" data-ui>Recording history</h3>
+        <h2 id="analysisHistoryTitle" data-ui>Recording history</h2>
         <span id="analysisHistoryCount"></span>
+        <button id="refreshLibrary" type="button" data-ui>Refresh history</button>
     </div>
-    <table id="analysisHistoryTable" aria-labelledby="analysisHistoryTitle">
+    <p id="historyEmpty" class="muted" hidden data-ui>No saved recordings</p>
+    <table id="analysisHistoryTable" aria-labelledby="analysisHistoryTitle" hidden>
         <thead><tr>
             <th scope="col" class="history-time-col" data-ui>Start time</th>
             <th scope="col" class="history-track" data-ui>Stage</th>
             <th scope="col" class="history-car" data-ui>Car</th>
             <th scope="col" class="history-duration" data-ui>Duration</th>
             <th scope="col" class="history-data" data-ui>Data</th>
+            <th scope="col" class="history-files" data-ui>Downloads</th>
         </tr></thead>
     </table>
-</section>
+    <p id="downloadsNotice" role="status"></p>
+    <details class="history-import">
+        <summary data-ui>Open another recording folder</summary>
+        <p class="muted" data-ui>Choose a local recording or measurement folder. Its files stay in place and appear in this history until the application closes.</p>
+        <form id="folderForm"><label for="folderPath" data-ui>Recording folder path</label>
+            <input id="folderPath" type="text" autocomplete="off" spellcheck="false" required>
+            <button id="openFolder" type="submit" data-ui>Open recording folder</button></form>
+    </details>
+    <p id="libraryNotice" role="status"></p><p id="libraryWarnings" role="status"></p>
 </section>
 <section class="panel"><h2 data-ui>Automatic recording</h2>
 <div class="automation"><strong id="autoState" data-ui>Checking session detection</strong><p id="autoMessage" aria-live="polite" data-ui>Waiting for the local server.</p><button id="toggleAuto" disabled data-ui>Enable automatic recording</button>
@@ -201,14 +213,5 @@
 <div class="metric"><span data-ui>Est. gaps</span><strong id="gaps">0</strong></div><div class="metric"><span data-ui>Unstable reads</span><strong id="unstable">0</strong></div><div class="metric"><span data-ui>ID resets</span><strong id="resets">0</strong></div><div class="metric"><span data-ui>Polling (Hz)</span><strong id="pollRate">—</strong></div><div class="metric"><span data-ui>Estimated source loss (%)</span><strong id="loss">—</strong></div>
 <div class="metric"><span data-ui>Queue drops</span><strong id="drops">0</strong></div><div class="metric"><span data-ui>Queue peak / capacity</span><strong id="queuePeak">—</strong></div><div class="metric"><span data-ui>Sample p50 (ms)</span><strong id="interval">—</strong></div><div class="metric"><span data-ui>Wait p95 (ms)</span><strong id="wait">—</strong></div><div class="metric"><span data-ui>Read mean (µs)</span><strong id="readTime">—</strong></div><div class="metric"><span data-ui>Write mean (µs)</span><strong id="writeTime">—</strong></div>
 </div><p class="muted" data-ui>Source loss assumes sequential packet IDs; resets are counted separately. Percentiles use 0.1 ms bins. CSV counts are buffered until recording stops.</p><button id="downloadDiagnostics" disabled data-ui>Download latest diagnostics JSON</button></details>
-<section class="panel"><h2 data-ui>Saved recordings</h2>
-<p class="muted" data-ui>CSV and diagnostics stay on this computer. Older recordings may not have a diagnostics file. Failed or interrupted recordings may be incomplete.</p>
-<p class="muted" data-ui>Normal recordings and measurement runs appear together. Open another local recording or run folder below without moving its files. Additional folders are remembered until the application closes.</p>
-<form id="folderForm"><label for="folderPath" data-ui>Recording folder path</label>
-<input id="folderPath" type="text" autocomplete="off" spellcheck="false" required>
-<button id="openFolder" type="submit" data-ui>Open recording folder</button>
-<button id="refreshLibrary" type="button" data-ui>Refresh history</button></form>
-<p id="libraryNotice" role="status"></p><p id="libraryWarnings" role="status" style="white-space:pre-wrap"></p>
-<p id="downloadsNotice" role="status"></p><ul id="sessions"></ul></section>
 </body>
 </html>

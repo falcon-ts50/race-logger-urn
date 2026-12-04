@@ -2,7 +2,7 @@
     'use strict';
     const el = id => document.getElementById(id);
     let state = 'IDLE', supported = false, autoEnabled = false, lastStatus = null;
-    let application = null, commandRevision = 0, pendingCommand = null, sessionRefresh = 0;
+    let application = null, commandRevision = 0, pendingCommand = null;
     let pageAvailable = true, refreshPending = false, applicationPending = false;
     let refreshTimer, applicationTimer, reconnectTimer;
     let refreshController, applicationController;
@@ -10,9 +10,8 @@
     let exitPhase = 'none', shutdownPostPending = false, shutdownMonitor = null;
     let labelsLoaded = false, labelsPending = false, labelsRevision = 0, labelsController;
     const dirtyLabelFields = new Set();
-    let sessionDescriptors = null;
     let folderPending = false;
-    const analysis = createRecordingAnalysis(request);
+    const analysis = createRecordingAnalysis(request, recordingUrl, downloadSessionDiagnostics);
 
     function currentRefresh(revision) {
         return pageAvailable && exitPhase === 'none' && pendingCommand === null && revision === commandRevision;
@@ -100,66 +99,9 @@
         if (pageAvailable && exitPhase === 'none') refreshTimer = setTimeout(refresh, delay);
     }
 
-    async function sessions(revision, signal) {
-        const catalogue = await request('/api/library/sessions', 'GET', signal);
-        if (!currentRefresh(revision)) return;
-        const recordings = catalogue.recordings.map(entry => ({...entry.recording,
-            source: entry.source, directory: entry.directory,
-            analysisAvailable: entry.analysisAvailable, diagnosticsAvailable: entry.diagnosticsAvailable}));
-        sessionDescriptors = new Map(recordings.map(recording => [recording.source + '/' + recording.id, recording]));
-        el('libraryWarnings').textContent = catalogue.warnings.join('\n');
-        renderSessions();
-    }
-
     function recordingUrl(id, source) {
         return (source ? '/api/library/' + encodeURIComponent(source) : '/api')
             + '/sessions/' + encodeURIComponent(id);
-    }
-
-    function renderSessions() {
-        if (!sessionDescriptors) return;
-        el('sessions').replaceChildren();
-        for (const recording of sessionDescriptors.values()) {
-            const id = recording.id;
-            const item = document.createElement('li'), csv = document.createElement('a');
-            csv.textContent = recording.fileName;
-            csv.href = recordingUrl(id, recording.source) + '/export';
-            const diagnostics = document.createElement('button');
-            diagnostics.type = 'button';
-            diagnostics.className = 'download-link';
-            diagnostics.textContent = uiText('Diagnostics JSON');
-            diagnostics.disabled = recording.diagnosticsAvailable === false;
-            diagnostics.onclick = () => downloadSessionDiagnostics(id, recording.diagnosticsFileName, recording.source);
-            const metadata = document.createElement('span');
-            metadata.className = 'session-meta';
-            metadata.textContent = recording.legacy ? uiText('Legacy recording')
-                : uiText('Track: {track} · Car: {car}', {
-                    track: recording.metadata?.track || uiText('Unknown track'),
-                    car: recording.metadata?.car || uiText('Unknown car')
-                });
-            item.append(csv, diagnostics, metadata);
-            const directory = document.createElement('span');
-            directory.className = 'session-meta';
-            directory.textContent = recording.directory || '';
-            item.append(directory);
-            if (recording.analysisAvailable) {
-                const review = document.createElement('button');
-                review.type = 'button';
-                review.textContent = uiText('Open analysis');
-                review.onclick = () => {
-                    if (pageAvailable && exitPhase === 'none' && ['IDLE', 'COMPLETED', 'FAILED'].includes(state))
-                        analysis.refreshHistory(recording.source + '/' + id);
-                };
-                item.append(review);
-            } else if (recording.analysisAvailable === false) {
-                const reason = document.createElement('span');
-                reason.className = 'session-meta';
-                reason.textContent = uiText('Analysis unavailable: no valid completed-recording diagnostics. CSV can still be downloaded.');
-                item.append(reason);
-            }
-            el('sessions').append(item);
-        }
-        if (!sessionDescriptors.size) el('sessions').textContent = uiText('No saved recordings');
     }
 
     async function loadLabels() {
@@ -216,6 +158,10 @@
         if (data.simulator) {
             uiSetText(el('simulatorCaption'), '{simulator} / Local telemetry', {simulator: data.simulator});
             document.title = 'race-logger-urn | ' + data.simulator;
+        } else {
+            uiSetText(el('simulatorCaption'), supported && data.autoRecording.enabled
+                ? 'Waiting for Assetto Corsa Rally or EVO' : 'Local telemetry');
+            document.title = 'race-logger-urn';
         }
         automation(data.autoRecording);
         uiSetText(el('state'), state);
@@ -267,13 +213,7 @@
             const data = await request('/api/status', 'GET', refreshController.signal);
             if (!currentRefresh(revision)) return;
             renderRecording(data);
-            if (Date.now() - sessionRefresh > 2000) {
-                sessionRefresh = Date.now();
-                try { await sessions(revision, refreshController.signal); }
-                catch (error) {
-                    if (currentRefresh(revision)) uiSetText(el('libraryNotice'), 'Could not refresh the recording library.');
-                }
-            }
+
         } catch (error) {
             if (!currentRefresh(revision)) return;
             supported = false;
@@ -316,7 +256,6 @@
             analysis.recordingChanged(recording);
             uiSetText(el('state'), state);
             setServerMessage(el('message'), recording.message);
-            sessionRefresh = 0;
             automation({enabled: false, message: 'Manual control paused automatic recording. Enable it to resume session detection.'});
         }, {debug: true});
     }
@@ -512,18 +451,15 @@
             await request('/api/library/folders', 'POST', undefined, {path: el('folderPath').value});
             if (!pageAvailable || exitPhase !== 'none') return;
             uiSetText(el('libraryNotice'), 'Folder added for this application session. New recordings keep their existing output directory.');
-            await sessions(commandRevision);
-            analysis.refreshHistory();
+            await analysis.refreshHistory();
         } catch (error) {
             if (pageAvailable && exitPhase === 'none') uiSetText(el('libraryNotice'),
                 'Could not open folder ({reason}). Use an existing absolute local path; wait until recording has finished.',
                 () => ({reason: uiText(error.message)}));
         } finally { folderPending = false; buttons(); }
     };
-    el('refreshLibrary').onclick = async () => {
-        if (el('refreshLibrary').disabled) return;
-        try { await sessions(commandRevision); analysis.refreshHistory(); }
-        catch (error) { uiSetText(el('libraryNotice'), 'Could not refresh the recording library.'); }
+    el('refreshLibrary').onclick = () => {
+        if (!el('refreshLibrary').disabled) return analysis.refreshHistory();
     };
     el('recordingNames').ontoggle = () => { if (el('recordingNames').open) loadLabels(); };
     el('retryLabels').onclick = loadLabels;
@@ -535,7 +471,6 @@
     };
     window.addEventListener('race-logger-languagechange', () => {
         if (lastStatus) renderMeasurements(lastStatus.recording);
-        renderSessions();
         analysis.render();
     });
     window.addEventListener('pagehide', () => {

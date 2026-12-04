@@ -1,6 +1,6 @@
 # race-logger-urn
 
-race-logger-urn records Assetto Corsa Rally telemetry on Windows x64 and saves it as CSV. The “urn” in its name comes from the author’s nickname. The local dashboard shows recording status while you drive and opens the latest completed recording for review after capture.
+race-logger-urn records Assetto Corsa Rally and Assetto Corsa EVO telemetry on Windows x64 and saves it as CSV. The “urn” in its name comes from the author’s nickname. The local dashboard shows recording status while you drive and opens the latest completed recording for review after capture.
 
 [English](#quick-start-windows-x64) · [Русский](#быстрый-старт-windows-x64)
 
@@ -14,13 +14,13 @@ race-logger-urn records Assetto Corsa Rally telemetry on Windows x64 and saves i
 1. Open [GitHub Releases](https://github.com/falcon-ts50/race-logger-urn/releases). Under **Assets**, download the ZIP with `Windows-x64` in its name (not **Source code**).
 2. Extract **the whole ZIP** into one folder and run `RaceLogger.exe` from that folder. There is no installer, and Java is included.
 3. The dashboard opens in your browser. If it does not, open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) yourself.
-4. Start Assetto Corsa Rally and enter a driving session. Recording starts automatically. After the run, find the CSV in the dashboard history or in `%USERPROFILE%\RaceLogger\recordings`.
+4. Enter a driving session in Rally or EVO. Race Logger detects the active game and starts recording. When the run ends, open **Recording history** to review it or download its files. New recordings from both games go to `%USERPROFILE%\RaceLogger\recordings` by default.
 
 You can switch back to the game or minimize the browser. Closing the last race-logger-urn tab finishes the recording and exits the app after a short delay.
 
 The dashboard uses your browser's preferred language where available. Use the language selector in the header to switch between English and Русский. **Auto** follows your system colour scheme. Select **Light** or **Dark** to override it. The browser remembers both settings. To stop the server from the page, choose **Exit application** and wait for the confirmation that you can close the tab.
 
-**Assetto Corsa EVO (experimental)** has its own launcher. In a Windows build that includes `RaceLoggerEvo.exe`, run it for EVO and look for **Assetto Corsa EVO** in the dashboard header. It records speed, pedals and four wheel angular speeds for braking analysis. [EVO setup and first driving test](docs/EVO.md)
+Leave Race Logger open when switching games. The dashboard identifies the game during capture. **EVO support is experimental** and includes speed, pedals and four wheel angular speeds. [EVO setup and first driving test](docs/EVO.md)
 
 ### If Chrome blocks the download
 
@@ -35,13 +35,13 @@ Once you launch race-logger-urn, it looks for saved runs in the default and conf
 1. Открой [GitHub Releases](https://github.com/falcon-ts50/race-logger-urn/releases). В разделе **Assets** скачай ZIP с `Windows-x64` в имени (не **Source code**).
 2. Распакуй **весь ZIP** в одну папку и запусти из неё `RaceLogger.exe`. Установщика нет, Java уже в архиве.
 3. Панель откроется в браузере. Если она не открылась, зайди на [http://127.0.0.1:8080/](http://127.0.0.1:8080/) вручную.
-4. Запусти Assetto Corsa Rally и начни заезд. Запись включится автоматически. После заезда CSV можно найти в истории на панели или в папке `%USERPROFILE%\RaceLogger\recordings`.
+4. Начни заезд в Rally или EVO. Логгер распознает игру и включит запись. После финиша открой **«Историю заездов»** для разбора или скачивания файлов. По умолчанию новые заезды обеих игр сохраняются в `%USERPROFILE%\RaceLogger\recordings`.
 
 Можно переключаться в игру и сворачивать браузер. Если закрыть последнюю вкладку race-logger-urn, программа допишет запись и завершится после небольшой паузы.
 
 Панель подбирает язык по настройкам браузера. В шапке можно переключиться между русским и английским. Режим **Авто** следует системной теме. Рядом можно выбрать **Светлая** или **Тёмная**. Браузер запомнит язык и тему. Чтобы завершить работу кнопкой на странице, нажми **Выйти из приложения** и дождись сообщения, что вкладку можно закрыть.
 
-**Для Assetto Corsa EVO** в экспериментальной сборке есть отдельный `RaceLoggerEvo.exe`. Запусти его и проверь, что в шапке панели указано **Assetto Corsa EVO**. Для разбора торможения пишутся скорость, педали и угловые скорости четырёх колёс. [Как запустить EVO и проверить первый заезд](docs/EVO.md#первый-заезд)
+При переходе из Rally в EVO оставь Race Logger открытым. Во время записи название игры появится в шапке панели. **Поддержка EVO экспериментальная.** Для разбора торможения доступны скорость, педали и угловые скорости четырёх колёс. [Как запустить EVO и проверить первый заезд](docs/EVO.md#первый-заезд)
 
 ### Если Chrome блокирует скачивание
 
@@ -51,9 +51,9 @@ Chrome может заблокировать скачивание ZIP-архив
 
 ## Measurement profiles / Измерение нагрузки и новых каналов
 
-Launch **RaceLogger.exe** for a normal run. It saves the primary CSV and a compact `*-channels.csv` for the dashboard alongside its `*-channels.json` metadata. The default interval for the extra physics and position channels is 20 ms (50 Hz target) for the duration of the recording. Keep these files with the main CSV when moving a run.
+During a Rally run, **RaceLogger.exe** saves the primary CSV and a compact `*-channels.csv` for the dashboard alongside its `*-channels.json` metadata. The default interval for the extra physics and position channels is 20 ms (50 Hz target) for the duration of the recording. Keep these files with the main CSV when moving a run.
 
-Для обычного заезда запусти **RaceLogger.exe**. Рядом с основным CSV сохраняются `*-channels.csv` с данными для приборов и `*-channels.json` с описанием записи. Дополнительные каналы опрашиваются до конца заезда с целевым интервалом 20 мс. При переносе записи сохраняй папку целиком.
+При записи Rally рядом с основным CSV сохраняются `*-channels.csv` с данными для приборов и `*-channels.json` с описанием записи. Дополнительные каналы опрашиваются до конца заезда с целевым интервалом 20 мс. При переносе записи сохраняй папку целиком.
 
 | Windows launcher | Captured data / Что записывает |
 |---|---|
@@ -91,10 +91,9 @@ The tyre widget shows wheel RPM at the cursor. An amber outline marks sustained 
 
 The front wheel drawing follows the steering command. Tyre colours run from cooler to warmer within the recording, and a blue bar at each wheel shows relative pressure. The displayed temperature and pressure units and FL/FR/RL/RR assignment are provisional for Rally 0.7. Missing samples and gaps have no reading.
 
-The saved history automatically includes the configured output, the normal `~/RaceLogger/recordings`
-directory and up to 256 run folders directly under `~/RaceLogger/measurements` (newest folder names first).
-The analysis selector includes only finalized recordings with valid completion diagnostics. The download
-list also shows legacy/partial CSVs with an explicit reason when analysis is unavailable.
+**Recording history** brings together both games, recordings in the configured output folder, older EVO recordings in `~/RaceLogger/evo/recordings`, and up to 256 runs under `~/RaceLogger/measurements`. Open a completed run for analysis or download its CSV and available diagnostics from the same row. Interrupted recordings and older CSVs without final diagnostics can still be downloaded.
+
+**«История заездов»** объединяет записи обеих игр, включая старую папку EVO. В строке завершённого заезда доступны разбор, CSV и диагностический JSON, если он есть. Отсюда же можно скачать CSV прерванного заезда или старую запись без диагностики.
 
 Чтобы посмотреть измерительный ZIP, распакуй **весь** запуск, сохранив `recordings`, вложенную
 `.sessions` и соседние файлы каналов и JSON. Обычные записи и измерения в стандартных папках появляются
@@ -120,11 +119,11 @@ Control the application from its dashboard. Closing the last connected dashboard
 
 Logs are saved by default to `%USERPROFILE%\RaceLogger\logs\race-logger.log`, with rotation so they do not grow indefinitely. For startup troubleshooting, run **RaceLoggerDebug.exe** instead. This optional launcher opens a console and enables the dashboard's debug controls; it uses the same recordings, logs and server port. Close an existing instance before switching launchers.
 
-Automatic recording is enabled by default. Launch race-logger-urn before or during the game, enter a driving session, and recording starts when fresh physics packets show an idling engine or a moving car. No CSV is created while waiting for the game or inactive telemetry. When a session ends, the file is closed and the app waits for the next session. The dashboard shows the detection state and lets you enable or disable automation.
+Automatic recording is enabled by default. Launch Race Logger before or during a drive. It monitors both games while idle and records one game per file. It resumes detection after the recording is finalized. You can drive a Rally stage followed by an EVO practice session in the same app instance. The dashboard shows the detection state and lets you enable or disable automation.
 
 When debug controls are enabled, **Stop recording pauses automation**, so it cannot immediately restart the same session. Use **Enable auto recording** to resume detection. **Start recording** starts a manual recording and also pauses automation. Disabling automation by itself leaves any current recording running.
 
-Download CSV and diagnostics JSON from the saved recordings list. New files use a readable date/number/track/car name and a matching `-diagnostics.json` sidecar after capture and file closing, so later recordings do not overwrite its diagnostics. Both files default to `~/RaceLogger/recordings`. Older UUID-named CSVs remain downloadable without migration or a required sidecar. A failed or forcibly interrupted recording may leave a partial CSV; consult the sidecar's final state when one exists.
+Download CSV and diagnostics JSON from **Recording history**. New files use a readable date/number/track/car name and a matching `-diagnostics.json` sidecar after capture and file closing, so later recordings do not overwrite its diagnostics. Both files default to `~/RaceLogger/recordings`. Older UUID-named CSVs remain downloadable without migration or a required sidecar. A failed or forcibly interrupted recording may leave a partial CSV; consult the sidecar's final state when one exists.
 
 Useful PowerShell overrides:
 
@@ -176,9 +175,11 @@ UUIDs remain stable internal/API identities. The storage folder contains an inte
 
 ## Automatic session detection
 
-The current detector is a physics-based heuristic, not the exact start-line or green-light event. It requires at least three observations of advancing packet IDs, sustained for at least 300 ms, with `rpm > 0` or `speed_kmh > 0.5`. Idle probing runs every 100 ms; actual start latency also includes scheduling and opening the recorder. A stationary countdown with a running engine qualifies. A frozen packet, inconsistent read, non-finite field or packet discontinuity resets confirmation. Existing active sessions can be detected when the app launches.
+The Rally detector uses a physics-based heuristic. It requires at least three observations of advancing packet IDs, sustained for at least 300 ms, with `rpm > 0` or `speed_kmh > 0.5`. Idle probing runs every 100 ms; actual start latency also includes scheduling and opening the recorder. A stationary countdown with a running engine qualifies. A frozen packet, inconsistent read, non-finite field or packet discontinuity resets confirmation. Existing active sessions can be detected when the app launches.
 
 The recorder finishes after five seconds without new packets or a five-second all-zero period after prior active telemetry, then resumes waiting. Brief nonzero glitches no longer reset that period: resumption must contain advancing packets sustained for 300 ms (configurable). A nonzero frame never itself triggers the end decision; if activity continues, the zero period is cancelled, and if it quickly returns to zero the original deadline remains. An aborted countdown can therefore finish without the car ever moving. A recording failure or the one-hour recording limit pauses automatic recording until you explicitly enable it again.
+
+EVO also checks the game’s session status and requires LIVE telemetry. A confirmed session keeps its game, CSV layout and channels until capture finishes. If both games qualify in the same detection cycle, EVO takes priority because it reports an explicit LIVE state.
 
 If the game disappears between session detection and capture opening, automatic mode returns to waiting without creating a CSV. Confirmed activity also carries across that handoff, so exiting to zero telemetry before the collector's first read still arms the end timeout. An unavailable source is distinguished from unexpected native, timer and storage errors, which pause automation.
 
@@ -228,7 +229,8 @@ The UI and diagnostics JSON expose requested delay, actual wait/read/sample inte
 | `GET /api/sessions` | UUIDs of finished CSVs |
 | `GET /api/sessions/details` | Readable filenames, dates, sequence, labels and origins, newest first |
 | `GET /api/sessions/{id}/export` | CSV download |
-| `GET /api/analysis/sessions` | Completed recordings grouped in the UI by local start date. The index includes source, stage, car, duration in seconds and trajectory availability when known |
+| `GET /api/analysis/history` | Dashboard history with completed and download-only entries, per-file actions and discovery warnings |
+| `GET /api/analysis/sessions` | Completed recordings sorted by start time. The index includes source, stage, car, duration in seconds and trajectory availability when known |
 | `GET /api/sessions/{id}/analysis?source={source}` | Time-aligned overview from a library source; omission keeps the current-output API |
 | `GET /api/sessions/{id}/analysis/trajectory?time={seconds}&source={source}` | Local trajectory and native wheel RPM/braking candidates near the recording cursor, with interval bounds and cumulative horizontal distance |
 | `GET /api/sessions/{id}/analysis/pedals?from={seconds}&to={seconds}&source={source}` | Primary pedal and speed samples for the selected recording-relative interval |

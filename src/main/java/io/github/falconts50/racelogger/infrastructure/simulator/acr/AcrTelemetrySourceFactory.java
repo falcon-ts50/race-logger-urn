@@ -8,7 +8,6 @@ import io.github.falconts50.racelogger.infrastructure.simulator.PhysicsPrefix;
 import io.github.falconts50.racelogger.infrastructure.simulator.WindowsMapping;
 import io.github.falconts50.racelogger.infrastructure.simulator.WindowsPlatform;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -16,7 +15,6 @@ import java.lang.foreign.MemorySegment;
 import java.lang.invoke.VarHandle;
 
 @Component
-@Profile("!evo")
 @Slf4j
 public final class AcrTelemetrySourceFactory implements TelemetrySourceFactory {
     @Override

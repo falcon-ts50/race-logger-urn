@@ -1,6 +1,6 @@
 # Baseline and Rally channel measurement
 
-Use **Baseline** and **Standard** to compare the cost of the production Rally channels on the same stage with the same packaged EXE. Baseline records the primary CSV. Standard also writes compact analysis channels for the whole recording at a target of 50 Hz. Use **Channels** for separate investigation of bounded raw physics and graphics pages. All three modes sample process CPU and memory at about 1 Hz.
+Use **Baseline** and **Standard** to compare the cost of the production Rally channels on the same stage with the same packaged EXE. Baseline records the primary CSV. Standard also writes compact analysis channels for the whole recording at a target of 50 Hz. Use **Channels** for separate investigation of bounded raw physics and graphics pages. All three measurement launchers select Rally explicitly and sample process CPU and memory at about 1 Hz.
 
 ## Быстрый запуск на Windows
 

@@ -3,11 +3,9 @@ package io.github.falconts50.racelogger.infrastructure.persistence;
 import io.github.falconts50.racelogger.application.RecordingStatus;
 import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
 import io.github.falconts50.racelogger.domain.SessionMetadata;
-import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.cfg.DateTimeFeature;
@@ -35,7 +33,6 @@ public final class CsvRecordingStore {
     private final Path directory;
     private final Path reservations;
     private final Clock clock;
-    private final RecordingCsvFormat format;
     private final Map<UUID, RecordingDescriptor> descriptors = new ConcurrentHashMap<>();
     // Published manifests are immutable. External edits are only considered after a restart.
     private final Set<String> loadedReservations = new HashSet<>();
@@ -43,20 +40,11 @@ public final class CsvRecordingStore {
     private record Reservation(int schemaVersion, RecordingDescriptor recording) { }
 
     @Autowired
-    public CsvRecordingStore(@Value("${race-logger.recording-directory}") String directory, Environment environment) {
-        this(directory, Clock.systemDefaultZone(), environment.matchesProfiles("evo") ? RecordingCsvFormat.EVO : RecordingCsvFormat.RALLY);
-    }
-
-    public CsvRecordingStore(String directory) {
+    public CsvRecordingStore(@Value("${race-logger.recording-directory}") String directory) {
         this(directory, Clock.systemDefaultZone());
     }
 
     public CsvRecordingStore(String directory, Clock clock) {
-        this(directory, clock, RecordingCsvFormat.RALLY);
-    }
-
-    private CsvRecordingStore(String directory, Clock clock, RecordingCsvFormat format) {
-        this.format = format;
         this.directory = Path.of(directory).toAbsolutePath().normalize();
         this.reservations = this.directory.resolve(".sessions");
         this.clock = Objects.requireNonNull(clock);
@@ -68,7 +56,11 @@ public final class CsvRecordingStore {
         return create(id, clock.instant(), SessionMetadata.unknown());
     }
 
-    public synchronized BufferedWriter create(UUID id, Instant requestedAt, SessionMetadata metadata) throws IOException {
+    public BufferedWriter create(UUID id, Instant requestedAt, SessionMetadata metadata) throws IOException {
+        return create(id, requestedAt, metadata, RecordingCsvFormat.RALLY);
+    }
+
+    public synchronized BufferedWriter create(UUID id, Instant requestedAt, SessionMetadata metadata, RecordingCsvFormat format) throws IOException {
         Objects.requireNonNull(id);
         Objects.requireNonNull(requestedAt);
         Objects.requireNonNull(metadata);
@@ -104,11 +96,11 @@ public final class CsvRecordingStore {
                 try { Files.deleteIfExists(csv); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
                 throw failure;
             }
-            return writeHeader(writer);
+            return writeHeader(writer, format);
         }
     }
 
-    private BufferedWriter writeHeader(BufferedWriter writer) throws IOException {
+    private BufferedWriter writeHeader(BufferedWriter writer, RecordingCsvFormat format) throws IOException {
         try {
             writer.write(format.header());
             writer.newLine();
@@ -118,28 +110,6 @@ public final class CsvRecordingStore {
             try { writer.close(); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
         }
-    }
-
-    public void write(BufferedWriter writer, long elapsedNanos, TelemetryFrame f) throws IOException {
-        writer.write(elapsedNanos + "," + f.unsignedPacketId() + "," + f.gas() + "," + f.brake()
-                + "," + f.fuel() + "," + f.gearRaw() + "," + f.rpm() + "," + f.steeringRaw() + "," + f.speedKmh());
-        if (format == RecordingCsvFormat.EVO) {
-            var wheels = f.wheelSpeeds();
-            if (wheels == null) {
-                writer.write(",,,,");
-            } else {
-                wheel(writer, wheels.frontLeft());
-                wheel(writer, wheels.frontRight());
-                wheel(writer, wheels.rearLeft());
-                wheel(writer, wheels.rearRight());
-            }
-        }
-        writer.newLine();
-    }
-
-    private static void wheel(BufferedWriter writer, float radiansPerSecond) throws IOException {
-        writer.write(',');
-        if (Float.isFinite(radiansPerSecond)) writer.write(Float.toString(radiansPerSecond));
     }
 
     // Active recording paths come from memory; the high-frequency writer never resolves files.

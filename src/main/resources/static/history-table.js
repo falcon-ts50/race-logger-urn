@@ -1,14 +1,13 @@
 // The table holds only the session index. Opening a row is the sole action that requests a recording.
-function createRecordingHistory(open, clock) {
+function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) {
     'use strict';
-    const section = document.getElementById('analysisHistory');
     const table = document.getElementById('analysisHistoryTable');
     const title = document.getElementById('analysisTitle');
     const caption = document.getElementById('analysisCurrent');
     const count = document.getElementById('analysisHistoryCount');
     const keyOf = row => row.source ? row.source + '/' + row.id : row.id;
     let entries = new Map(), views = new Map(), bodies = [];
-    let active = null, pending = null;
+    let active = null, pending = null, reviewable = false;
 
     function append(parent, tag, cls, text) {
         const node = document.createElement(tag);
@@ -18,12 +17,21 @@ function createRecordingHistory(open, clock) {
         return node;
     }
 
+    function dataLabel(row) {
+        if (row.analysisAvailable === false) return 'Analysis unavailable';
+        if (row.nativeWheelSpeeds) return 'EVO · speed, pedals & wheel RPM';
+        if (row.hasTrajectory === true) return 'Rally · with trajectory';
+        if (row.hasTrajectory === false) return 'Rally · speed & pedals';
+        return '—';
+    }
+
     function facts(view) {
         const row = view.entry;
         view.duration.textContent = Number.isFinite(row.durationSeconds) ? clock(row.durationSeconds, true) : '—';
-        const kind = row.nativeWheelSpeeds ? uiText('EVO · speed, pedals & wheel RPM') : row.hasTrajectory === true ? uiText('With trajectory') :
-            row.hasTrajectory === false ? uiText('Speed & pedals') : '—';
-        view.data.textContent = view.mobileData.textContent = kind;
+        view.data.textContent = view.mobileData.textContent = uiText(dataLabel(row));
+        if (row.analysisAvailable === false) {
+            view.data.title = view.mobileData.title = uiText('Analysis unavailable: no valid completed-recording diagnostics. CSV can still be downloaded.');
+        }
     }
 
     function mark(key) {
@@ -47,16 +55,22 @@ function createRecordingHistory(open, clock) {
         caption.hidden = !caption.textContent;
     }
 
-    function render(list) {
-        // Restore keyboard focus after replacing the table (metadata refresh or locale change).
-        const focused = [...views].find(([, view]) => view.button === document.activeElement)?.[0];
+    function render(list, canReview = reviewable) {
+        // Restore focus to the same action after a metadata refresh or language change.
+        let focused;
+        for (const [key, view] of views) {
+            const action = ['button', 'csv', 'diagnostics'].find(name => view[name] === document.activeElement);
+            if (action) focused = {key, action};
+        }
+        reviewable = canReview;
         for (const body of bodies) body.remove();
         entries = list;
         views = new Map();
         bodies = [];
         const dayFormat = new Intl.DateTimeFormat(uiLocale(), {dateStyle: 'long'});
         const timeFormat = new Intl.DateTimeFormat(uiLocale(), {hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'});
-        const groups = new Map(), order = [...entries.keys()];
+        const groups = new Map();
+        const order = [...entries].filter(([, row]) => row.analysisAvailable !== false).map(([key]) => key);
         const visible = [...entries.values()].map(entry => {
             const start = entry.startedAt ? new Date(entry.startedAt) : null;
             const valid = start && Number.isFinite(start.valueOf());
@@ -71,23 +85,26 @@ function createRecordingHistory(open, clock) {
             return item;
         });
         let lastDay, body;
-        for (const [index, item] of visible.entries()) {
+        for (const item of visible) {
             const {entry, day, time, stage, car} = item, key = keyOf(entry);
             if (day !== lastDay) {
                 body = append(table, 'tbody');
                 bodies.push(body);
                 const header = append(append(body, 'tr', 'history-day'), 'th', '', day);
                 header.scope = 'rowgroup';
-                header.colSpan = 5;
+                header.colSpan = 6;
                 lastDay = day;
             }
             const row = append(body, 'tr', 'history-row');
+            const canOpen = reviewable && entry.analysisAvailable !== false;
             row.setAttribute('data-key', key);
-            row.title = [entry.fileName, entry.directory].filter(Boolean).join(' — ');
+            row.setAttribute('data-reviewable', String(canOpen));
+            row.title = [entry.fileName, entry.directory, entry.legacy ? uiText('Legacy recording') : ''].filter(Boolean).join(' — ');
             const heading = append(row, 'th', 'history-time-col');
             heading.scope = 'row';
             const button = append(heading, 'button', 'history-start');
             button.type = 'button';
+            button.disabled = !canOpen;
             const marker = append(button, 'span', 'history-mark');
             marker.setAttribute('aria-hidden', 'true');
             append(button, 'span', '', time);
@@ -115,25 +132,43 @@ function createRecordingHistory(open, clock) {
             const data = append(row, 'td', 'history-data');
             const metadata = [entry.car, time === '—' ? '' : time, suffix].filter(Boolean).join(' · ');
             const label = [stage, metadata].filter(Boolean).join(' · ');
-            button.setAttribute('aria-label', uiText('Open recording: {name}', {name: label}));
-            const view = {entry, row, button, mark: marker, metadata, duration, mobileData, data};
+            button.setAttribute('aria-label', canOpen ? uiText('Open recording: {name}', {name: label}) : label);
+            const files = append(row, 'td', 'history-files');
+            files.onclick = event => event.stopPropagation();
+            const csv = append(files, 'a', '', 'CSV');
+            csv.href = recordingUrl(entry.id, entry.source) + '/export';
+            csv.title = row.title;
+            csv.setAttribute('aria-label', uiText('Download CSV: {name}', {name: label}));
+            const diagnostics = append(files, 'button', 'download-link', 'JSON');
+            diagnostics.type = 'button';
+            diagnostics.disabled = entry.diagnosticsAvailable === false;
+            diagnostics.title = uiText(diagnostics.disabled ? 'Diagnostics unavailable' : 'Diagnostics JSON');
+            diagnostics.setAttribute('aria-label', uiText('Download diagnostics: {name}', {name: label}));
+            diagnostics.onclick = () => downloadDiagnostics(entry.id, entry.diagnosticsFileName, entry.source);
+            const view = {entry, row, button, csv, diagnostics, mark: marker, metadata, duration, mobileData, data};
             views.set(key, view);
             facts(view);
+            if (!canOpen) continue;
             row.onclick = () => { button.focus({preventScroll: true}); open(key); };
             button.onkeydown = event => {
                 if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
                 event.preventDefault();
                 const offset = event.key === 'ArrowDown' ? 1 : -1;
-                views.get(order[Math.max(0, Math.min(order.length - 1, index + offset))]).button.focus();
+                views.get(order[Math.max(0, Math.min(order.length - 1, order.indexOf(key) + offset))]).button.focus();
             };
         }
         const number = entries.size;
         const plural = new Intl.PluralRules(uiLocale()).select(number);
         const phrase = plural === 'one' ? '{count} recording' : plural === 'many' ? '{count} recordings (many)' : '{count} recordings';
         count.textContent = uiText(phrase, {count: number});
-        section.hidden = !number;
+        table.hidden = !number;
+        document.getElementById('historyEmpty').hidden = Boolean(number);
         select(active, pending);
-        if (focused) views.get(focused)?.button.focus({preventScroll: true});
+        const oldView = focused && views.get(focused.key);
+        if (oldView) {
+            const target = oldView[focused.action];
+            (target.disabled ? oldView.csv : target).focus({preventScroll: true});
+        }
     }
 
     function verified(key, analysis) {

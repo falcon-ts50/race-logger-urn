@@ -36,7 +36,7 @@ class CsvRecordingNamesTest {
         UUID first = UUID.randomUUID();
         var metadata = SessionMetadata.unknown().withOverrides("Свердловск / Север", "Lancia 037");
         try (var writer = store.create(first, START, metadata)) {
-            store.write(writer, 123, new TelemetryFrame(7, .5f, 0, 20, 2, 3000, 0, 80));
+            RecordingCsvFormat.RALLY.write(writer, 123, new TelemetryFrame(7, .5f, 0, 20, 2, 3000, 0, 80));
         }
         UUID second = UUID.randomUUID();
         try (var ignored = store.create(second)) { }

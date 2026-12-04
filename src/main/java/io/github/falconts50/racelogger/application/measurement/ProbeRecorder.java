@@ -45,6 +45,11 @@ public final class ProbeRecorder {
 
     public Status status() { return rawEnabled() || compactEnabled() ? latest : Status.idle("DISABLED"); }
 
+    /** EVO currently supplies its wheel channels in the primary CSV. */
+    public void skipUnsupported(UUID id) {
+        latest = new Status(id.toString(), "DISABLED", 0, 0, 0, 0, 0, "", null);
+    }
+
     /** Null is the disabled/failure path: no per-frame probe work is then required. */
     public Session open(UUID id) {
         if (!rawEnabled() && !compactEnabled()) return null;

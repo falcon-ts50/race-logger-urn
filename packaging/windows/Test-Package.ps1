@@ -24,9 +24,11 @@ function Assert-Subsystem([string] $Executable, [int] $Expected) {
 $mainExe = Join-Path $imageRoot 'RaceLogger.exe'
 Assert-Subsystem $mainExe 2 # WINDOWS_GUI: no console allocation on double-click.
 Assert-Subsystem (Join-Path $imageRoot 'RaceLoggerDebug.exe') 3 # WINDOWS_CUI: explicit debug console.
-Assert-Subsystem (Join-Path $imageRoot 'RaceLoggerEvo.exe') 2
+if (@(Get-ChildItem -LiteralPath $imageRoot -Filter '*.exe' -File).Count -ne 2) {
+    throw 'Expected the automatic desktop launcher and its debug variant'
+}
 
-foreach ($launcher in @('RaceLogger', 'RaceLoggerDebug', 'RaceLoggerEvo')) {
+foreach ($launcher in @('RaceLogger', 'RaceLoggerDebug')) {
     $config = Get-Content -LiteralPath (Join-Path $imageRoot "app/$launcher.cfg") -Raw
     foreach ($option in @('--enable-native-access=ALL-UNNAMED', '-Drace-logger.open-browser=true',
                            '-Drace-logger.desktop.enabled=true')) {
@@ -43,10 +45,10 @@ foreach ($launcher in @('RaceLogger', 'RaceLoggerDebug', 'RaceLoggerEvo')) {
 $smokeDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ("Race Logger smoke " + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $smokeDirectory | Out-Null
 
-function Start-Desktop([string] $LogPath, [string[]] $ExtraArguments, [string] $Executable = $mainExe) {
-    $arguments = @('--race-logger.open-browser=false', '--race-logger.auto-record.enabled=false',
+function Start-Desktop([string] $LogPath, [string[]] $ExtraArguments) {
+    $arguments = @('--race-logger.open-browser=false',
                    ('"--logging.file.name={0}"' -f $LogPath)) + $ExtraArguments
-    return Start-Process -FilePath $Executable -ArgumentList $arguments -PassThru
+    return Start-Process -FilePath $mainExe -ArgumentList $arguments -PassThru
 }
 
 function Assert-CleanExit([System.Diagnostics.Process] $Process, [string] $LogPath, [int] $TimeoutMillis) {
@@ -79,15 +81,12 @@ function Close-Page([System.Net.WebSockets.ClientWebSocket] $Page) {
 }
 
 # Exercise the ordinary EXE against short-lived synthetic pages. CreateNew refuses an existing game mapping.
-function Test-StandardRecording([string] $BaseUrl, [string] $OutputDirectory) {
+function Test-StandardRecording([string] $BaseUrl, [string] $OutputDirectory, $RallyPhysics, $EvoPhysics, $EvoGraphics) {
     $owned = [System.Collections.Generic.List[System.IDisposable]]::new()
     try {
-        $physics = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew('Local\acpmf_physics', 800)
-        $owned.Add($physics)
         $graphics = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew('Local\acpmf_graphics', 1588)
         $owned.Add($graphics)
-        $p = $physics.CreateViewAccessor()
-        $owned.Add($p)
+        $p = $RallyPhysics
         $g = $graphics.CreateViewAccessor()
         $owned.Add($g)
         $p.Write(20, [int]3200)
@@ -99,8 +98,6 @@ function Test-StandardRecording([string] $BaseUrl, [string] $OutputDirectory) {
             $p.Write(104 + 4 * $wheel, [single]60)
             $p.Write(152 + 4 * $wheel, [single](300 + $wheel))
         }
-        $guard = @{'X-Race-Logger' = '1'}
-        Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/recording/auto/true" -NoProxy -Headers $guard | Out-Null
         $clock = [Diagnostics.Stopwatch]::StartNew()
         for ($packet = 1; $clock.Elapsed.TotalSeconds -lt 5; $packet++) {
             # Calibrate while coasting, then apply the brake and slow only wheel 0.
@@ -110,7 +107,13 @@ function Test-StandardRecording([string] $BaseUrl, [string] $OutputDirectory) {
             $g.Write(264, [single](50 + 20 * $clock.Elapsed.TotalSeconds))
             $g.Write(0, [int]$packet)
             $p.Write(0, [int]$packet)
+            $EvoGraphics.Write(0, [int]$packet)
+            $EvoPhysics.Write(0, [int]$packet)
             Start-Sleep -Milliseconds 10
+        }
+        $active = Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy
+        if ($active.recording.state -ne 'RECORDING' -or $active.simulator -ne 'Assetto Corsa Rally') {
+            throw 'The desktop did not select active Rally while EVO was replaying'
         }
         $deadline = [DateTime]::UtcNow.AddSeconds(20)
         do {
@@ -142,15 +145,23 @@ function Test-StandardRecording([string] $BaseUrl, [string] $OutputDirectory) {
             }
         }
         if (!$candidateFound) { throw 'The recorded braking interval did not isolate the slow wheel' }
+        return $recording.recordingId
     } finally {
         for ($i = $owned.Count - 1; $i -ge 0; $i--) { $owned[$i].Dispose() }
     }
 }
 
-function Test-EvoRecording([string] $BaseUrl, [string] $OutputDirectory) {
+function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
     $guard = @{'X-Race-Logger' = '1'}
-    $status = Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy
-    if ($status.simulator -ne 'Assetto Corsa EVO') { throw 'EVO launcher selected the wrong source' }
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        $status = Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy
+        if ($status.autoRecording.enabled) { break }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ($status.simulator -or $status.recording.state -ne 'IDLE' -or !$status.autoRecording.enabled) {
+        throw 'The desktop should wait for either game with automatic recording enabled'
+    }
     $owned = [System.Collections.Generic.List[System.IDisposable]]::new()
     function New-FixturePage([string] $name, [int] $bytes) {
         $map = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew($name, $bytes)
@@ -160,35 +171,26 @@ function Test-EvoRecording([string] $BaseUrl, [string] $OutputDirectory) {
         return $accessor
     }
     try {
-        # Only Rally is present at first, with an advancing, active physics page.
         $rally = New-FixturePage 'Local\acpmf_physics' 800
-        $rally.Write(20, [int]4000)
-        $rally.Write(28, [single]199)
-        Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/recording/auto/true" -NoProxy -Headers $guard | Out-Null
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        for ($i = 1; $clock.Elapsed.TotalSeconds -lt 2; $i++) {
-            $rally.Write(0, [int]$i)
-            Start-Sleep -Milliseconds 10
-        }
-        if ((Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy).recording.state -ne 'IDLE') {
-            throw 'EVO captured from the Rally mapping'
-        }
         $physics = New-FixturePage 'Local\acevo_pmf_physics' 120
         $graphics = New-FixturePage 'Local\acevo_pmf_graphics' 8
         $staticPage = New-FixturePage 'Local\acevo_pmf_static' 512
+        $graphics.Write(4, [int]1) # An EVO replay must not block or trigger a Rally recording.
+        $physics.Write(20, [int]3210)
+        $physics.Write(28, [single]86)
+        $rallyId = Test-StandardRecording $BaseUrl $OutputDirectory $rally $physics $graphics
+        $clock = [Diagnostics.Stopwatch]::StartNew()
         $track = [Text.Encoding]::UTF8.GetBytes('EVO fixture')
         $staticPage.WriteArray(136, $track, 0, $track.Length)
         Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/recording/labels" -NoProxy -Headers $guard `
             -ContentType 'application/json' -Body '{"track":"","car":"Fixture car"}' | Out-Null
         $physics.Write(4, [single]0.25)
         $physics.Write(8, [single]0.125)
-        $physics.Write(20, [int]3210)
-        $physics.Write(28, [single]86)
         $wheelOmega = [single[]]@(-10, 20, 30, 40)
         for ($wheel = 0; $wheel -lt 4; $wheel++) {
             $physics.Write(104 + 4 * $wheel, $wheelOmega[$wheel])
         }
-        $packet = 0
+        $packet = $physics.ReadInt32(0)
         foreach ($state in @(1, 2)) {
             $graphics.Write(4, [int]$state) # REPLAY, then LIVE; physics changes in both phases.
             $clock.Restart()
@@ -198,9 +200,28 @@ function Test-EvoRecording([string] $BaseUrl, [string] $OutputDirectory) {
                 $physics.Write(0, [int]$packet)
                 Start-Sleep -Milliseconds 10
             }
-            $recording = (Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy).recording
-            if ($state -eq 1 -and $recording.state -ne 'IDLE') { throw 'EVO recorded replay packets' }
-            if ($state -eq 2 -and $recording.state -ne 'RECORDING') { throw 'EVO did not start on LIVE driving' }
+            $status = Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy
+            if ($state -eq 1 -and ($status.recording.state -ne 'COMPLETED' -or $status.recording.recordingId -ne $rallyId)) {
+                throw 'EVO replay or a stale Rally page started another recording'
+            }
+            if ($state -eq 2 -and ($status.recording.state -ne 'RECORDING' -or $status.simulator -ne 'Assetto Corsa EVO')) {
+                throw 'The same desktop did not select EVO on LIVE driving'
+            }
+        }
+        $evoId = $status.recording.recordingId
+        # A second active game must not change the source of the current recording.
+        $rally.Write(28, [single]199)
+        $rallyPacket = $rally.ReadInt32(0)
+        $clock.Restart()
+        while ($clock.Elapsed.TotalSeconds -lt 1.2) {
+            $rally.Write(0, [int](++$rallyPacket))
+            $graphics.Write(0, [int](++$packet))
+            $physics.Write(0, [int]$packet)
+            Start-Sleep -Milliseconds 10
+        }
+        $status = Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy
+        if ($status.simulator -ne 'Assetto Corsa EVO' -or $status.recording.recordingId -ne $evoId) {
+            throw 'Active Rally replaced a running EVO recording'
         }
         $graphics.Write(4, [int]3) # Paused, with deliberately different physics values still arriving.
         $graphics.Write(0, [int](++$packet))
@@ -211,13 +232,20 @@ function Test-EvoRecording([string] $BaseUrl, [string] $OutputDirectory) {
             Start-Sleep -Milliseconds 100
             $recording = (Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy).recording
         } while ($recording.state -ne 'COMPLETED' -and $clock.Elapsed.TotalSeconds -lt 20)
-        if ($recording.state -ne 'COMPLETED') { throw 'EVO did not finish after leaving LIVE driving' }
-        if (@(Get-ChildItem -LiteralPath $OutputDirectory -File | Where-Object Name -Match '-(channels|probe)\.').Count) {
-            throw 'Rally sidecar emitted for an EVO recording'
+        if ($recording.state -ne 'COMPLETED' -or $recording.recordingId -ne $evoId) {
+            throw 'EVO did not finish after leaving LIVE driving'
         }
-        $files = @(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.csv')
-        if ($files.Count -ne 1) { throw 'Expected one EVO primary CSV' }
-        $rows = @(Import-Csv -LiteralPath $files[0].FullName)
+        $diagnostics = Invoke-RestMethod -Uri "$BaseUrl/api/sessions/$evoId/diagnostics" -NoProxy
+        $evoCsv = Join-Path $OutputDirectory $diagnostics.recordingFile.fileName
+        $stem = [IO.Path]::GetFileNameWithoutExtension($evoCsv)
+        $related = @(Get-ChildItem -LiteralPath $OutputDirectory -File | Where-Object {
+            $_.Name.StartsWith($stem + '-channels.') -or $_.Name.StartsWith($stem + '-probe.')
+        })
+        if ($related.Count) { throw 'Rally sidecar emitted for an EVO recording' }
+        if (@(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*-diagnostics.json').Count -ne 2) {
+            throw 'Expected one recording per game in the same directory'
+        }
+        $rows = @(Import-Csv -LiteralPath $evoCsv)
         if ($rows.Count -lt 10 -or @($rows | Where-Object { [double]$_.speed_kmh -ne 86 }).Count) {
             throw 'EVO CSV was incomplete or included physics from a non-LIVE source'
         }
@@ -294,7 +322,7 @@ try {
             $page.ConnectAsync([uri] "ws://127.0.0.1:$port/api/application/presence", $timeout.Token).GetAwaiter().GetResult()
         } finally { $timeout.Dispose() }
     }
-    Test-StandardRecording $base $recordings
+    $evoId = Test-GameSwitch $base $recordings
     Close-Page $pages[0]
     Start-Sleep -Milliseconds 1500 # Longer than close grace: the other page must retain the server.
     if ($process.HasExited) { throw 'Closing one of two dashboard pages stopped the desktop' }
@@ -305,23 +333,10 @@ try {
     $process.Dispose()
     $process = $null
 
-    $evoRecordings = Join-Path $smokeDirectory 'evo recordings'
-    $evoLog = Join-Path $smokeDirectory 'evo-launcher.log'
-    $evoArguments = @("--server.port=$port", '--race-logger.desktop.startup-timeout-seconds=90',
-                      ('"--race-logger.recording-directory={0}"' -f $evoRecordings))
-    $process = Start-Desktop $evoLog $evoArguments (Join-Path $imageRoot 'RaceLoggerEvo.exe')
-    Wait-DesktopReady $process $base
-    $evoId = Test-EvoRecording $base $evoRecordings
-    Invoke-RestMethod -Method Post -Uri "$base/api/application/shutdown?wait=true" -NoProxy `
-        -Headers @{'X-Race-Logger' = '1'} -TimeoutSec 15 | Out-Null
-    Assert-CleanExit $process $evoLog 20000
-    $process.Dispose()
-    $process = $null
-
-    # A fresh, ordinary Rally launcher must read the EVO recording using its persisted format.
-    # The explicit exit request also works when the page has no presence WebSocket.
+    # The same launcher restores both games' recordings and supports Exit without a page WebSocket.
     $exitLog = Join-Path $smokeDirectory 'explicit-exit.log'
-    $process = Start-Desktop $exitLog $evoArguments
+    $process = Start-Desktop $exitLog @("--server.port=$port", '--race-logger.desktop.startup-timeout-seconds=30',
+                                      ('"--race-logger.recording-directory={0}"' -f $recordings))
     Wait-DesktopReady $process $base
     Test-SavedEvoAnalysis $base $evoId
     $result = Invoke-RestMethod -Method Post -Uri "$base/api/application/shutdown?wait=true" -NoProxy `

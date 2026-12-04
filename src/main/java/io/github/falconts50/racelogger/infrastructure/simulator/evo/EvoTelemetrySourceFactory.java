@@ -8,24 +8,31 @@ import io.github.falconts50.racelogger.domain.TelemetryUnavailableException;
 import io.github.falconts50.racelogger.infrastructure.simulator.WindowsMapping;
 import io.github.falconts50.racelogger.infrastructure.simulator.WindowsPlatform;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Profile;
+import io.github.falconts50.racelogger.domain.Simulator;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 
 @Component
-@Profile("evo")
+@ConditionalOnProperty(name = "race-logger.auto-record.simulator", havingValue = "auto", matchIfMissing = true)
+@Order(0) // An explicit LIVE session wins a simultaneous confirmation.
 @Slf4j
 public final class EvoTelemetrySourceFactory implements TelemetrySourceFactory {
-    @Override public String simulatorName() { return "Assetto Corsa EVO"; }
+    @Override public Simulator simulator() { return Simulator.EVO; }
     @Override public boolean supported() { return WindowsPlatform.isX64(); }
 
-    @Override public TelemetrySource open() throws IOException {
+    @Override public TelemetrySource open() throws IOException { return open(true); }
+
+    @Override public TelemetrySource openProbe() throws IOException { return open(false); }
+
+    private TelemetrySource open(boolean requireLive) throws IOException {
         if (!supported()) throw new IOException("Assetto Corsa EVO shared memory requires Windows x64");
         try {
             var graphics = WindowsMapping.open("Local\\acevo_pmf_graphics", EvoPages.GRAPHICS_SIZE);
             try {
-                if (!EvoPages.live(graphics.data()))
+                if (requireLive && !EvoPages.live(graphics.data()))
                     throw new TelemetryUnavailableException("Waiting for a live Assetto Corsa EVO session");
                 return new EvoSource(WindowsMapping.open("Local\\acevo_pmf_physics", EvoPages.PHYSICS_SIZE), graphics);
             } catch (Throwable failure) {

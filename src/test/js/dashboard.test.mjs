@@ -147,10 +147,15 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
         click(id) {assert.equal(el(id).disabled, false, `${id} is enabled`); return el(id).onclick();},
         openLabels() {el('recordingNames').open = true; el('recordingNames').ontoggle();},
         submitLabels() {assert.equal(el('applyLabels').disabled, false); return el('labelsForm').onsubmit({preventDefault() {}});},
+        history(recordings, code = 200, warnings = []) {
+            return respond(take('/api/analysis/history'), {recordings, warnings}, code);
+        },
         async ready({app = application(), recording = status(), ids = [], recordings = ids.map(id => descriptor(id))} = {}) {
             await respond(take('/api/application'), app);
             await respond(take('/api/status'), recording);
-            await respond(take('/api/library/sessions'), {recordings: recordings.map(recording => ({recording})), warnings: []});
+            if (['STARTING', 'RECORDING', 'STOPPING'].includes(recording.recording.state)) {
+                await respond(take('/api/library/sessions'), {recordings: recordings.map(recording => ({recording})), warnings: []});
+            }
             sockets[0].open();
             sockets[0].message(app);
         },
@@ -369,13 +374,13 @@ test('saved diagnostics download on demand and a legacy 404 remains on the dashb
     const p = page();
     await p.ready({ids: ['legacy-session', 'saved-session']});
     assert.equal(p.requests.filter(request => request.url.endsWith('/diagnostics')).length, 0);
-    const missing = p.el('sessions').children[0].children[1].onclick();
+    const missing = historyFiles(historyRows(p)[0]).json.onclick();
     await p.respond(p.take('/api/sessions/legacy-session/diagnostics'), {}, 404);
     await missing;
     assert.match(p.el('downloadsNotice').textContent, /no saved diagnostics JSON/);
     assert.equal(p.sockets[0].closeCalls.length, 0);
     assert.equal(p.downloads.length, 0);
-    const saved = p.el('sessions').children[1].children[1].onclick();
+    const saved = historyFiles(historyRows(p)[1]).json.onclick();
     await p.respond(p.take('/api/sessions/saved-session/diagnostics'), {samples: 123});
     await saved;
     assert.equal(p.downloads[0].name, descriptor('saved-session').diagnosticsFileName);
@@ -406,12 +411,13 @@ test('history shows readable file names in server order and retains UUID export 
         fileName: '4f1a6ab8-1200-4b54-a70e-9af7eb2bb347.csv', legacy: true});
     const p = page();
     await p.ready({recordings: [newest, legacy]});
-    const rows = p.el('sessions').children;
-    assert.equal(rows[0].children[0].textContent, newest.fileName);
-    assert.equal(rows[1].children[0].textContent, legacy.fileName);
-    assert.equal(rows[0].children[0].href, '/api/sessions/' + newest.id + '/export');
-    assert.equal(rows[0].children[2].textContent, 'Track: Col de Turini · Car: Ауди quattro');
-    assert.equal(rows[1].children[2].textContent, 'Legacy recording');
+    const rows = historyRows(p);
+    assert.equal(historyFiles(rows[0]).csv.title, newest.fileName);
+    assert.equal(historyFiles(rows[1]).csv.title, legacy.fileName + ' — Legacy recording');
+    assert.equal(historyFiles(rows[0]).csv.href, '/api/sessions/' + newest.id + '/export');
+    assert.equal(rows[0].children[1].children[0].textContent, 'Col de Turini');
+    assert.equal(rows[0].children[2].textContent, 'Ауди quattro');
+    assert.equal(rows[0].onclick, undefined, 'capturing still allows downloads but prevents analysis');
     assert.equal(p.requests.some(request => request.url === '/api/sessions'), false);
 });
 
@@ -419,7 +425,7 @@ test('diagnostics prefer a Unicode RFC 5987 response name over the descriptor fa
     const p = page();
     await p.ready({recordings: [descriptor('named-recording')]});
     const fileName = '2026-12-03_012_Снежный перевал_Ауди+quattro.json';
-    const download = p.el('sessions').children[0].children[1].onclick();
+    const download = historyFiles(historyRows(p)[0]).json.onclick();
     await p.respond(p.take('/api/sessions/named-recording/diagnostics'), {samples: 123}, 200,
         {'content-disposition': `attachment; filename="ascii-fallback.json"; filename*=UTF-8''${encodeURIComponent(fileName)}`});
     await download;
@@ -459,7 +465,7 @@ test('labels are loaded only on demand and Apply sends Unicode JSON without chan
     assert.equal(p.el('carLabel').value, 'アウディ');
     assert.equal(p.el('state').textContent, 'RECORDING');
     assert.equal(p.el('autoState').textContent, 'Automatic recording: ON');
-    assert.equal(p.el('sessions').children[0].children[0].textContent, existing.fileName);
+    assert.equal(historyFiles(historyRows(p)[0]).csv.title, existing.fileName);
     assert.match(p.el('labelsNotice').textContent, /future recordings/);
     p.el('trackLabel').value = '';
     p.el('carLabel').value = '';
@@ -566,6 +572,10 @@ test('labels loading can be retried after failure and recovers when restored fro
 
 const historyRows = p => p.el('analysisHistoryTable').children.flatMap(body => body.children).filter(row => row['data-key']);
 const historyRow = (p, key) => historyRows(p).find(row => row['data-key'] === key);
+const historyFiles = row => {
+    const [csv, json] = row.children[5].children;
+    return {csv, json};
+};
 const activeKey = p => historyRows(p).find(row => row['data-current'] === 'true')?.['data-key'];
 const choose = (p, key) => historyRow(p, key).onclick();
 
@@ -578,29 +588,26 @@ const analysisData = {
 test('library opens copied UUIDs through their own sources and shows unavailable diagnostics explicitly', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
-    await p.respond(p.take('/api/analysis/sessions'), []);
+    await p.history([]);
     const refresh = p.click('refreshLibrary');
-    const first = {source: 'source-a', directory: 'C:/First', recording: descriptor('copied'), analysisAvailable: true, diagnosticsAvailable: true};
+    const first = {...descriptor('copied'), source: 'source-a', directory: 'C:/First', analysisAvailable: true, diagnosticsAvailable: true};
     const second = {...first, source: 'source-b', directory: 'C:/Second', analysisAvailable: false, diagnosticsAvailable: false};
-    await p.respond(p.take('/api/library/sessions'), {recordings: [first, second], warnings: ['One directory unavailable']});
+    await p.history([second, first], 200, ['One directory unavailable']);
     await refresh;
-    const items = p.el('sessions').children;
-    assert.equal(items.length, 2);
-    assert.equal(items[0].children[0].href, '/api/library/source-a/sessions/copied/export');
-    assert.equal(items[1].children[0].href, '/api/library/source-b/sessions/copied/export');
-    assert.equal(items[1].children[1].disabled, true);
-    assert.equal(items[1].children[3].textContent, 'C:/Second');
-    assert.match(items[1].children[4].textContent, /Analysis unavailable/);
+    const rows = historyRows(p);
+    assert.equal(rows.length, 2);
+    assert.equal(historyFiles(rows[1]).csv.href, '/api/library/source-a/sessions/copied/export');
+    assert.equal(historyFiles(rows[0]).csv.href, '/api/library/source-b/sessions/copied/export');
+    assert.equal(historyFiles(rows[0]).json.disabled, true);
+    assert.equal(rows[0].onclick, undefined);
+    assert.equal(rows[0].children[4].textContent, 'Analysis unavailable');
     assert.match(p.el('libraryWarnings').textContent, /unavailable/);
-    await p.respond(p.take('/api/analysis/sessions'), [{...descriptor('copied'), source: 'source-a', directory: 'C:/First'},
-        {...descriptor('copied'), source: 'source-b', directory: 'C:/Second'}]);
     await p.respond(p.take('/api/sessions/copied/analysis?source=source-a'), analysisData);
-    assert.equal(historyRows(p).length, 2);
-    assert.equal(historyRow(p, 'source-a/copied').children[1].children[1].textContent, 'First');
-    assert.equal(historyRow(p, 'source-b/copied').children[1].children[1].textContent, 'Second');
-    choose(p, 'source-b/copied');
-    await p.respond(p.take('/api/sessions/copied/analysis?source=source-b'), analysisData);
-    assert.equal(activeKey(p), 'source-b/copied');
+    assert.equal(activeKey(p), 'source-a/copied');
+    assert.equal(rows[1].children[1].children[1].textContent, 'First');
+    assert.equal(rows[0].children[1].children[1].textContent, 'Second');
+    assert.equal(p.requests.filter(r => r.url === '/api/library/sessions').length, 0);
+    assert.equal(p.requests.filter(r => r.url === '/api/sessions/copied/analysis?source=source-b').length, 0);
 });
 
 test('history groups local days and keeps focus, language and the visited cursor for source-qualified rows', async () => {
@@ -610,14 +617,14 @@ test('history groups local days and keeps focus, language and the visited cursor
         track: '<Mountain>', car: 'Xsara', durationSeconds: 4, ...extra});
     const latest = make('a', '2026-12-04T15:30:30Z', {hasTrajectory: true});
     const older = make('b', '2026-12-03T15:30:30Z', {hasTrajectory: false});
-    await p.respond(p.take('/api/analysis/sessions'), [latest, older]);
+    await p.history([latest, older]);
     await p.respond(p.take('/api/sessions/same/analysis?source=a'), analysisData);
     assert.equal(p.el('analysisHistoryTable').children.length, 2);
     assert.equal(p.el('analysisHistoryCount').textContent, '2 recordings');
     assert.equal(p.el('analysisTitle').textContent, '<Mountain>');
     assert.match(p.el('analysisCurrent').textContent, /^Xsara · \d{2}:\d{2}:\d{2}$/);
     assert.equal(historyRow(p, 'a/same').children[1].children[0].textContent, '<Mountain>');
-    assert.equal(historyRow(p, 'b/same').children[4].textContent, 'Speed & pedals');
+    assert.equal(historyRow(p, 'b/same').children[4].textContent, 'Rally · speed & pedals');
     const first = historyRow(p, 'a/same').children[0].children[0];
     const second = historyRow(p, 'b/same').children[0].children[0];
     first.onkeydown({key: 'ArrowDown', preventDefault() {}});
@@ -648,15 +655,14 @@ test('history groups local days and keeps focus, language and the visited cursor
     p.selectLanguage('ru');
     assert.equal(p.requests.length, requests);
     assert.equal(p.el('analysisHistoryCount').textContent, '2 записи');
-    assert.equal(historyRow(p, 'a/same').children[4].textContent, 'С траекторией');
+    assert.equal(historyRow(p, 'a/same').children[4].textContent, 'Rally · с траекторией');
     assert.equal(p.document.activeElement, historyRow(p, 'b/same').children[0].children[0]);
     assert.equal(p.el('analysisClock').textContent, '0:03,25');
     choose(p, 'b/same');
     assert.equal(p.requests.length, requests, 'selecting the currently displayed recording is free');
     const refresh = p.click('refreshLibrary');
-    await p.respond(p.take('/api/library/sessions'), {recordings: [], warnings: []});
+    await p.history([latest, older]);
     await refresh;
-    await p.respond(p.take('/api/analysis/sessions'), [latest, older]);
     assert.equal(p.requests.filter(r => r.url.endsWith('/analysis?source=b')).length, 3);
     assert.equal(activeKey(p), 'b/same');
     assert.equal(p.el('analysisTime').value, '3.25');
@@ -666,7 +672,7 @@ test('an unreadable first recording leaves its siblings selectable; subsequent f
     const p = page();
     await p.ready({recording: status('IDLE')});
     const entries = [descriptor('bad'), descriptor('good', {fileName: 'legacy.csv'})];
-    await p.respond(p.take('/api/analysis/sessions'), entries);
+    await p.history(entries);
     await p.respond(p.take('/api/sessions/bad/analysis'), {}, 500);
     assert.equal(activeKey(p), undefined);
     assert.equal(p.el('analysisTitle').textContent, 'Session analysis');
@@ -690,13 +696,13 @@ test('an unreadable first recording leaves its siblings selectable; subsequent f
     await p.respond(p.take('/api/sessions/bad/analysis'), {...analysisData, trajectory: []});
     await retry;
     assert.equal(activeKey(p), 'bad');
-    assert.equal(historyRow(p, 'bad').children[4].textContent, 'Speed & pedals');
+    assert.equal(historyRow(p, 'bad').children[4].textContent, 'Rally · speed & pedals');
 });
 
 test('folder selection sends only a read-library path and late success cannot reopen shutdown UI', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
-    await p.respond(p.take('/api/analysis/sessions'), []);
+    await p.history([]);
     p.el('folderPath').value = 'C:/Архив заезда/recordings';
     const opening = p.el('folderForm').onsubmit({preventDefault() {}});
     const post = p.take('/api/library/folders', 'POST');
@@ -713,13 +719,15 @@ test('folder selection sends only a read-library path and late success cannot re
 
 test('capture blocks folder selection and a library failure does not mark the recorder offline', async () => {
     const p = page();
-    await p.ready();
+    await p.respond(p.take('/api/application'), application());
+    await p.respond(p.take('/api/status'), status());
     assert.equal(p.el('openFolder').disabled, true);
     await p.el('folderForm').onsubmit({preventDefault() {}});
     assert.equal(p.requests.filter(r => r.method === 'POST').length, 0);
+    await p.respond(p.take('/api/library/sessions'), {}, 500);
     await p.advance(2200);
     await p.respond(p.take('/api/status'), status());
-    await p.respond(p.take('/api/library/sessions'), {}, 500);
+    assert.equal(p.requests.filter(r => r.url === '/api/library/sessions').length, 1);
     assert.equal(p.el('state').textContent, 'RECORDING');
     assert.match(p.el('libraryNotice').textContent, /Could not refresh/);
 });
@@ -728,7 +736,7 @@ test('completed history opens newest once; time controls both charts without bri
     const p = page();
     await p.ready({recording: status('IDLE')});
     const [latest, older] = [descriptor('latest'), descriptor('older')];
-    await p.respond(p.take('/api/analysis/sessions'), [latest, older]);
+    await p.history([latest, older]);
     await p.respond(p.take('/api/sessions/latest/analysis'), analysisData);
     assert.equal(activeKey(p), 'latest');
     assert.equal(p.el('analysisContent').hidden, false);
@@ -745,7 +753,7 @@ test('completed history opens newest once; time controls both charts without bri
     assert.equal(p.el('gasCursor').hidden, true);
     assert.equal(p.el('trajectoryCursor').hidden, true);
     await p.fresh(status('IDLE'));
-    assert.equal(p.requests.filter(r => r.url === '/api/analysis/sessions').length, 1);
+    assert.equal(p.requests.filter(r => r.url === '/api/analysis/history').length, 1);
     assert.equal(p.requests.filter(r => r.url.endsWith('/analysis')).length, 1);
     choose(p, 'older');
     await p.respond(p.take('/api/sessions/older/analysis'), {...analysisData, trajectory: []});
@@ -759,7 +767,7 @@ test('completed history opens newest once; time controls both charts without bri
 test('cockpit starts at the first shared instant, scrubs all instruments, and blanks gaps', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
-    await p.respond(p.take('/api/analysis/sessions'), [{...descriptor('fresh'), directory: 'C:/runs/archive'}]);
+    await p.history([{...descriptor('fresh'), directory: 'C:/runs/archive'}]);
     const samples = [[.01, 24, .4, 0, 0, -.5], [1.01, 44, .6, 0, 0, .5]];
     const instruments = [
         [.03, 1, .2, -.1, 4, [28, 30, null, 31], [293.15, null, 295.15, 296.15]],
@@ -799,7 +807,7 @@ test('cockpit starts at the first shared instant, scrubs all instruments, and bl
 test('fixed map scale and distance steps preserve handedness and share the instrument time cursor', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
-    await p.respond(p.take('/api/analysis/sessions'), [descriptor('turns')]);
+    await p.history([descriptor('turns')]);
     // Synthetic Rally X/Z route: +X -> +Z is right; +Z -> +X is left.
     // Convention established by the driver's first right / second left calibration.
     const trajectory = [[0, 0, 0, 0, 0], [1, 10, 0, 0, 0], [2, 10, 10, 0, 0], [3, 20, 10, 0, 0]];
@@ -840,7 +848,7 @@ test('fixed map scale and distance steps preserve handedness and share the instr
 test('capture cancels an in-flight analysis and a late response cannot restore it', async () => {
     const p = page({honorAbort: false});
     await p.ready({recording: status('COMPLETED')});
-    await p.respond(p.take('/api/analysis/sessions'), [descriptor('old')]);
+    await p.history([descriptor('old')]);
     const old = p.take('/api/sessions/old/analysis');
     await p.fresh(status('STARTING'));
     assert.equal(old.signal.aborted, true);
@@ -848,9 +856,9 @@ test('capture cancels an in-flight analysis and a late response cannot restore i
     await p.respond(old, analysisData);
     assert.equal(p.el('analysisPanel').hidden, true);
     assert.equal(p.el('analysisContent').hidden, true);
-    assert.equal(p.requests.filter(r => r.url === '/api/analysis/sessions').length, 1);
+    assert.equal(p.requests.filter(r => r.url === '/api/analysis/history').length, 1);
     await p.fresh(status('COMPLETED'));
-    await p.respond(p.take('/api/analysis/sessions'), [descriptor('new'), descriptor('old')]);
+    await p.history([descriptor('new'), descriptor('old')]);
     await p.respond(p.take('/api/sessions/new/analysis'), analysisData);
     assert.equal(activeKey(p), 'new');
     assert.equal(p.el('analysisContent').hidden, false);
@@ -860,7 +868,7 @@ test('detail loads are bounded, reused within a time block, and canceled across 
     const p = page({honorAbort: false});
     await p.ready({recording: status('IDLE')});
     const sources = ['writer', 'archive'].map(source => ({...descriptor('same'), source}));
-    await p.respond(p.take('/api/analysis/sessions'), sources);
+    await p.history(sources);
     const measured = s => [s, 0, 2 * s, 0, 0, 0, 0, 1, 0, 0, 0, 2, 2 * s];
     const trajectory = [0, 5, 10, 15, 20, 25, 30].map(measured);
     const data = {...analysisData, durationSeconds: 30, trajectory};
@@ -899,7 +907,7 @@ test('detail loads are bounded, reused within a time block, and canceled across 
 test('native detail recovers a short segment missing from the overview and preserves true gaps', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
-    await p.respond(p.take('/api/analysis/sessions'), [descriptor('cuts')]);
+    await p.history([descriptor('cuts')]);
     const row = (t, segment, distance) => [t, t, 0, 0, segment, 0, 1, 0, 0, 0, 1, 0, distance];
     const overview = [row(10, 0, 0), row(15, 3, 1)];
     await p.respond(p.take('/api/sessions/cuts/analysis'), {durationSeconds: 40,
@@ -937,7 +945,7 @@ function timeAt(p, time) {
 }
 async function openPass(p, session = {id: 'stage', source: 'writer'}) {
     await p.ready({recording: status('IDLE')});
-    await p.respond(p.take('/api/analysis/sessions'), [{...descriptor(session.id), ...session},
+    await p.history([{...descriptor(session.id), ...session},
         {...descriptor('rival'), source: 'external'}]);
     await p.respond(p.take('/api/sessions/' + session.id + '/analysis?source=' + session.source), straightPass);
     timeAt(p, 10);
@@ -1073,13 +1081,13 @@ test('a missing position clears scoped pedals; recordings without positions keep
 test('a new completed recording supersedes a pending index even when polling missed capture', async () => {
     const p = page({honorAbort: false});
     await p.ready({recording: status('COMPLETED')});
-    const oldList = p.take('/api/analysis/sessions');
+    const oldList = p.take('/api/analysis/history');
     const newStatus = status('COMPLETED');
     newStatus.recording.recordingId = 'newer';
     await p.fresh(newStatus);
     assert.equal(oldList.signal.aborted, true);
-    await p.respond(p.take('/api/analysis/sessions'), [descriptor('newer')]);
-    await p.respond(oldList, [descriptor('old')]);
+    await p.history([descriptor('newer')]);
+    await p.respond(oldList, {recordings: [descriptor('old')], warnings: []});
     assert.equal(p.requests.some(r => r.url === '/api/sessions/old/analysis'), false);
     await p.respond(p.take('/api/sessions/newer/analysis'), analysisData);
     assert.equal(activeKey(p), 'newer');
@@ -1088,11 +1096,11 @@ test('a new completed recording supersedes a pending index even when polling mis
 test('a conflict from a capture missed between status polls gets one automatic retry', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
-    await p.respond(p.take('/api/analysis/sessions'), [], 409);
+    await p.history([], 409);
     for (let i = 0; i < 5; i++) await p.fresh(status('IDLE'));
-    await p.respond(p.take('/api/analysis/sessions'), [], 409);
+    await p.history([], 409);
     for (let i = 0; i < 10; i++) await p.fresh(status('IDLE'));
-    assert.equal(p.requests.filter(r => r.url === '/api/analysis/sessions').length, 2);
+    assert.equal(p.requests.filter(r => r.url === '/api/analysis/history').length, 2);
     assert.equal(p.el('analysisRetry').hidden, false);
 });
 
@@ -1120,7 +1128,7 @@ test('changing language keeps the selected recording and cursor, and translates 
     const current = status('IDLE');
     current.autoRecording.message = 'Waiting for simulator telemetry: OpenFileMappingW failed for testmap (Win32 error 2)';
     await p.ready({recording: current, ids: ['recorded']});
-    await p.respond(p.take('/api/analysis/sessions'), [descriptor('recorded')]);
+    await p.history([descriptor('recorded')]);
     await p.respond(p.take('/api/sessions/recorded/analysis'), analysisData);
     const slider = p.el('analysisTime');
     slider.value = '1.25';
@@ -1132,7 +1140,7 @@ test('changing language keeps the selected recording and cursor, and translates 
     assert.equal(p.el('analysisSpeed').textContent, '25,0');
     assert.equal(p.el('analysisClock').textContent, '0:01,25');
     assert.equal(p.el('autoMessage').textContent, 'Ожидаем телеметрию симулятора: Не удалось открыть область памяти testmap (код ошибки Win32: 2)');
-    assert.equal(p.el('sessions').children[0].children[2].textContent, 'Трасса: Monte Carlo · Автомобиль: Audi');
+    assert.match(historyFiles(historyRows(p)[0]).csv['aria-label'], /Скачать CSV/);
     p.selectLanguage('en');
     assert.equal(p.el('analysisClock').textContent, '0:01.25');
     assert.equal(p.el('autoMessage').textContent, current.autoRecording.message);
@@ -1142,7 +1150,7 @@ test('changing language keeps the selected recording and cursor, and translates 
 test('wheel details work without graphics and show individual native states, gaps and signed RPM', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
-    await p.respond(p.take('/api/analysis/sessions'), [descriptor('tyres')]);
+    await p.history([descriptor('tyres')]);
     const physics = t => [t, 0, 0, 0, 0, [28, 28, 29, 29], [300, 300, 300, 300]];
     await p.respond(p.take('/api/sessions/tyres/analysis'), {durationSeconds: 5, trajectory: [],
         samples: [[0, 65, 0, 1, 0, 0], [5, 60, 0, 1, 0, 0]], instruments: [physics(0), physics(5)]});
@@ -1181,7 +1189,7 @@ test('wheel details work without graphics and show individual native states, gap
 test('EVO wheel readings open without position or instruments and have no lock assessment', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
-    await p.respond(p.take('/api/analysis/sessions'), [descriptor('evo')]);
+    await p.history([descriptor('evo')]);
     await p.respond(p.take('/api/sessions/evo/analysis'), {durationSeconds: 1, trajectory: [], instruments: [],
         samples: [[0, 65, 0, 1, 0], [1, 60, 0, 1, 0]], nativeWheelSpeeds: true});
     await p.advance(145);
@@ -1202,7 +1210,7 @@ test('EVO wheel readings open without position or instruments and have no lock a
 test('a new source, a failed detail or capture cannot inherit an old candidate', async () => {
     const p = page({honorAbort: false});
     await p.ready({recording: status('IDLE')});
-    await p.respond(p.take('/api/analysis/sessions'), ['a', 'b'].map(source => ({...descriptor('run'), source})));
+    await p.history(['a', 'b'].map(source => ({...descriptor('run'), source})));
     const url = source => '/api/sessions/run/analysis?source=' + source;
     const detailUrl = source => '/api/sessions/run/analysis/trajectory?source=' + source + '&time=0';
     const data = {durationSeconds: 15, trajectory: [], samples: [[0, 70, 0, 1, 0, 0], [15, 50, 0, 1, 0, 0]],
@@ -1252,4 +1260,40 @@ test('a theme change repaints the loaded instruments and cached pedals at the cu
     for (const id of ids) p.el(id).drawCommands.length = 0;
     p.event('race-theme-change');
     for (const id of ids) assert.equal(p.el(id).drawCommands.length, 0, id);
+});
+
+
+test('the header follows game detection and clears the old simulator name when both games close', async () => {
+    const p = page({languages: ['ru']});
+    await p.ready({recording: {...status('IDLE'), simulator: ''}});
+    assert.equal(p.el('simulatorCaption').textContent, 'Ожидаем запуска Assetto Corsa Rally или EVO');
+    for (const simulator of ['Assetto Corsa Rally', 'Assetto Corsa EVO']) {
+        await p.fresh({...status('IDLE'), simulator});
+        assert.equal(p.el('simulatorCaption').textContent, simulator + ' / Локальная телеметрия');
+        assert.equal(p.document.title, 'race-logger-urn | ' + simulator);
+    }
+    await p.fresh({...status('IDLE'), simulator: ''});
+    assert.equal(p.document.title, 'race-logger-urn');
+    p.selectLanguage('en');
+    assert.equal(p.el('simulatorCaption').textContent, 'Waiting for Assetto Corsa Rally or EVO');
+    await p.fresh({...status('IDLE', false), simulator: ''});
+    assert.equal(p.el('simulatorCaption').textContent, 'Local telemetry');
+});
+
+test('refreshing an opened recording that loses its sidecar preserves CSV export and clears its analysis', async () => {
+    const p = page();
+    const entry = {...descriptor('interrupted'), analysisAvailable: true, diagnosticsAvailable: true};
+    await p.ready({recording: status('IDLE')});
+    await p.history([entry]);
+    await p.respond(p.take('/api/sessions/interrupted/analysis'), analysisData);
+    assert.equal(activeKey(p), entry.id);
+    const refresh = p.click('refreshLibrary');
+    await p.history([{...entry, analysisAvailable: false, diagnosticsAvailable: false}]);
+    await refresh;
+    const row = historyRow(p, entry.id);
+    assert.equal(activeKey(p), undefined);
+    assert.equal(p.el('analysisContent').hidden, true);
+    assert.equal(row.onclick, undefined);
+    assert.equal(historyFiles(row).csv.href, '/api/sessions/interrupted/export');
+    assert.equal(historyFiles(row).json.disabled, true);
 });
