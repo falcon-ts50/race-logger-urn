@@ -3,7 +3,7 @@ name: Build Race Logger
 on:
   pull_request:
   push:
-    branches: [main, 'feature/**']
+    branches: [main, develop]
   workflow_dispatch:
 
 permissions:
