@@ -357,7 +357,14 @@ class AutoRecordingServiceTest {
             assertRemains(() -> recordings.activeSimulator() == Simulator.RALLY && evo.attempts.get() == evoProbeAttempts);
 
             rally.mode.set(Mode.ZERO);
-            await(() -> recordings.activeSimulator() == Simulator.EVO && recordings.status().samples() >= 5);
+            await(() -> {
+                // The selected simulator can change before the new recording status is published.
+                var current = recordings.status();
+                return current.state() == RecordingStatus.State.RECORDING
+                        && current.samples() >= 5
+                        && !rallyId.toString().equals(current.recordingId())
+                        && recordings.activeSimulator() == Simulator.EVO;
+            });
             UUID evoId = UUID.fromString(recordings.status().recordingId());
             assertThat(automatic.simulatorName()).isEqualTo("Assetto Corsa EVO");
             evo.mode.set(Mode.ZERO);
