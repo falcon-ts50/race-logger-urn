@@ -1,6 +1,6 @@
 # race-logger-urn
 
-race-logger-urn records Assetto Corsa Rally and Assetto Corsa EVO telemetry on Windows x64 and saves it as CSV. The “urn” in its name comes from the author’s nickname. The local dashboard shows recording status while you drive and opens the latest completed recording for review after capture.
+race-logger-urn records Assetto Corsa Rally and Assetto Corsa EVO telemetry on Windows x64 and saves it as CSV. The local dashboard shows recording status while you drive and opens the latest completed recording for review after capture.
 
 [English](#quick-start-windows-x64) · [Русский](#быстрый-старт-windows-x64)
 
@@ -29,8 +29,6 @@ Chrome may block the Windows ZIP containing `RaceLogger.exe`. Press **Ctrl+J** t
 Once you launch race-logger-urn, it looks for saved runs in the default and configured recording folders, measurement run folders, and any local folders you explicitly add. This is how the dashboard builds its recording history. You can review the code and change how your fork finds recordings. [Folder discovery](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/RecordingLibrary.java) · [CSV listing](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/CsvRecordingStore.java)
 
 ## Быстрый старт (Windows x64)
-
-«urn» в названии проекта — отсылка к одному из ников автора.
 
 1. Открой [GitHub Releases](https://github.com/falcon-ts50/race-logger-urn/releases). В разделе **Assets** скачай ZIP с `Windows-x64` в имени (не **Source code**).
 2. Распакуй **весь ZIP** в одну папку и запусти из неё `RaceLogger.exe`. Установщика нет, Java уже в архиве.
