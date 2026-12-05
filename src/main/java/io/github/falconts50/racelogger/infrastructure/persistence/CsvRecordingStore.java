@@ -3,7 +3,6 @@ package io.github.falconts50.racelogger.infrastructure.persistence;
 import io.github.falconts50.racelogger.application.RecordingStatus;
 import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
 import io.github.falconts50.racelogger.domain.SessionMetadata;
-import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -57,7 +56,11 @@ public final class CsvRecordingStore {
         return create(id, clock.instant(), SessionMetadata.unknown());
     }
 
-    public synchronized BufferedWriter create(UUID id, Instant requestedAt, SessionMetadata metadata) throws IOException {
+    public BufferedWriter create(UUID id, Instant requestedAt, SessionMetadata metadata) throws IOException {
+        return create(id, requestedAt, metadata, RecordingCsvFormat.RALLY);
+    }
+
+    public synchronized BufferedWriter create(UUID id, Instant requestedAt, SessionMetadata metadata, RecordingCsvFormat format) throws IOException {
         Objects.requireNonNull(id);
         Objects.requireNonNull(requestedAt);
         Objects.requireNonNull(metadata);
@@ -93,25 +96,20 @@ public final class CsvRecordingStore {
                 try { Files.deleteIfExists(csv); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
                 throw failure;
             }
-            return writeHeader(writer);
+            return writeHeader(writer, format);
         }
     }
 
-    private BufferedWriter writeHeader(BufferedWriter writer) throws IOException {
+    private BufferedWriter writeHeader(BufferedWriter writer, RecordingCsvFormat format) throws IOException {
         try {
-            writer.write("elapsed_ns,packet_id,gas,brake,fuel,gear_raw,rpm,steering_raw,speed_kmh");
+            writer.write(format.header());
             writer.newLine();
+            writer.flush();
             return writer;
         } catch (IOException | RuntimeException | Error failure) {
             try { writer.close(); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
         }
-    }
-
-    public void write(BufferedWriter writer, long elapsedNanos, TelemetryFrame f) throws IOException {
-        writer.write(elapsedNanos + "," + f.unsignedPacketId() + "," + f.gas() + "," + f.brake()
-                + "," + f.fuel() + "," + f.gearRaw() + "," + f.rpm() + "," + f.steeringRaw() + "," + f.speedKmh());
-        writer.newLine();
     }
 
     // Active recording paths come from memory; the high-frequency writer never resolves files.

@@ -198,12 +198,16 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
     .scrubber label { flex-basis: 100%; }
 }
 
-#analysisHistory {
-    margin-top: 16px; background: var(--surface); border: 1px solid var(--rule);
-    border-radius: 6px; overflow: hidden;
-}
-.history-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 15px 8px; }
-.history-heading h3 { margin: 0; font-size: 19px; letter-spacing: -.025em; }
+#analysisHistory p:empty { display: none; }
+#libraryWarnings { white-space: pre-wrap; }
+.history-import { margin-top: 12px; font-size: 14px; }
+#folderForm { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#folderForm button { margin: 0; }
+#folderPath { flex: 1 1 12em; }
+
+.history-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; padding-bottom: 10px; }
+.history-heading button { margin: 0; padding: 5px 9px; font-size: 13px; }
+.history-heading h2 { margin: 0 auto 0 0; font-size: 19px; letter-spacing: -.025em; }
 #analysisHistoryCount { color: var(--muted); font-size: 12px; }
 #analysisHistoryTable { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 #analysisHistoryTable :is(th, td) { padding: 8px 10px; text-align: left; overflow-wrap: anywhere; }
@@ -211,8 +215,9 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 #analysisHistoryTable .history-time-col { padding-left: 33px; }
 #analysisHistoryTable .history-duration { text-align: right; white-space: nowrap; }
 #analysisHistoryTable .history-day th { background: var(--plot-bg); color: var(--muted); font-size: 12px; font-weight: 600; padding: 5px 15px; }
-#analysisHistoryTable .history-row { cursor: pointer; border-top: 1px solid var(--rule); }
-#analysisHistoryTable .history-row:hover { background: var(--plot-bg); }
+#analysisHistoryTable .history-row { border-top: 1px solid var(--rule); }
+#analysisHistoryTable [data-reviewable="true"] { cursor: pointer; }
+#analysisHistoryTable [data-reviewable="true"]:hover { background: var(--plot-bg); }
 #analysisHistoryTable .history-row[data-current="true"] { background: var(--selected-bg); box-shadow: inset 3px 0 var(--accent); }
 #analysisHistoryTable .history-row:has(button:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 #analysisHistoryTable .history-row > :first-child { padding: 0; }
@@ -225,6 +230,10 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 #analysisHistoryTable .history-row[aria-busy="true"] .history-mark::before { content: "…"; }
 .history-secondary, .history-mobile-car, .history-mobile-data { color: var(--muted); font-size: 12px; font-weight: 400; }
 .history-secondary { display: block; }
+#analysisHistoryTable .history-start:disabled { color: var(--muted); cursor: default; opacity: 1; }
+.history-files .download-link, .history-files a { display: inline-block; margin: 0 4px; padding: 4px 0; font: inherit; }
+.history-files .download-link:disabled { text-decoration: none; }
+
 .history-mobile-car, .history-mobile-data { display: none; }
 @media (max-width: 660px) {
     #analysisHistoryTable .history-car, #analysisHistoryTable .history-data { display: none; }
@@ -232,10 +241,14 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
     #analysisHistoryTable .history-start { gap: 2px; padding-left: 5px; font-size: 12px; }
     #analysisHistoryTable .history-time-col { padding-left: 19px; }
     #analysisHistoryTable .history-duration { padding-right: 8px; }
-    .history-heading { padding: 10px; }
+    .history-heading { padding: 4px 0 8px; }
+    .history-files .download-link, .history-files a { margin: 0; }
+    .history-files .download-link { display: block; }
+    #analysisHistoryTable .history-files { text-align: left; }
     .history-mark { width: 12px; }
     .history-mobile-car, .history-mobile-data { display: block; white-space: normal; }
 }
 @media (pointer: coarse) {
     #analysisHistoryTable .history-start { min-height: 44px; }
+    .history-files :is(a, button) { min-height: 24px; min-width: 24px; }
 }

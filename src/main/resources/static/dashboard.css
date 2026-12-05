@@ -13,11 +13,12 @@
     --selected-bg: #e1eee6;
     --link: #245f80;
     --amber: #94580b;
-    --gas: #147746;
-    --brake: #b13e32;
+    --stop: #b13e32;
     --load-decel: #316bb2;
     --load-neutral: #33814f;
     --load-accel: #c04b3c;
+    --gas: var(--load-accel);
+    --brake: var(--load-decel);
     --chart-grid: #c1cdc4;
     --chart-axis: #2c3c36;
     --chart-window: rgba(23, 108, 88, .16);
@@ -50,8 +51,7 @@
     --selected-bg: #29453e;
     --link: #9acdec;
     --amber: #f3b861;
-    --gas: #69d690;
-    --brake: #ff8d76;
+    --stop: #ff8d76;
     --load-decel: #75aff7;
     --load-neutral: #6abe8b;
     --load-accel: #f07f6a;
@@ -87,7 +87,7 @@ header h1 { margin: 0; }
 header p { font-size: 14px; margin: 5px 0 0; }
 h2, summary { font-size: 17px; font-weight: 650; }
 :where(a, button, summary, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.muted, .session-meta, .language-picker { color: var(--muted); }
+.muted, .language-picker { color: var(--muted); }
 #applicationMessage { font-size: 13px; }
 .panel { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 20px; margin-top: 16px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 12px; }
@@ -98,7 +98,7 @@ button {
     background: var(--accent); color: var(--on-accent); cursor: pointer; margin-right: 8px;
 }
 button:disabled, input:disabled { opacity: .5; cursor: default; }
-#stop { color: var(--brake); border-color: var(--brake); background: var(--surface); }
+#stop { color: var(--stop); border-color: var(--stop); background: var(--surface); }
 #exit, .language-picker select, .label-fields input, #folderPath {
     font: inherit; color: var(--ink); border: 1px solid var(--control-rule); border-radius: 5px;
     background: var(--surface);
@@ -137,7 +137,6 @@ details[open] > summary { margin-bottom: 20px; }
 .label-fields label { display: flex; flex-direction: column; gap: 8px; }
 .label-fields input, #folderPath { min-width: 0; padding: 8px; }
 #folderPath { max-width: 100%; box-sizing: border-box; }
-.session-meta { display: block; font-size: 13px; margin-top: 5px; }
 body:has(#shutdownPanel:not([hidden])) #applicationMessage, #shutdownPanel:not([hidden]) ~ :is(section, details) { display: none; }
 @media (max-width: 600px) {
     body { padding-inline: 12px; }

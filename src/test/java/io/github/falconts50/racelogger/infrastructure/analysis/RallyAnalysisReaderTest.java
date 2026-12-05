@@ -1,6 +1,7 @@
 package io.github.falconts50.racelogger.infrastructure.analysis;
 
 import io.github.falconts50.racelogger.application.measurement.ProbeSnapshot;
+import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
 import io.github.falconts50.racelogger.infrastructure.simulator.acr.RallyChannelCsv;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,15 +30,19 @@ class RallyAnalysisReaderTest {
     @Test
     void historyRecognizesPositionsInABoundedPrefixWithoutReadingTheFullChannelCapture() throws Exception {
         var probe = temp.resolve("probe.csv");
+        var main = primary();
         Files.writeString(probe, PROBE_HEADER + position(1_000_000, Float.NaN, 4));
-        assertThat(RallyAnalysisReader.hasTrajectory(probe, () -> false)).isFalse();
+        assertThat(RallyAnalysisReader.historyChannels(main, probe, () -> false).hasTrajectory()).isFalse();
         Files.writeString(probe, PROBE_HEADER + position(1_000_000, 3, 4));
-        assertThat(RallyAnalysisReader.hasTrajectory(probe, () -> false)).isTrue();
+        assertThat(RallyAnalysisReader.historyChannels(main, probe, () -> false).hasTrajectory()).isTrue();
+        var evo = Files.writeString(temp.resolve("evo.csv"),
+                RecordingCsvFormat.EVO.header());
+        assertThat(RallyAnalysisReader.historyChannels(evo, probe, () -> false)).isEqualTo(new RallyAnalysisReader.HistoryChannels(false, true));
         String initialPhysics = physics(1_000_000, false, 0, 0).repeat(100);
         Files.writeString(probe, PROBE_HEADER + initialPhysics + position(3_000_000, 3, 4));
-        assertThat(RallyAnalysisReader.hasTrajectory(probe, () -> false)).isNull();
+        assertThat(RallyAnalysisReader.historyChannels(main, probe, () -> false).hasTrajectory()).isNull();
         assertThat(RallyAnalysisReader.read(primary(), probe, () -> false).trajectory()).hasSize(1);
-        assertThatThrownBy(() -> RallyAnalysisReader.hasTrajectory(probe, () -> true))
+        assertThatThrownBy(() -> RallyAnalysisReader.historyChannels(main, probe, () -> true))
                 .isInstanceOf(CancellationException.class);
     }
 
@@ -73,8 +78,8 @@ class RallyAnalysisReaderTest {
                 }
             }
         }
-        assertThat(RallyAnalysisReader.hasTrajectory(compact, () -> false)).isTrue();
         var file = primary();
+        assertThat(RallyAnalysisReader.historyChannels(file, compact, () -> false).hasTrajectory()).isTrue();
         var reader = new RallyAnalysisReader();
         var overview = reader.overview(file, compact, () -> false);
         assertThat(overview.trajectory()).hasSize(3);

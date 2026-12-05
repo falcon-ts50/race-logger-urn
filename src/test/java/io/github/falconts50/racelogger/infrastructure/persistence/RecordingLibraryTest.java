@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
@@ -18,26 +19,30 @@ class RecordingLibraryTest {
     }
 
     @Test
-    void discoversStandardAndMeasurementRecordingsWithoutMovingFilesOrCreatingMetadata() throws Exception {
+    void discoversRallyEvoAndMeasurementRecordingsWithoutMovingFilesOrCreatingMetadata() throws Exception {
         var standard = Files.createDirectories(home.resolve("RaceLogger/recordings"));
+        var evo = Files.createDirectories(home.resolve("RaceLogger/evo/recordings"));
         var run = Files.createDirectories(home.resolve("RaceLogger/measurements/run-1/recordings"));
         var id = UUID.randomUUID();
         Files.writeString(standard.resolve(id + ".csv"), "standard");
+        Files.writeString(evo.resolve(id + ".csv"), "evo");
         Files.writeString(run.resolve(id + ".csv"), "measurement");
+        var contents = Map.of(standard.toRealPath(), "standard", evo.toRealPath(), "evo", run.toRealPath(), "measurement");
         // Configured output is already one of the discovered sources; no duplicate row.
         var library = library(run);
         var entries = library.history().recordings();
-        assertThat(entries).hasSize(2);
+        assertThat(entries).hasSize(3);
         assertThat(entries).extracting(RecordingLibrary.Entry::source).doesNotHaveDuplicates();
         assertThat(entries).allMatch(e -> !e.analysisAvailable() && !e.diagnosticsAvailable());
         for (var entry : entries) {
             var source = library.resolve(entry.source());
             assertThat(Files.readString(source.recordings().path(id)))
-                    .isEqualTo(source.directory().equals(run) ? "measurement" : "standard");
+                    .isEqualTo(contents.get(source.directory().toRealPath()));
         }
         assertThat(Files.exists(standard.resolve(".sessions"))).isFalse();
         assertThat(Files.exists(run.resolve(".sessions"))).isFalse();
-        assertThat(library.snapshot().sources()).hasSize(2);
+        assertThat(Files.exists(evo.resolve(".sessions"))).isFalse();
+        assertThat(library.snapshot().sources()).hasSize(3);
     }
 
     @Test

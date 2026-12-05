@@ -1,5 +1,5 @@
 // Post-session review. The local map follows the shared time cursor; the overview and charts are cached.
-function createRecordingAnalysis(request) {
+function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     'use strict';
     const el = id => document.getElementById(id);
     const panel = el('analysisPanel'), slider = el('analysisTime');
@@ -12,7 +12,7 @@ function createRecordingAnalysis(request) {
     let activeKey = null, loadingKey = null;
     const savedTimes = new Map();
     let selectionRevision = 0;
-    const history = createRecordingHistory(key => { selectionRevision++; openRecording(key); }, clock);
+    const history = createRecordingHistory(key => { selectionRevision++; openRecording(key); }, clock, recordingUrl, downloadDiagnostics);
 
     function clock(seconds, precise = false) {
         const hundredths = Math.round(seconds * 100);
@@ -183,8 +183,9 @@ function createRecordingAnalysis(request) {
         const block = Math.floor(time / 10);
         const cached = detailWindow && time >= detailWindow.fromSeconds && time < detailWindow.toSeconds;
         const inSeries = rows => rows?.length && time >= rows[0][0] && time <= rows.at(-1)[0];
-        if (!detailUrl || cached || (loadingKey && loadingKey !== activeKey) ||
-                (!inSeries(data.trajectory) && !inSeries(data.instruments))) {
+        const inDetailSeries = inSeries(data.trajectory) || inSeries(data.instruments)
+            || (data.nativeWheelSpeeds && inSeries(data.samples));
+        if (!detailUrl || cached || (loadingKey && loadingKey !== activeKey) || !inDetailSeries) {
             cancelDetail();
             el('detailFallback').hidden = true;
             return;
@@ -310,9 +311,8 @@ function createRecordingAnalysis(request) {
         recordingRequest = null;
         loadingKey = null;
         clearPlots();
-        entries = new Map();
         history.select(null, null);
-        history.render(entries);
+        history.render(entries, false);
     }
 
     function hide() {
@@ -335,7 +335,7 @@ function createRecordingAnalysis(request) {
 
     async function openRecording(id) {
         const selected = entries.get(id);
-        if (!selected || observed === null || loadingKey === id) return;
+        if (!canAnalyse(id) || observed === null || observed === 'capture' || loadingKey === id) return;
         recordingRequest?.abort();
         recordingRequest = null;
         loadingKey = null;
@@ -372,7 +372,7 @@ function createRecordingAnalysis(request) {
             const instruments = data.instruments || [];
             const sourceQuery = selected.source ? 'source=' + encodeURIComponent(selected.source) + '&' : '';
             const detailedPath = Number.isFinite(data.trajectory[0]?.[12]);
-            if (detailedPath || instruments.length) detailUrl = analysisUrl + '/trajectory?' + sourceQuery;
+            if (detailedPath || instruments.length || data.nativeWheelSpeeds) detailUrl = analysisUrl + '/trajectory?' + sourceQuery;
             if (detailedPath) pedals.reset(analysisUrl + '/pedals?' + sourceQuery);
             startTime = data.samples[0]?.[0] ?? data.trajectory[0]?.[0] ?? instruments[0]?.[0] ?? 0;
             // Capture streams open a few milliseconds apart. Start where they overlap when possible.
@@ -385,7 +385,9 @@ function createRecordingAnalysis(request) {
             slider.disabled = data.durationSeconds <= startTime;
             pressureRange = wheelRange(instruments, 5);
             temperatureRange = wheelRange(instruments, 6);
-            uiSetText(el('tyreHelp'), instruments.length
+            uiSetText(el('tyreHelp'), data.nativeWheelSpeeds
+                ? 'Each wheel shows signed RPM. EVO lock-up assessment requires calibration.'
+                : instruments.length
                 ? 'Colour shows temperature and blue bars show pressure within this run. An amber outline marks possible lock-up under straight braking. Units and wheel order are provisional.'
                 : 'Tyre pressure and temperature are unavailable for this recording.');
             uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
@@ -415,6 +417,11 @@ function createRecordingAnalysis(request) {
         }
     }
 
+    function canAnalyse(key) {
+        const entry = entries.get(key);
+        return entry && entry.analysisAvailable !== false;
+    }
+
     async function refreshHistory(preferred) {
         if (observed === null) return;
         indexRequest?.abort();
@@ -427,37 +434,55 @@ function createRecordingAnalysis(request) {
         const revision = selectionRevision;
         const controller = new AbortController();
         indexRequest = controller;
-        panel.hidden = false;
+        const capturing = observed === 'capture';
+        panel.hidden = capturing;
         el('analysisRetry').hidden = true;
         if (!entries.size) uiSetText(el('analysisNotice'), 'Looking for completed recordings…');
         try {
-            const rows = await request('/api/analysis/sessions', 'GET', controller.signal);
+            const catalogue = await request(capturing ? '/api/library/sessions' : '/api/analysis/history', 'GET', controller.signal);
             if (controller.signal.aborted) return;
+            el('libraryWarnings').textContent = catalogue.warnings.map(serverMessage).join('\n');
+            const rows = capturing ? catalogue.recordings.map(({source, directory, recording, startedAt, analysisAvailable, diagnosticsAvailable}) => ({
+                ...recording, source, directory, startedAt: startedAt ?? recording.createdAt, track: recording.metadata?.track,
+                car: recording.metadata?.car, analysisAvailable, diagnosticsAvailable
+            })) : catalogue.recordings;
             const previous = revision === selectionRevision && typeof preferred === 'string' ? preferred : (loadingKey ?? activeKey);
             entries = new Map(rows.map(row => [history.keyOf(row), row]));
-            if (activeKey !== null && !entries.has(activeKey)) clearPlots();
-            if (loadingKey !== null && !entries.has(loadingKey)) {
+            if (activeKey !== null && !canAnalyse(activeKey)) clearPlots();
+            if (loadingKey !== null && !canAnalyse(loadingKey)) {
                 recordingRequest?.abort();
                 recordingRequest = null;
                 loadingKey = null;
             }
             history.select(activeKey, loadingKey);
-            history.render(entries);
-            if (!rows.length) {
+            history.render(entries, !capturing);
+            if (capturing) return;
+            const first = rows.find(row => row.analysisAvailable !== false);
+            if (!first) {
                 uiSetText(el('analysisNotice'), 'Analysis will appear here after a recording finishes.');
                 return;
             }
             if (data) history.verified(activeKey, data);
-            openRecording(entries.has(previous) ? previous : history.keyOf(rows[0]));
+            openRecording(canAnalyse(previous) ? previous : history.keyOf(first));
         } catch (error) {
-            if (!controller.signal.aborted) errorNotice(error, () => refreshHistory(preferred));
+            if (!controller.signal.aborted) {
+                if (capturing) uiSetText(el('libraryNotice'), 'Could not refresh the recording library.');
+                else errorNotice(error, () => refreshHistory(preferred));
+            }
         } finally {
             if (indexRequest === controller) indexRequest = null;
         }
     }
 
     function recordingChanged(recording) {
-        if (!['IDLE', 'COMPLETED', 'FAILED'].includes(recording.state)) return hide();
+        if (!['IDLE', 'COMPLETED', 'FAILED'].includes(recording.state)) {
+            if (observed !== 'capture') {
+                hide();
+                observed = 'capture';
+                refreshHistory();
+            }
+            return;
+        }
         const key = recording.state + '/' + (recording.recordingId || '');
         if (observed === key) {
             if (!retryAfterConflict || Date.now() < retryAfterConflict) return;

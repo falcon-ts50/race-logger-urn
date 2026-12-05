@@ -7,6 +7,8 @@ import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostic
 import io.github.falconts50.racelogger.application.timing.PollingTimerFactory;
 import io.github.falconts50.racelogger.configuration.CaptureSettings;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
+import io.github.falconts50.racelogger.domain.Simulator;
+import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
 import io.github.falconts50.racelogger.domain.SessionMetadata;
 import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
@@ -21,6 +23,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.concurrent.locks.LockSupport;
@@ -33,7 +36,8 @@ import static io.github.falconts50.racelogger.application.RecordingStatus.State.
 public final class RecordingService {
     private static final long STALE_NANOS = Duration.ofSeconds(5).toNanos();
     private static final long MAX_NANOS = Duration.ofHours(1).toNanos();
-    private final TelemetrySourceFactory factory;
+    private final List<TelemetrySourceFactory> factories;
+    private volatile Simulator activeSimulator;
     private final CsvRecordingStore store;
     private final PollingTimerFactory timerFactory;
     private final CaptureSettings settings;
@@ -49,7 +53,8 @@ public final class RecordingService {
 
     private enum Completion { STOPPED, SESSION_ENDED, STALE_SOURCE, SOURCE_UNAVAILABLE, TIME_LIMIT, FAILED }
 
-    public boolean supported() { return factory.supported(); }
+    public boolean supported() { return factories.stream().anyMatch(TelemetrySourceFactory::supported); }
+    public Simulator activeSimulator() { return activeSimulator; }
     public RecordingStatus status() { return status; }
     public synchronized boolean busy() { return worker != null; }
 
@@ -69,16 +74,17 @@ public final class RecordingService {
     }
 
     public synchronized RecordingStatus start() {
-        return start(false);
+        return start(false, null);
     }
 
-    synchronized RecordingStatus startAutomatically() {
-        return start(true);
+    synchronized RecordingStatus startAutomatically(TelemetrySourceFactory confirmed) {
+        return start(true, confirmed);
     }
 
-    private RecordingStatus start(boolean automatic) {
+    private RecordingStatus start(boolean automatic, TelemetrySourceFactory confirmed) {
         if (closing || worker != null) throw new IllegalStateException("Recorder is busy or shutting down");
-        if (!supported()) throw new UnsupportedOperationException("AC Rally capture requires Windows x64");
+        if (!supported()) throw new UnsupportedOperationException("Simulator capture requires Windows x64");
+        activeSimulator = confirmed == null ? null : confirmed.simulator();
         analysisGeneration++;
         UUID id = UUID.randomUUID();
         completion = Completion.STOPPED;
@@ -88,10 +94,11 @@ public final class RecordingService {
                 "Opening simulator mapping and timer", null, CaptureDiagnostics.empty());
         Instant requestedAt = Instant.now();
         var namingLabels = labels.current();
-        worker = Thread.ofPlatform().name("acr-collector").unstarted(() -> capture(id, automatic, requestedAt, namingLabels));
+        worker = Thread.ofPlatform().name("telemetry-collector").unstarted(() -> capture(id, automatic, confirmed, requestedAt, namingLabels));
         try { worker.start(); }
         catch (RuntimeException | Error failure) {
             worker = null;
+            activeSimulator = null;
             throw failure;
         }
         return status;
@@ -113,7 +120,24 @@ public final class RecordingService {
         if (!stopRequested) status = next;
     }
 
-    private void capture(UUID id, boolean automatic, Instant requestedAt, RecordingLabelsService.Labels namingLabels) {
+    private record Acquisition(Simulator simulator, TelemetrySource source) { }
+
+    private Acquisition acquire(TelemetrySourceFactory confirmed) throws IOException {
+        if (confirmed != null) return new Acquisition(confirmed.simulator(), confirmed.open());
+        // Manual debug start has no idle handoff. Try a LIVE EVO session before Rally.
+        TelemetryUnavailableException absent = null;
+        for (var factory : factories) {
+            try {
+                return new Acquisition(factory.simulator(), factory.open());
+            } catch (TelemetryUnavailableException unavailable) {
+                absent = unavailable;
+            }
+        }
+        if (absent != null) throw absent;
+        throw new TelemetryUnavailableException("No supported simulator is available");
+    }
+
+    private void capture(UUID id, boolean automatic, TelemetrySourceFactory confirmed, Instant requestedAt, RecordingLabelsService.Labels namingLabels) {
         var run = new CaptureRun(settings, automatic);
         AsyncCsvWriter output = null;
         Instant startedAt = null;
@@ -121,23 +145,29 @@ public final class RecordingService {
         Completion outcome = Completion.STOPPED;
         String message = "Recording stopped";
         try {
-            TelemetrySource acquired;
+            Acquisition acquired;
             try {
-                acquired = factory.open();
+                acquired = acquire(confirmed);
+                activeSimulator = acquired.simulator();
             } catch (TelemetryUnavailableException unavailable) {
                 if (!automatic) throw unavailable;
                 outcome = Completion.SOURCE_UNAVAILABLE;
                 message = "Simulator became unavailable during automatic start; waiting for the next session";
                 return;
             }
-            try (TelemetrySource source = acquired; var timer = timerFactory.open()) {
+            try (TelemetrySource source = acquired.source(); var timer = timerFactory.open()) {
                 run.timer(timer);
                 if (!stopRequested) {
                     var metadata = metadata(source).withOverrides(namingLabels.track(), namingLabels.car());
-                    output = AsyncCsvWriter.open(store, id, settings.queueCapacity(), requestedAt, metadata);
+                    var format = switch (acquired.simulator()) {
+                        case RALLY -> RecordingCsvFormat.RALLY;
+                        case EVO -> RecordingCsvFormat.EVO;
+                    };
+                    output = AsyncCsvWriter.open(store, id, settings.queueCapacity(), requestedAt, metadata, format);
                     ProbeRecorder.Session probe = null;
                     try (var writer = output) {
-                        probe = probes.open(id);
+                        if (acquired.simulator() == Simulator.RALLY) probe = probes.open(id);
+                        else probes.skipUnsupported(id);
                         startedAt = Instant.now();
                         long start = System.nanoTime();
                         run.begin(start);
@@ -166,9 +196,15 @@ public final class RecordingService {
                                 TelemetryFrame frame = source.read();
                                 now = System.nanoTime();
                                 run.reads.add(now - readStart);
+                                var sessionState = source.sessionState();
+                                if (sessionState == TelemetrySource.SessionState.INACTIVE) {
+                                    message = "Simulator session is no longer live";
+                                    outcome = Completion.SESSION_ENDED;
+                                    break;
+                                }
                                 if (run.accept(frame, now)) {
                                     writer.offer(run.sampleTime(now), frame);
-                                    if (run.sessionEnded(frame, now)) {
+                                    if (sessionState == TelemetrySource.SessionState.UNKNOWN && run.sessionEnded(frame, now)) {
                                         message = "Session ended (experimental all-zero-frame heuristic)";
                                         outcome = Completion.SESSION_ENDED;
                                         break;
@@ -244,6 +280,7 @@ public final class RecordingService {
                 synchronized (this) {
                     status = finalStatus;
                     completion = outcome;
+                    activeSimulator = null;
                     worker = null;
                 }
             }

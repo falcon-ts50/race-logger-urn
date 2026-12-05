@@ -1,9 +1,7 @@
 package io.github.falconts50.racelogger.application;
 
 import io.github.falconts50.racelogger.configuration.AutoRecordingSettings;
-import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
-import io.github.falconts50.racelogger.domain.TelemetryUnavailableException;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,6 +11,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.locks.LockSupport;
 
 import static io.github.falconts50.racelogger.application.AutoRecordingStatus.State.*;
@@ -22,10 +21,9 @@ import static io.github.falconts50.racelogger.application.AutoRecordingStatus.St
 @Slf4j
 @RequiredArgsConstructor
 public final class AutoRecordingService {
-    private static final long RETRY_NANOS = Duration.ofSeconds(1).toNanos();
-    private static final long STALE_PROBE_NANOS = Duration.ofSeconds(2).toNanos();
     private final RecordingService recordings;
-    private final TelemetrySourceFactory factory;
+    private final List<TelemetrySourceFactory> factories;
+    private TelemetrySourceFactory detected;
     private final AutoRecordingSettings settings;
     private AutoRecordingStatus status = new AutoRecordingStatus(false, DISABLED, "Automatic recording is disabled");
     private volatile boolean closing;
@@ -42,8 +40,14 @@ public final class AutoRecordingService {
             return;
         }
         setEnabled(settings.enabled());
-        worker = Thread.ofPlatform().daemon().name("acr-session-monitor").unstarted(this::monitor);
+        worker = Thread.ofPlatform().daemon().name("simulator-session-monitor").unstarted(this::monitor);
         worker.start();
+    }
+
+    public synchronized String simulatorName() {
+        var active = recordings.activeSimulator();
+        if (active != null) return active.displayName();
+        return enabled && detected != null ? detected.simulator().displayName() : "";
     }
 
     public synchronized AutoRecordingStatus status() {
@@ -55,16 +59,17 @@ public final class AutoRecordingService {
     public synchronized AutoRecordingStatus setEnabled(boolean requested) {
         if (closing) throw new IllegalStateException("Recorder is shutting down");
         if (requested && !recordings.supported()) {
-            throw new UnsupportedOperationException("AC Rally capture requires Windows x64");
+            throw new UnsupportedOperationException("Simulator capture requires Windows x64");
         }
         if (requested && enabled) return status();
         // Enabling after a terminal result is an explicit retry. Enabling during a run
         // still observes that run's eventual failure/limit before starting another one.
         if (requested && !recordings.busy()) handledCompletion = recordings.status();
         enabled = requested;
+        detected = null;
         generation++;
         status = requested
-                ? new AutoRecordingStatus(true, WAITING_FOR_GAME, "Waiting for Assetto Corsa Rally")
+                ? new AutoRecordingStatus(true, WAITING_FOR_GAME, "Waiting for simulator telemetry")
                 : new AutoRecordingStatus(false, DISABLED, "Automatic recording is disabled; an active recording continues");
         LockSupport.unpark(worker);
         return status();
@@ -83,6 +88,7 @@ public final class AutoRecordingService {
 
     private void pause(String message) {
         enabled = false;
+        detected = null;
         generation++;
         status = new AutoRecordingStatus(false, PAUSED, message);
         LockSupport.unpark(worker);
@@ -106,8 +112,14 @@ public final class AutoRecordingService {
         return !closing && enabled && generation == token && !recordings.busy();
     }
 
-    private synchronized void publish(long token, AutoRecordingStatus.State state, String message) {
-        if (eligible(token)) status = new AutoRecordingStatus(true, state, message);
+    private synchronized void publish(long token, IdleSimulatorProbe.Activity activity, TelemetrySourceFactory simulator) {
+        if (!eligible(token)) return;
+        detected = simulator;
+        status = switch (activity) {
+            case ABSENT -> new AutoRecordingStatus(true, WAITING_FOR_GAME, "Waiting for simulator telemetry");
+            case IDLE -> new AutoRecordingStatus(true, WAITING_FOR_SESSION, "Waiting for an active session");
+            case DETECTING, CONFIRMED -> new AutoRecordingStatus(true, DETECTING, "Confirming active simulator telemetry");
+        };
     }
 
     private void monitor() {
@@ -118,11 +130,8 @@ public final class AutoRecordingService {
                 continue;
             }
             try {
-                if (probe(token)) startDetected(token);
-            } catch (TelemetryUnavailableException unavailable) {
-                publish(token, WAITING_FOR_GAME, "Waiting for simulator telemetry: " + unavailable.getMessage());
-                // Mapping absence is normal before the game starts; do not create a failed CSV.
-                if (!closing) LockSupport.parkNanos(RETRY_NANOS);
+                var confirmed = probe(token);
+                if (confirmed != null) startDetected(token, confirmed);
             } catch (IOException | RuntimeException | LinkageError failure) {
                 synchronized (this) {
                     if (generation == token && enabled) pause("Automatic recording paused: " + failure.getMessage());
@@ -132,38 +141,44 @@ public final class AutoRecordingService {
         }
     }
 
-    private boolean probe(long token) throws IOException {
-        var detector = new SessionStartDetector(Duration.ofMillis(settings.startDelayMillis()).toNanos());
-        try (TelemetrySource source = factory.open()) {
-            publish(token, WAITING_FOR_SESSION, "Waiting for an active session");
-            boolean hasPacket = false;
-            int lastPacket = 0;
-            long lastChange = System.nanoTime();
+    private TelemetrySourceFactory probe(long token) throws IOException {
+        long delay = Duration.ofMillis(settings.startDelayMillis()).toNanos();
+        var probes = factories.stream().map(factory -> new IdleSimulatorProbe(factory, delay)).toList();
+        try {
             while (eligible(token)) {
-                var frame = source.read();
                 long now = System.nanoTime();
-                if (frame != null && (!hasPacket || frame.packetId() != lastPacket)) {
-                    hasPacket = true;
-                    lastPacket = frame.packetId();
-                    lastChange = now;
+                var best = IdleSimulatorProbe.Activity.ABSENT;
+                TelemetrySourceFactory candidate = null;
+                for (var probe : probes) {
+                    var activity = probe.poll(now);
+                    if (activity.compareTo(best) > 0) {
+                        best = activity;
+                        candidate = probe.factory;
+                    }
                 }
-                if (detector.observe(frame, now)) return true;
-                publish(token, detector.detecting() ? DETECTING : WAITING_FOR_SESSION,
-                        detector.detecting() ? "Confirming active simulator telemetry" : "Waiting for an active session");
-                if (now - lastChange >= STALE_PROBE_NANOS) break;
+                publish(token, best, candidate);
+                if (best == IdleSimulatorProbe.Activity.CONFIRMED) return candidate;
                 waitForPoll();
             }
+            return null;
+        } finally {
+            IOException failure = null;
+            for (var probe : probes) {
+                try { probe.close(); }
+                catch (IOException e) {
+                    if (failure == null) failure = e;
+                    else failure.addSuppressed(e);
+                }
+            }
+            if (failure != null) throw failure;
         }
-        // Release stale mappings so a restarted game can create a new shared-memory object.
-        return false;
     }
 
-    private void startDetected(long token) {
-        synchronized (this) {
-            if (!eligible(token)) return;
-            // Probe has already closed. Serialize the final handoff with manual start/stop/disable.
-            recordings.startAutomatically();
-        }
+    private synchronized void startDetected(long token, TelemetrySourceFactory confirmed) {
+        if (!eligible(token)) return;
+        // All idle sources have closed. Only the chosen factory crosses the thread boundary.
+        recordings.startAutomatically(confirmed);
+        detected = null;
     }
 
     private void waitForPoll() {

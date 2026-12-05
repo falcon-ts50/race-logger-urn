@@ -1,5 +1,7 @@
 package io.github.falconts50.racelogger.infrastructure.analysis;
 
+import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -41,8 +43,17 @@ public final class RallyAnalysisReader {
         }
     }
 
-    public static Boolean hasTrajectory(Path probe, BooleanSupplier cancelled) {
-        return RallyTrajectoryReader.hasTrajectory(probe, cancelled);
+    public record HistoryChannels(Boolean hasTrajectory, boolean nativeWheelSpeeds) {}
+
+    public static HistoryChannels historyChannels(Path primary, Path probe, BooleanSupplier cancelled) {
+        checkCancelled(cancelled);
+        try (var csv = new RecordingCsv(primary)) {
+            String header = csv.readLine();
+            if (RecordingCsvFormat.EVO.header().equals(header)) return new HistoryChannels(false, true);
+            if (RecordingCsvFormat.RALLY.header().equals(header))
+                return new HistoryChannels(RallyTrajectoryReader.hasTrajectory(probe, cancelled), false);
+        } catch (IOException unreadable) { /* Library entries may outlive their primary CSV. */ }
+        return new HistoryChannels(null, false);
     }
 
     public static AnalysisData read(Path csv, Path probeCsv, BooleanSupplier cancelled) throws IOException {
@@ -55,7 +66,9 @@ public final class RallyAnalysisReader {
         var primary = primaryIndex(primaryStamp, cancelled);
         double duration = primary.duration();
         var samples = primary.overview();
-        if (probeCsv == null || samples.isEmpty()) return new AnalysisData(duration, samples, List.of(), null, List.of());
+        boolean evo = primary.format() == RecordingCsvFormat.EVO;
+        if (evo || probeCsv == null || samples.isEmpty())
+            return new AnalysisData(duration, samples, List.of(), null, List.of(), evo);
 
         try {
             var files = new FilesKey(primaryStamp, FileStamp.read(probeCsv));
@@ -67,10 +80,10 @@ public final class RallyAnalysisReader {
             double end = trajectory.isEmpty() ? duration : Math.max(duration, trajectory.getLast().seconds());
             if (!channels.instruments().isEmpty()) end = Math.max(end, channels.instruments().getLast().seconds());
             return new AnalysisData(end, samples, trajectory,
-                    trajectory.isEmpty() ? "No usable positions in the channel capture." : null, channels.instruments());
+                    trajectory.isEmpty() ? "No usable positions in the channel capture." : null, channels.instruments(), false);
         } catch (IOException | IllegalArgumentException malformedProbe) {
             // Primary signals remain useful when an optional sidecar is damaged or uses a different layout.
-            return new AnalysisData(duration, samples, List.of(), "The channel capture could not be read.", List.of());
+            return new AnalysisData(duration, samples, List.of(), "The channel capture could not be read.", List.of(), false);
         }
     }
 
@@ -96,8 +109,16 @@ public final class RallyAnalysisReader {
     public TrajectoryWindow detail(Path csv, Path probeCsv, double time, BooleanSupplier cancelled) throws IOException {
         checkCancelled(cancelled);
         double from = RallyTrajectoryReader.blockStart(time);
+        var stamp = FileStamp.read(csv);
+        var primary = primaryIndex(stamp, cancelled);
+        if (primary.format() == RecordingCsvFormat.EVO) {
+            double to = from + RallyTrajectoryReader.DETAIL_BLOCK_SECONDS;
+            var wheels = primary.wheels(csv, from, to, cancelled);
+            if (!stamp.equals(FileStamp.read(csv))) throw new IOException("Recording changed during analysis.");
+            return new TrajectoryWindow(from, to, List.of(), wheels);
+        }
         if (probeCsv != null) {
-            var files = FilesKey.read(csv, probeCsv);
+            var files = new FilesKey(stamp, FileStamp.read(probeCsv));
             var index = indexes.get(files);
             if (index == null) {
                 // The caller may arrive directly, or return to a session whose index was evicted.
@@ -106,7 +127,7 @@ public final class RallyAnalysisReader {
             }
             if (index != null) {
                 try {
-                    var window = RallyTrajectoryReader.detail(probeCsv, csv, primaryIndex(files.primary(), cancelled), index, time, cancelled);
+                    var window = RallyTrajectoryReader.detail(probeCsv, csv, primary, index, time, cancelled);
                     if (!files.equals(FilesKey.read(csv, probeCsv))) throw new IOException("Recording changed during analysis.");
                     return window;
                 } catch (IllegalArgumentException malformed) {

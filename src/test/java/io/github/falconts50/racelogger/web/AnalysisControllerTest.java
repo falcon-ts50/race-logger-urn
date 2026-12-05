@@ -51,6 +51,19 @@ class AnalysisControllerTest {
         try (var out = recordings.create(failed)) { out.write("partial\n"); }
         recordings.saveDiagnostics(failed, sidecar(failed, earlier.plusSeconds(20), RecordingStatus.State.FAILED));
 
+        var all = controller.history();
+        assertThat(all.warnings()).isEmpty();
+        assertThat(all.recordings()).hasSize(4);
+        var byId = all.recordings().stream().collect(java.util.stream.Collectors.toMap(row -> row.session().id(), row -> row));
+        assertThat(byId.get(recent).analysisAvailable()).isTrue();
+        assertThat(byId.get(recent).diagnosticsFileName()).isEqualTo(recordings.descriptor(recent).diagnosticsFileName());
+        assertThat(byId.get(legacy).legacy()).isTrue();
+        assertThat(byId.get(interrupted).analysisAvailable()).isFalse();
+        assertThat(byId.get(interrupted).diagnosticsAvailable()).isFalse();
+        assertThat(byId.get(failed).analysisAvailable()).isFalse();
+        assertThat(byId.get(failed).diagnosticsAvailable()).isTrue();
+        assertThat(byId.get(failed).session().durationSeconds()).isNull();
+
         var history = controller.sessions();
         assertThat(history).extracting(AnalysisController.Session::id).containsExactly(recent, legacy);
         assertThat(history.getFirst().track()).isEqualTo("Hill Climb");
@@ -168,6 +181,8 @@ class AnalysisControllerTest {
         var recordings = new CsvRecordingStore(directory.toString());
         var controller = controller(recordings);
         when(recorder.analysisCancellation()).thenReturn(() -> true);
+        assertThatThrownBy(controller::history).isInstanceOfSatisfying(ResponseStatusException.class,
+                e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
         assertThatThrownBy(controller::sessions).isInstanceOfSatisfying(ResponseStatusException.class,
                 e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
         assertThatThrownBy(() -> controller.pedals(UUID.randomUUID(), null, 0, 1))

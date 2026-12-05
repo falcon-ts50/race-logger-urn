@@ -65,7 +65,7 @@ jobs:
           $packageArgs = @(
             '--type', 'app-image', '--name', 'RaceLogger', '--input', 'target/package',
             '--icon', 'src/main/resources/static/favicon.ico',
-            '--description', 'race-logger-urn | Rally telemetry',
+            '--description', 'race-logger-urn | Assetto Corsa Rally and EVO telemetry',
             '--main-jar', $jarName, '--app-version', $appVersion,
             '--main-class', 'org.springframework.boot.loader.launch.JarLauncher',
             '--java-options', '--enable-native-access=ALL-UNNAMED',
@@ -80,12 +80,13 @@ jobs:
           Copy-Item packaging/windows/Measure-Baseline.cmd dist/RaceLogger/
           Copy-Item packaging/windows/Measure-Standard.cmd dist/RaceLogger/
           Copy-Item packaging/windows/Measure-Channels.cmd dist/RaceLogger/
+          Copy-Item docs/EVO.md dist/RaceLogger/
           Copy-Item docs/MEASUREMENT.md dist/RaceLogger/
           Copy-Item docs/PROBE-CHANNELS.md dist/RaceLogger/
           New-Item -ItemType Directory -Force dist/RaceLogger/tools | Out-Null
           Copy-Item tools/wheel_slip.py dist/RaceLogger/tools/
           Copy-Item docs/WHEEL-SLIP.md dist/RaceLogger/
-      - name: Verify Windows launchers and desktop shutdown
+      - name: Verify Windows game switching and desktop shutdown
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./packaging/windows/Test-Package.ps1 -ImagePath dist/RaceLogger

@@ -4,22 +4,22 @@ import io.github.falconts50.racelogger.domain.SessionMetadata;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
+import io.github.falconts50.racelogger.infrastructure.simulator.PhysicsPrefix;
+import io.github.falconts50.racelogger.infrastructure.simulator.WindowsMapping;
+import io.github.falconts50.racelogger.infrastructure.simulator.WindowsPlatform;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.VarHandle;
-import java.util.Locale;
 
 @Component
 @Slf4j
 public final class AcrTelemetrySourceFactory implements TelemetrySourceFactory {
     @Override
     public boolean supported() {
-        String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
-        String arch = System.getProperty("os.arch").toLowerCase(Locale.ROOT);
-        return os.startsWith("windows") && (arch.equals("amd64") || arch.equals("x86_64"));
+        return WindowsPlatform.isX64();
     }
 
     @Override

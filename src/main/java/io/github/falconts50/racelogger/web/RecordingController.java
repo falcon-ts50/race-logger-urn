@@ -39,7 +39,7 @@ public final class RecordingController {
 
     @GetMapping("/status")
     public Map<String, Object> status() {
-        return Map.of("captureSupported", service.supported(), "simulator", "Assetto Corsa Rally",
+        return Map.of("captureSupported", service.supported(), "simulator", automatic.simulatorName(),
                 "recording", service.status(), "autoRecording", automatic.status());
     }
 

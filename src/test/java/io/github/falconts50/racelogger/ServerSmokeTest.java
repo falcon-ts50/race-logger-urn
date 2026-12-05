@@ -1,5 +1,7 @@
 package io.github.falconts50.racelogger;
 
+import io.github.falconts50.racelogger.domain.Simulator;
+import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -11,6 +13,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
@@ -23,6 +26,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         properties = {"race-logger.open-browser=false", "race-logger.auto-record.enabled=false"})
 class ServerSmokeTest {
     @Autowired Environment environment;
+    @Autowired List<TelemetrySourceFactory> simulators;
+
+    @Test
+    void defaultLauncherRegistersBothGamesWithExplicitLiveStatusFirst() {
+        assertThat(simulators).extracting(TelemetrySourceFactory::simulator)
+                .containsExactly(Simulator.EVO, Simulator.RALLY);
+    }
 
     @Test
     void servesDashboardAndStatusAndRejectsUnguardedMutation() throws Exception {
@@ -31,7 +41,7 @@ class ServerSmokeTest {
             var ui = client.send(HttpRequest.newBuilder(URI.create(base + "/")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(ui.statusCode()).isEqualTo(200);
-            assertThat(ui.body()).contains("<title>race-logger-urn | AC Rally</title>", "Automatic recording");
+            assertThat(ui.body()).contains("<title>race-logger-urn</title>", "Automatic recording");
             assertThat(ui.headers().firstValue("X-Frame-Options")).contains("DENY");
             var script = client.send(HttpRequest.newBuilder(URI.create(base + "/dashboard.js")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
@@ -40,7 +50,7 @@ class ServerSmokeTest {
             var status = client.send(HttpRequest.newBuilder(URI.create(base + "/api/status")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(status.statusCode()).isEqualTo(200);
-            assertThat(status.body()).contains("IDLE", "captureSupported", "autoRecording", "\"enabled\":false");
+            assertThat(status.body()).contains("IDLE", "\"simulator\":\"\"", "captureSupported", "autoRecording", "\"enabled\":false");
             var measurement = client.send(HttpRequest.newBuilder(URI.create(base + "/api/measurement")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(measurement.statusCode()).isEqualTo(200);

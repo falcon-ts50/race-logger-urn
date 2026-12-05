@@ -4,6 +4,7 @@ import io.github.falconts50.racelogger.application.measurement.ProbePage;
 import io.github.falconts50.racelogger.application.measurement.ProbeSnapshot;
 import io.github.falconts50.racelogger.application.measurement.ProbeSource;
 import io.github.falconts50.racelogger.application.measurement.ProbeSourceFactory;
+import io.github.falconts50.racelogger.infrastructure.simulator.WindowsMapping;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;

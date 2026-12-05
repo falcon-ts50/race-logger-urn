@@ -1,6 +1,7 @@
 package io.github.falconts50.racelogger.infrastructure.simulator.acr;
 
 import io.github.falconts50.racelogger.domain.TelemetryUnavailableException;
+import io.github.falconts50.racelogger.infrastructure.simulator.WindowsMapping;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledOnOs;
