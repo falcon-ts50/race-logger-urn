@@ -49,7 +49,7 @@ public final class RallyAnalysisReader {
         checkCancelled(cancelled);
         try (var csv = new RecordingCsv(primary)) {
             String header = csv.readLine();
-            if (RecordingCsvFormat.EVO.header().equals(header)) return new HistoryChannels(false, true);
+            if (RecordingCsvFormat.EVO.header().equals(header) || RecordingCsvFormat.EVO_DIAGNOSTIC.header().equals(header)) return new HistoryChannels(false, true);
             if (RecordingCsvFormat.RALLY.header().equals(header))
                 return new HistoryChannels(RallyTrajectoryReader.hasTrajectory(probe, cancelled), false);
         } catch (IOException unreadable) { /* Library entries may outlive their primary CSV. */ }
@@ -66,7 +66,7 @@ public final class RallyAnalysisReader {
         var primary = primaryIndex(primaryStamp, cancelled);
         double duration = primary.duration();
         var samples = primary.overview();
-        boolean evo = primary.format() == RecordingCsvFormat.EVO;
+        boolean evo = primary.format() != RecordingCsvFormat.RALLY;
         if (evo || probeCsv == null || samples.isEmpty())
             return new AnalysisData(duration, samples, List.of(), null, List.of(), evo);
 
@@ -111,7 +111,7 @@ public final class RallyAnalysisReader {
         double from = RallyTrajectoryReader.blockStart(time);
         var stamp = FileStamp.read(csv);
         var primary = primaryIndex(stamp, cancelled);
-        if (primary.format() == RecordingCsvFormat.EVO) {
+        if (primary.format() != RecordingCsvFormat.RALLY) {
             double to = from + RallyTrajectoryReader.DETAIL_BLOCK_SECONDS;
             var wheels = primary.wheels(csv, from, to, cancelled);
             if (!stamp.equals(FileStamp.read(csv))) throw new IOException("Recording changed during analysis.");
