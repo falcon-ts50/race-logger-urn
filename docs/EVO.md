@@ -31,3 +31,13 @@ Earlier EVO builds wrote to `~/RaceLogger/evo/recordings`. Those runs appear aut
 - [EVO shared-memory page names and structures, 505 Games on Steam](https://steamcommunity.com/sharedfiles/filedetails/?id=3707421508)
 - [Physics field offsets and units, live-telemetry-evo](https://github.com/albertowd/live-telemetry-evo/blob/develop/docs/SHARED_MEMORY.md)
 - [EVO graphics status and static-page declarations, acevo-shared-memory](https://github.com/dSyncro/acevo-shared-memory/blob/master/src/bindings/source/wrapper.hpp)
+
+## Diagnostic EVO build (December 2026)
+
+The experimental EVO recording profile appends 19 diagnostic columns to the original 13-column EVO CSV (32 columns total). Existing 13-column EVO files remain readable. The extra columns include graphics packet ID, graphics status, completed lap count, current and last lap times (milliseconds), track distance and normalized position, car location, pit flags, ABS activation and configured level, lap validity, three native acceleration components (in g), and three candidate slot-zero coordinates.
+
+**Important:** `evo_candidate_slot0_*` is the first entry in EVO's car coordinate array, **not yet a verified player-car position** in multiclass/multiplayer sessions. Do not treat it as the definitive trajectory until cross-checked against the driven car. Acceleration axes and signs are also uncalibrated. The extended CSV is diagnostic input for upcoming analysis and does not yet enable the map or G-G widget.
+
+The capture still ends on non-LIVE graphics status, including PAUSE. Preserve the accompanying diagnostics JSON and application log, and record wall-clock timestamps when opening settings, pausing, teleporting and driving into pit lane. The status column only covers accepted LIVE frames; it is not a transition event journal. The 333 Hz physics polling does not imply graphics updates at 333 Hz.
+
+For the next test drive: use two complete laps, a progressive and a firm ABS-5 stop, menu return to pits, and a separate pit return by driving. Export the original CSV and diagnostics together. This experiment is distinct from the fixed-v0.1.2 Rally A/B/A measurements.
