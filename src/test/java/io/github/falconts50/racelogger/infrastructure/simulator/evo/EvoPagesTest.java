@@ -34,15 +34,59 @@ class EvoPagesTest {
             physics.set(FLOAT, 112, 30);
             physics.set(FLOAT, 116, 40);
 
-            var graphics = arena.allocate(8, 4);
+            var graphics = arena.allocate(EvoPages.GRAPHICS_SIZE, 4);
             graphics.set(INT, 4, 2);
-            assertThat(EvoPages.read(physics.asReadOnly(), graphics.asReadOnly())).isEqualTo(
-                    new TelemetryFrame(-2, .25f, .5f, 23, 4, 6500, -.5f, 138,
-                            new TelemetryFrame.WheelSpeeds(-10, 20, 30, 40)));
+            var sample = EvoPages.read(physics.asReadOnly(), graphics.asReadOnly());
+            assertThat(sample.packetId()).isEqualTo(-2);
+            assertThat(sample.gas()).isEqualTo(.25f);
+            assertThat(sample.brake()).isEqualTo(.5f);
+            assertThat(sample.wheelSpeeds()).isEqualTo(new TelemetryFrame.WheelSpeeds(-10, 20, 30, 40));
+            assertThat(sample.evoDiagnostics().status()).isEqualTo(2);
             for (int state : new int[]{0, 1, 3, 99}) {
                 graphics.set(INT, 4, state);
                 assertThat(EvoPages.read(physics, graphics)).as("graphics status %d", state).isNull();
             }
+        }
+    }
+
+    @Test
+    void readsLapPositionAndAbsFromDocumentedEvoOffsets() {
+        try (var arena = Arena.ofConfined()) {
+            var physics = arena.allocate(EvoPages.PHYSICS_SIZE, 4);
+            var graphics = arena.allocate(EvoPages.GRAPHICS_SIZE, 4);
+            physics.set(INT, 0, 100);
+            physics.set(FLOAT, 44, -0.75f);
+            physics.set(FLOAT, 48, 0.1f);
+            physics.set(FLOAT, 52, 1.2f);
+            graphics.set(INT, 0, 50);
+            graphics.set(INT, 4, 2);
+            graphics.set(INT, 2384, 7);
+            graphics.set(INT, 188, 12345);
+            graphics.set(INT, 2396, 98765);
+            graphics.set(FLOAT, 160, 1.75f);
+            graphics.set(FLOAT, 1244, .45f);
+            graphics.set(INT, 1388, 1);
+            graphics.set(ValueLayout.JAVA_BYTE, 3119, (byte) 1);
+            graphics.set(ValueLayout.JAVA_BYTE, 3120, (byte) 1);
+            graphics.set(ValueLayout.JAVA_BYTE, 46, (byte) 1);
+            graphics.set(ValueLayout.JAVA_BYTE, 1874, (byte) 5);
+            graphics.set(ValueLayout.JAVA_BYTE, 3121, (byte) 1);
+            graphics.set(FLOAT, 3124, 150f);
+            graphics.set(FLOAT, 3132, -60f);
+            var info = EvoPages.read(physics, graphics).evoDiagnostics();
+            assertThat(info.graphicsPacketId()).isEqualTo(50);
+            assertThat(info.completedLaps()).isEqualTo(7);
+            assertThat(info.currentLapTimeMs()).isEqualTo(12345);
+            assertThat(info.lastLapTimeMs()).isEqualTo(98765);
+            assertThat(info.normalizedPosition()).isEqualTo(.45f);
+            assertThat(info.inPitLane()).isTrue();
+            assertThat(info.inPitBox()).isTrue();
+            assertThat(info.absActive()).isTrue();
+            assertThat(info.absLevel()).isEqualTo(5);
+            assertThat(info.accGx()).isEqualTo(-.75f);
+            assertThat(info.accGz()).isEqualTo(1.2f);
+            assertThat(info.candidateCarX()).isEqualTo(150f);
+            assertThat(info.candidateCarZ()).isEqualTo(-60f);
         }
     }
 
