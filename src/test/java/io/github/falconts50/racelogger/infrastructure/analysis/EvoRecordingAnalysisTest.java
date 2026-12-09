@@ -41,10 +41,10 @@ class EvoRecordingAnalysisTest {
         assertThat(analysis.trajectoryNotice()).isNull();
         assertThat(analysis.trajectory()).isEmpty();
         assertThat(analysis.instruments()).isEmpty();
-        // No normalized steering column for EVO, even at raw inputs in the range [-1, 1].
-        assertThat(analysis.samples().getFirst()).containsExactly(0, 72, 0, 1, 0);
+        // EVO steerAngle is a normalized input command. Historical EVO CSVs already contain it.
+        assertThat(analysis.samples().getFirst()).containsExactly(0, 72, 0, 1, 0, .5);
         assertThat(reader.pedals(store.path(id), 0, .01, () -> false).samples().getLast())
-                .containsExactly(.01, 70, .5, 0, 0);
+                .containsExactly(.01, 70, .5, 0, 0, .5);
         var wheels = reader.detail(store.path(id), sidecar, 0, () -> false).wheels();
         assertThat(wheels).hasSize(2);
         var first = wheels.getFirst();
@@ -76,9 +76,25 @@ class EvoRecordingAnalysisTest {
         var result = new RallyAnalysisReader().overview(store.path(id), null, () -> false);
         assertThat(result.nativeWheelSpeeds()).isTrue();
         assertThat(result.samples()).hasSize(2);
+        assertThat(result.samples().getFirst()[5]).isEqualTo(.1);
         var wheels = new RallyAnalysisReader().detail(store.path(id), null, 0, () -> false).wheels();
         assertThat(wheels).hasSize(2);
         assertThat(wheels.getFirst().rpm()[0]).isCloseTo(95.493, offset(.001));
+    }
+
+    @Test
+    void steeringInputOutsideNormalizedRangeIsNotTreatedAsRoadWheelAngle() throws Exception {
+        var path = directory.resolve("invalid-steering.csv");
+        try (var writer = Files.newBufferedWriter(path)) {
+            writer.write(RecordingCsvFormat.EVO.header());
+            writer.newLine();
+            writer.write("0,1,0,0,10,2,3500,2.5,50,1,1,1,1\n");
+            writer.write("10000000,2,0,0,10,2,3500,-0.5,50,1,1,1,1\n");
+        }
+        var result = new RallyAnalysisReader().overview(path, null, () -> false);
+        assertThat(result.samples()).hasSize(2);
+        assertThat(result.samples().getFirst()).containsExactly(0, 50, 0, 0, 0);
+        assertThat(result.samples().getLast()).containsExactly(.01, 50, 0, 0, 0, -.5);
     }
 
     @Test
