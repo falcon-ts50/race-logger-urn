@@ -268,18 +268,18 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     }
 
     function seekSamePlace(nextLap) {
-        const currentRows = data.trajectory.filter(row => row[0] >= (lapAtTime(time)?.startSeconds ?? 0)
+        const currentRows = (data.evoProgress || []).filter(row => row[0] >= (lapAtTime(time)?.startSeconds ?? 0)
             && row[0] <= (lapAtTime(time)?.endSeconds ?? data.durationSeconds));
         const nearest = currentRows.reduce((chosen, row) =>
             !chosen || Math.abs(row[0] - time) < Math.abs(chosen[0] - time) ? row : chosen, null);
-        const fraction = Number.isFinite(nearest?.[13]) ? nearest[13]
+        const fraction = Number.isFinite(nearest?.[1]) ? nearest[1]
             : (time - (lapAtTime(time)?.startSeconds ?? 0)) /
                 Math.max(.001, (lapAtTime(time)?.endSeconds ?? data.durationSeconds)
                     - (lapAtTime(time)?.startSeconds ?? 0));
-        const targetRows = data.trajectory.filter(row => row[0] >= nextLap.startSeconds
-            && row[0] <= nextLap.endSeconds && Number.isFinite(row[13]));
+        const targetRows = (data.evoProgress || []).filter(row => row[0] >= nextLap.startSeconds
+            && row[0] <= nextLap.endSeconds && Number.isFinite(row[1]));
         const target = targetRows.reduce((chosen, row) =>
-            !chosen || Math.abs(row[13] - fraction) < Math.abs(chosen[13] - fraction) ? row : chosen, null);
+            !chosen || Math.abs(row[1] - fraction) < Math.abs(chosen[1] - fraction) ? row : chosen, null);
         const fallback = nextLap.startSeconds + Math.max(0, Math.min(1, fraction))
             * (nextLap.endSeconds - nextLap.startSeconds);
         seek(target?.[0] ?? fallback);
