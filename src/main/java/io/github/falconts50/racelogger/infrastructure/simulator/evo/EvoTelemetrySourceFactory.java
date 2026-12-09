@@ -49,7 +49,12 @@ public final class EvoTelemetrySourceFactory implements TelemetrySourceFactory {
 
     private record EvoSource(WindowsMapping physics, WindowsMapping graphics) implements TelemetrySource {
         @Override public SessionState sessionState() {
-            return EvoPages.live(graphics.data()) ? SessionState.LIVE : SessionState.INACTIVE;
+            int state = EvoPages.graphicsStatus(graphics.data());
+            return switch (state) {
+                case 2 -> SessionState.LIVE;
+                case 0, 1, 3 -> SessionState.SUSPENDED;
+                default -> SessionState.INACTIVE; // Unknown status: do not hang forever.
+            };
         }
 
         @Override public TelemetryFrame read() { return EvoPages.read(physics.data(), graphics.data()); }
