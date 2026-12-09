@@ -98,3 +98,42 @@ The map overview reads **Circuit overview / Вся трасса** for EVO but ke
 2. With the new recorder, make a short EVO run; verify realistic pressure/core temperatures and TC flags against in-game widgets. Validate version **0.9.1** separately from newer EVO versions; as of Dec 9 the game had a new 0.10 update, and compatibility must not be inferred automatically.
 3. Ensure original CSV headers 9/13/32 and new 45 columns remain distinguishable; run cross-platform tests and Windows portable smoke tests.
 4. Only then consider a calibrated excess-braking/wheelspin detector. Avoid presenting a colour-coded driving judgement from unvalidated slip ratio thresholds.
+
+
+### One physical CSV across EVO menus (December 9, 2026)
+
+EVO capture no longer finalizes the CSV merely because graphics reports OFF, REPLAY or PAUSE.
+These statuses suspend capture temporarily: the same recording UUID, CSV file, and elapsed
+clock are retained. The recorder writes no synthetic frames while suspended and waits for
+a return to LIVE, polling every 100 ms. Upon resumption it inserts an explicit diagnostics
+discontinuity and resets the packet watchdog; the actual elapsed gap remains in the CSV
+timestamps, so the trajectory reader must not connect the car across a teleport.
+
+Terminal conditions remain explicit Stop/application shutdown, capture failure, one-hour
+recording limit, missing LIVE packet for 5 seconds *while LIVE*, unknown graphics status,
+or 30 minutes continuously outside LIVE. This safety timeout is not the definition of a lap
+or game session; it prevents leaving a CSV inaccessible indefinitely when the user has left
+the game in the menu without closing Race Logger.
+
+The historical four Dec 9 test files remain four separate immutable recordings, grouped
+as a probable session in the history. **Only new captures use the one-file behavior.**
+During a suspended capture the history/analysis cannot read the still-open CSV; to inspect
+the run immediately, close the Race Logger app gracefully after finishing the test.
+
+
+## Steering display and historical group presentation (9 Dec 2026)
+
+- EVO `steering_raw` (the shared-physics `steerAngle` input) is recorded in existing
+  13-, 32- and future extended-column CSV files. Analysis now passes through finite
+  values in the normalized **[-1, 1]** range. The tyre widget shows steering **input %**
+  and rotates front-wheel illustrations proportionally (visual gain ±28° for ±100%).
+  **This is not a measured road-wheel steering angle in degrees.** Do not use the
+  illustration to derive actual steering geometry.
+- Missing/non-finite/out-of-range input remains unavailable (dash), not zero.
+  Rally steering handling and original CSV bytes remain unchanged.
+- Historical recording groups are inferred using nearby timestamps, simulator,
+  track and car. 13-column EVO files can be grouped with 32-/45-column EVO files
+  even though they have no positional graphics. The heading is now a neutral
+  “Recording group · N segments” rather than claiming an authoritative game session.
+  Separate CSV clocks, UUIDs and files remain independent. New menu-continuous
+  capture work is tracked independently in PR #36.
