@@ -101,7 +101,7 @@ public final class AnalysisController {
      * menus, replay/pause and teleports can separate captures without ending the drive.
      * The grouping is not a verified game session ID, and must never merge sample clocks.
      */
-    private static void groupAdjacentEvoSegments(List<HistoryEntry> history) {
+    static void groupAdjacentEvoSegments(List<HistoryEntry> history) {
         var ordered = new ArrayList<>(history);
         ordered.sort(Comparator.comparing((HistoryEntry entry) -> entry.session().startedAt())
                 .thenComparing(entry -> entry.session().id()));
@@ -130,7 +130,8 @@ public final class AnalysisController {
                 || !Boolean.TRUE.equals(a.hasTrajectory()) || !Boolean.TRUE.equals(b.hasTrajectory())
                 || !a.source().equals(b.source()) || a.track() == null || a.track().isBlank()
                 || !a.track().equalsIgnoreCase(b.track())
-                || !a.car().isBlank() && !b.car().isBlank() && !a.car().equalsIgnoreCase(b.car())) return false;
+                || a.car() != null && b.car() != null && !a.car().isBlank() && !b.car().isBlank()
+                    && !a.car().equalsIgnoreCase(b.car())) return false;
         Double elapsed = a.durationSeconds();
         if (elapsed == null || !Double.isFinite(elapsed) || elapsed <= 0) return false;
         double gap = Duration.between(a.startedAt(), b.startedAt()).toNanos() / 1e9 - elapsed;
