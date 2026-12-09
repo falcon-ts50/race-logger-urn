@@ -153,6 +153,12 @@ function Test-StandardRecording([string] $BaseUrl, [string] $OutputDirectory, $R
 
 function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
     $guard = @{'X-Race-Logger' = '1'}
+    $pom = [xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../pom.xml') -Raw)
+    $expectedVersion = [string] $pom.project.version
+    $reportedVersion = (Invoke-RestMethod -Uri "$BaseUrl/api/version" -NoProxy).version
+    if ($reportedVersion -ne $expectedVersion) {
+        throw "The packaged app version is '$reportedVersion', expected '$expectedVersion'"
+    }
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     do {
         $status = Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy
