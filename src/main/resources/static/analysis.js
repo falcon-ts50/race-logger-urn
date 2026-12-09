@@ -331,10 +331,22 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         if (!lap || lap.number === activeLapNumber) return;
         activeLapNumber = lap.number;
         const rows = data.trajectory.filter(row => row[0] >= lap.startSeconds && row[0] <= lap.endSeconds);
-        const firstDistance = rows[0]?.[12] || 0;
+        // Physical distance in EVO can reset at start/finish or after a pit teleport.
+        // Rebase each continuous map segment monotonically: a later reset must not
+        // make the "whole circuit" length zero or break distance navigation.
+        let cumulative = 0, previous = null;
         map.setRows(rows.map(row => {
             const adjusted = row.slice();
-            adjusted[12] = Number.isFinite(adjusted[12]) ? Math.max(0, adjusted[12] - firstDistance) : null;
+            if (previous && row[4] === previous[4]) {
+                const delta = Number.isFinite(row[12]) && Number.isFinite(previous[12])
+                    ? row[12] - previous[12] : NaN;
+                if (Number.isFinite(delta) && delta >= 0)
+                    cumulative += delta;
+                else if (!Number.isFinite(delta))
+                    cumulative += Math.hypot(row[1] - previous[1], row[2] - previous[2]);
+            }
+            adjusted[12] = cumulative;
+            previous = row;
             return adjusted;
         }));
         distanceSlider.max = String(map.totalDistance() || 0);
