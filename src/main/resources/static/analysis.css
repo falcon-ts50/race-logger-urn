@@ -258,3 +258,13 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .lap-picker select {min-width:105px;background:var(--plot-bg);color:var(--ink);border:1px solid var(--rule);
     border-radius:5px;padding:5px 8px;cursor:pointer;}
 @media(max-width:600px){.lap-picker{order:2;}.lap-picker select{min-width:90px;}}
+
+#analysisHistoryTable .history-session-group th {
+    padding: 6px 12px 6px 20px;
+    background: var(--selected-bg);
+    border-top: 1px solid var(--rule);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .012em;
+}
