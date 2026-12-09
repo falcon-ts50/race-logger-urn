@@ -207,7 +207,10 @@ final class PrimaryAnalysisRows {
             double brake = Double.parseDouble(fields[3]);
             if (!Double.isFinite(speed) || !Double.isFinite(gas) || !Double.isFinite(brake))
                 throw new IOException("Non-finite main recording sample.");
-            double steer = format == RecordingCsvFormat.RALLY ? steeringCommand(fields[7]) : Double.NaN;
+            // The common physics steerAngle is a signed normalized steering input on EVO too.
+            // Keep the original value as an input command, NOT actual road-wheel degrees.
+            // Out-of-range and non-finite readings remain unavailable, never clamped to 0.
+            double steer = steeringCommand(fields[7]);
             return Double.isFinite(steer) ? new double[]{time, speed, gas, brake, segment, steer}
                     : new double[]{time, speed, gas, brake, segment};
         } catch (NumberFormatException e) {

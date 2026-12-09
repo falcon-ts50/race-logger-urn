@@ -61,3 +61,20 @@ The user supplied `recordings.zip` from EVO 0.9.1: four diagnostic 32-column rec
 
 The analysis implements an initial normalized-position lap detector and sparse position/G reader with a bounded index. The group is inferred by a short time gap on the same recorded track; it is **not** an authoritative session binding. End-of-capture statuses outside LIVE are still not written, so transitions need a future event journal. Do not equate any current "complete" flag with race-rule validation without testing lap-counter and pit-flag variants.
 
+
+## Steering display and historical group presentation (9 Dec 2026)
+
+- EVO `steering_raw` (the shared-physics `steerAngle` input) is recorded in existing
+  13-, 32- and future extended-column CSV files. Analysis now passes through finite
+  values in the normalized **[-1, 1]** range. The tyre widget shows steering **input %**
+  and rotates front-wheel illustrations proportionally (visual gain ±28° for ±100%).
+  **This is not a measured road-wheel steering angle in degrees.** Do not use the
+  illustration to derive actual steering geometry.
+- Missing/non-finite/out-of-range input remains unavailable (dash), not zero.
+  Rally steering handling and original CSV bytes remain unchanged.
+- Historical recording groups are inferred using nearby timestamps, simulator,
+  track and car. 13-column EVO files can be grouped with 32-/45-column EVO files
+  even though they have no positional graphics. The heading is now a neutral
+  “Recording group · N segments” rather than claiming an authoritative game session.
+  Separate CSV clocks, UUIDs and files remain independent. New menu-continuous
+  capture work is tracked independently in PR #36.
