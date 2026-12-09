@@ -82,7 +82,7 @@
                     <button id="distanceForward" type="button" data-ui-aria-label aria-label="Forward 5 metres">+5 <span data-ui>m</span></button>
                 </div>
                 <div class="overview-heading">
-                    <h4 data-ui>Stage overview</h4>
+                    <h4 id="trackOverviewTitle" data-ui>Stage overview</h4>
                     <span data-ui>Click or drag along the route</span>
                 </div>
                 <div class="plot-frame overview-frame">
@@ -158,7 +158,11 @@
             <section class="analysis-card slip-card" aria-labelledby="slipTitle">
                 <h3 id="slipTitle" data-ui>Body slip</h3>
                 <div id="slipReading" class="slip-reading"><i class="slip-key"></i><strong id="analysisSlip">—</strong><span>°</span></div>
-                <p class="analysis-note" data-ui>Angle between body and travel above 18 km/h. Hatching starts at 8°.</p>
+                <div id="evoGripReading" class="evo-grip" role="status" hidden>
+                    <strong id="evoGripState">—</strong>
+                    <span id="evoGripEvidence"></span>
+                </div>
+                <p id="slipHelp" class="analysis-note" data-ui>Angle between body and travel above 18 km/h. Hatching starts at 8°.</p>
             </section>
         </aside>
     </div>
