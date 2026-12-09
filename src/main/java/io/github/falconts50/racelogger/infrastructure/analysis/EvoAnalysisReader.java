@@ -20,7 +20,7 @@ final class EvoAnalysisReader {
     private static final double MAX_GRAPHICS_GAP = .25;
     private static final double MIN_DISPLAY_INTERVAL = .055;
     private static final double MAX_PLAUSIBLE_G = 8.0; // Plausibility threshold; never silently display corrupted peaks.
-    private static final int MAX_DISPLAY_POINTS = 16_384;
+    private static final int MAX_DISPLAY_POINTS = 32_768;
 
     record Result(List<TrackPoint> trajectory, List<InstrumentPoint> instruments, List<EvoLap> laps) {
         RallyAnalysisReader.TrajectoryWindow window(double start, double end,
@@ -32,7 +32,8 @@ final class EvoAnalysisReader {
 
     private EvoAnalysisReader() {}
 
-    static Result read(Path path, BooleanSupplier cancelled) throws IOException {
+    static Result read(Path path, double durationSeconds, BooleanSupplier cancelled) throws IOException {
+        double displayInterval = Math.max(MIN_DISPLAY_INTERVAL, durationSeconds / (MAX_DISPLAY_POINTS - 512));
         var route = new ArrayList<TrackPoint>();
         var readings = new ArrayList<InstrumentPoint>();
         var laps = new ArrayList<EvoLap>();
@@ -101,7 +102,7 @@ final class EvoAnalysisReader {
                         || move > 3 + Math.max(0, speed) / 3.6 * Math.max(gap, 0) * 4);
                 if (jump && !crossing) segment++;
                 if (!crossing && !jump) distance += move;
-                boolean send = crossing || jump || time - lastEmit >= MIN_DISPLAY_INTERVAL;
+                boolean send = crossing || jump || time - lastEmit >= displayInterval;
                 if (send && route.size() < MAX_DISPLAY_POINTS) {
                     Float longitudinal = validG(fields[28]);
                     Float lateral = validG(fields[26]);
