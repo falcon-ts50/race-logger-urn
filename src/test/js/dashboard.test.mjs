@@ -1210,6 +1210,36 @@ test('EVO wheel readings open without position or instruments and have no lock a
     assert.equal(historyRow(p, 'evo').children[4].textContent, 'EVO · скорость, педали и обороты колёс');
 });
 
+test('EVO distinguishes measured tyre values, ABS/TC intervention and unassessed pedal quality', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('evo-tyres')]);
+    await p.respond(p.take('/api/sessions/evo-tyres/analysis'), {
+        durationSeconds: .4, nativeWheelSpeeds: true, trajectory: [],
+        samples: [[0, 60, .8, 0, 0], [.1, 62, .8, 0, 0], [.2, 58, 0, .7, 0], [.4, 55, 0, .7, 0]],
+        instruments: [[0, 0, .4, -.1, null, [27, 27.1, 27.2, 27.3], [87, 88, 85, 86]],
+            [.4, 0, -.5, .2, null, [27, 27.1, 27.2, 27.3], [87, 88, 85, 86]]],
+        evoAids: [[0, 0, false, true, .12, .8, 0], [.1, 0, false, false, .08, .8, 0],
+            [.2, 0, true, false, .17, 0, .7], [.4, 0, false, false, .05, 0, .7]]
+    });
+    assert.equal(p.el('trackOverviewTitle').textContent, 'Circuit overview');
+    assert.equal(p.el('tyresTitle').textContent, 'Tyres');
+    assert.equal(p.el('temp-fl').textContent, '87.0');
+    assert.equal(p.el('pressure-fr').textContent, '27.1');
+    assert.equal(p.el('evoGripState').textContent, 'TC intervening');
+    assert.equal(p.el('evoGripReading')['data-severity'], 'aid');
+    timeAt(p, .2);
+    assert.equal(p.el('evoGripState').textContent, 'ABS intervening');
+    assert.equal(p.el('evoGripReading')['data-severity'], 'aid');
+    timeAt(p, .4);
+    assert.equal(p.el('evoGripState').textContent, 'ABS not intervening');
+    p.selectLanguage('ru');
+    assert.equal(p.el('trackOverviewTitle').textContent, 'Вся трасса');
+    assert.equal(p.el('slipTitle').textContent, 'Торможение и тяга');
+    assert.equal(p.el('evoGripState').textContent, 'ABS не вмешивается');
+    assert.equal(p.el('temp-rr').textContent, '86,0');
+});
+
 test('a new source, a failed detail or capture cannot inherit an old candidate', async () => {
     const p = page({honorAbort: false});
     await p.ready({recording: status('IDLE')});
