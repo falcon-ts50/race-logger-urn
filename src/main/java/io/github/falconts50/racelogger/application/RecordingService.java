@@ -236,7 +236,13 @@ public final class RecordingService {
                                 run.reads.add(now - readStart);
                                 // The graphics page can transition to a menu during the physics read.
                                 // Discard any such frame; next poll will enter SUSPENDED.
-                                if (source.sessionState() == TelemetrySource.SessionState.SUSPENDED) continue;
+                                var afterRead = source.sessionState();
+                                if (afterRead == TelemetrySource.SessionState.SUSPENDED) continue;
+                                if (afterRead == TelemetrySource.SessionState.INACTIVE) {
+                                    message = "Simulator session is no longer live";
+                                    outcome = Completion.SESSION_ENDED;
+                                    break;
+                                }
                                 if (run.accept(frame, now)) {
                                     writer.offer(run.sampleTime(now), frame);
                                     if (sessionState == TelemetrySource.SessionState.UNKNOWN && run.sessionEnded(frame, now)) {
