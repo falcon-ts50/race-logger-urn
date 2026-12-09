@@ -20,7 +20,7 @@ class EvoPagesTest {
     @Test
     void readsSignedPhysicsChannelsOnlyWhileGraphicsReportsLiveDriving() {
         try (var arena = Arena.ofConfined()) {
-            var physics = arena.allocate(120, 4);
+            var physics = arena.allocate(EvoPages.PHYSICS_SIZE, 4);
             physics.set(INT, 0, -2);
             physics.set(FLOAT, 4, .25f);
             physics.set(FLOAT, 8, .5f);
@@ -58,6 +58,12 @@ class EvoPagesTest {
             physics.set(FLOAT, 44, -0.75f);
             physics.set(FLOAT, 48, 0.1f);
             physics.set(FLOAT, 52, 1.2f);
+            physics.set(FLOAT, 88, 27.1f);
+            physics.set(FLOAT, 92, 26.9f);
+            physics.set(FLOAT, 152, 86.5f);
+            physics.set(FLOAT, 156, 87.5f);
+            physics.set(FLOAT, 640, .12f);
+            physics.set(FLOAT, 648, .25f);
             graphics.set(INT, 0, 50);
             graphics.set(INT, 4, 2);
             graphics.set(INT, 2384, 7);
@@ -68,6 +74,7 @@ class EvoPagesTest {
             graphics.set(INT, 1388, 1);
             graphics.set(ValueLayout.JAVA_BYTE, 3119, (byte) 1);
             graphics.set(ValueLayout.JAVA_BYTE, 3120, (byte) 1);
+            graphics.set(ValueLayout.JAVA_BYTE, 45, (byte) 1);
             graphics.set(ValueLayout.JAVA_BYTE, 46, (byte) 1);
             graphics.set(ValueLayout.JAVA_BYTE, 1874, (byte) 5);
             graphics.set(ValueLayout.JAVA_BYTE, 3121, (byte) 1);
@@ -87,6 +94,12 @@ class EvoPagesTest {
             assertThat(info.accGz()).isEqualTo(1.2f);
             assertThat(info.candidateCarX()).isEqualTo(150f);
             assertThat(info.candidateCarZ()).isEqualTo(-60f);
+            var tyres = EvoPages.read(physics, graphics).evoTyres();
+            assertThat(tyres.pressurePsi().frontLeft()).isEqualTo(27.1f);
+            assertThat(tyres.pressurePsi().frontRight()).isEqualTo(26.9f);
+            assertThat(tyres.coreTempC().frontLeft()).isEqualTo(86.5f);
+            assertThat(tyres.slipRatio().rearLeft()).isEqualTo(.25f);
+            assertThat(tyres.tcActive()).isTrue();
         }
     }
 
