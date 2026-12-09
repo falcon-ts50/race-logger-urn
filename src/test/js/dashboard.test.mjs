@@ -1240,6 +1240,26 @@ test('EVO distinguishes measured tyre values, ABS/TC intervention and unassessed
     assert.equal(p.el('temp-rr').textContent, '86,0');
 });
 
+test('EVO lap distance stays usable when a later pit teleport resets the source odometer', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('evo-partial')]);
+    const route = [[0, 0, 0, -.2, 0, .1, null, null, null, 0, null, null, 100],
+        [.5, 20, 0, -.2, 0, .1, null, null, null, 0, null, null, 120],
+        [.8, 20, 5, 0, 1, 0, null, null, null, 1, null, null, 0],
+        [1, 30, 5, .2, 1, 0, null, null, null, 1, null, null, 10]];
+    await p.respond(p.take('/api/sessions/evo-partial/analysis'), {
+        durationSeconds: 1, nativeWheelSpeeds: true, trajectory: route,
+        samples: [[0, 40, 0, 0, 0], [1, 40, 0, 0, 0]],
+        instruments: [], evoAids: [], evoProgress: [[0, .2], [.5, .3], [.8, .4], [1, .5]],
+        laps: [{number: 1, startSeconds: 0, endSeconds: 1, complete: false, valid: false}]
+    });
+    assert.equal(p.el('analysisDistance').max, '30');
+    assert.match(p.el('distanceValue').textContent, /30/);
+    assert.equal(p.el('distanceForward').disabled, false);
+    assert.equal(p.el('trackOverviewTitle').textContent, 'Circuit overview');
+});
+
 test('a new source, a failed detail or capture cannot inherit an old candidate', async () => {
     const p = page({honorAbort: false});
     await p.ready({recording: status('IDLE')});
