@@ -82,6 +82,43 @@ class EvoRecordingAnalysisTest {
     }
 
     @Test
+    void extendedEvoReadsTyrePressureCoreTemperatureAndDiscreteDriverAidStates() throws Exception {
+        var store = new CsvRecordingStore(directory.toString());
+        var id = UUID.randomUUID();
+        var wheel = new TelemetryFrame.WheelValues(27f, 27.3f, 26.9f, 27.2f);
+        var core = new TelemetryFrame.WheelValues(87f, 88f, 86f, 89f);
+        var slip = new TelemetryFrame.WheelValues(.04f, .08f, .12f, .15f);
+        try (var writer = store.create(id, Instant.now(), SessionMetadata.fromSimulator("Imola", ""),
+                RecordingCsvFormat.EVO_EXTENDED)) {
+            for (int i = 0; i < 3; i++) {
+                var diag = new TelemetryFrame.EvoDiagnostics(i + 10, 2, 1, i * 100, 80000,
+                        .25f + i * .01f, .2f + i * .01f, 1, false, false,
+                        i < 2, 5, true, -.4f, 0, -.8f,
+                        150 + 3 * i, 0, 100 + 2 * i);
+                var tyres = new TelemetryFrame.EvoTyreData(wheel, core, slip, i == 2);
+                RecordingCsvFormat.EVO_EXTENDED.write(writer, 100_000_000L * i,
+                        new TelemetryFrame(i + 1, .7f, .6f, 30f, 3, 5000, .1f, 100,
+                                new TelemetryFrame.WheelSpeeds(10, 11, 12, 13), diag, tyres));
+            }
+        }
+        var rows = Files.readAllLines(store.path(id));
+        assertThat(rows).hasSize(4);
+        assertThat(rows.getFirst()).isEqualTo(RecordingCsvFormat.EVO_EXTENDED.header());
+        assertThat(rows.get(1).split(",", -1)).hasSize(45);
+        var reader = new RallyAnalysisReader();
+        var data = reader.overview(store.path(id), null, () -> false);
+        assertThat(data.instruments()).hasSize(3);
+        assertThat(data.instruments().getFirst().pressureRaw()).containsExactly(27f, 27.3f, 26.9f, 27.2f);
+        assertThat(data.instruments().getFirst().temperatureRaw()).containsExactly(87f, 88f, 86f, 89f);
+        assertThat(data.evoAids()).hasSize(3);
+        assertThat(data.evoAids().getFirst().absActive()).isTrue();
+        assertThat(data.evoAids().getFirst().tcActive()).isFalse();
+        assertThat(data.evoAids().getLast().tcActive()).isTrue();
+        assertThat(data.evoAids().getFirst().maxRawSlipRatio()).isEqualTo(.15f);
+        assertThat(reader.detail(store.path(id), null, .1, () -> false).wheels()).hasSize(3);
+    }
+
+    @Test
     void reconstructsFullEvoLapsAndNeverDrawsAcrossTeleport() throws Exception {
         var store = new CsvRecordingStore(directory.toString());
         var id = UUID.randomUUID();
