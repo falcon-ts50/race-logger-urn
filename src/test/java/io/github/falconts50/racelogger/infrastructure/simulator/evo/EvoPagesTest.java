@@ -91,6 +91,27 @@ class EvoPagesTest {
     }
 
     @Test
+    void readsCarFromGraphicsAndTrackFromStaticWithoutTakingMalformedLabels() {
+        try (var arena = Arena.ofConfined()) {
+            var staticPage = arena.allocate(EvoPages.STATIC_SIZE);
+            var graphics = arena.allocate(EvoPages.GRAPHICS_SIZE);
+            var track = "Imola".getBytes(StandardCharsets.UTF_8);
+            var car = "Porsche 911 Rennsport".getBytes(StandardCharsets.UTF_8);
+            MemorySegment.copy(track, 0, staticPage, ValueLayout.JAVA_BYTE, 136, track.length);
+            MemorySegment.copy(car, 0, graphics, ValueLayout.JAVA_BYTE, 3086, car.length);
+            graphics.set(INT, 4, 2);
+            assertThat(EvoPages.metadata(staticPage, graphics))
+                    .isEqualTo(SessionMetadata.fromSimulator("Imola", "Porsche 911 Rennsport"));
+            graphics.set(INT, 4, 3); // Never attribute stale graphics labels outside LIVE.
+            assertThat(EvoPages.metadata(staticPage, graphics))
+                    .isEqualTo(SessionMetadata.fromSimulator("Imola", ""));
+            graphics.set(INT, 4, 2);
+            graphics.set(ValueLayout.JAVA_BYTE, 3086, (byte)0xff);
+            assertThat(EvoPages.metadata(staticPage, graphics).car()).isEmpty();
+        }
+    }
+
+    @Test
     void acceptsTerminatedUtf8TrackAndRejectsIncompleteAndMalformedLabels() {
         byte[] bytes = new byte[169];
         byte[] track = "Nürburgring".getBytes(StandardCharsets.UTF_8);
