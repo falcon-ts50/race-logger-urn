@@ -18,6 +18,8 @@ race-logger-urn records Assetto Corsa Rally and Assetto Corsa EVO telemetry on W
 
 You can switch back to the game or minimize the browser. Closing the last race-logger-urn tab finishes the recording and exits the app after a short delay.
 
+The small version label in the upper-right header is read from the packaged Maven build metadata (`pom.xml`); it updates automatically when the project version changes. Developer runs without build metadata display `dev`.
+
 The dashboard uses your browser's preferred language where available. Use the language selector in the header to switch between English and Русский. **Auto** follows your system colour scheme. Select **Light** or **Dark** to override it. The browser remembers both settings. To stop the server from the page, choose **Exit application** and wait for the confirmation that you can close the tab.
 
 Leave Race Logger open when switching games. The dashboard identifies the game during capture. **EVO support is experimental** and includes speed, pedals and four wheel angular speeds. [EVO setup and first driving test](docs/EVO.md)
