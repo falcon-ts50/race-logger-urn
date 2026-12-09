@@ -1203,7 +1203,10 @@ test('EVO wheel readings open without position or instruments and have no lock a
     assert.equal(p.el('mapNavigation').hidden, true);
     assert.equal(historyRow(p, 'evo').children[4].textContent, 'EVO · speed, pedals & wheel RPM');
     p.selectLanguage('ru');
-    assert.match(p.el('tyreHelp').textContent, /калибровка/);
+    assert.match(p.el('tyreHelp').textContent, /нет давления и температуры/);
+    assert.equal(p.el('trackOverviewTitle').textContent, 'Вся трасса');
+    assert.equal(p.el('slipTitle').textContent, 'Торможение и тяга');
+    assert.equal(p.el('evoGripState').textContent, 'Торможение · нет оценки');
     assert.equal(historyRow(p, 'evo').children[4].textContent, 'EVO · скорость, педали и обороты колёс');
 });
 
