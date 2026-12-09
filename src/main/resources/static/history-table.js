@@ -19,6 +19,8 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
 
     function dataLabel(row) {
         if (row.analysisAvailable === false) return 'Analysis unavailable';
+        if (row.nativeWheelSpeeds && row.hasTrajectory === true)
+            return 'EVO · trajectory, G, pedals & wheel RPM';
         if (row.nativeWheelSpeeds) return 'EVO · speed, pedals & wheel RPM';
         if (row.hasTrajectory === true) return 'Rally · with trajectory';
         if (row.hasTrajectory === false) return 'Rally · speed & pedals';
@@ -50,7 +52,9 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
         pending = loading;
         for (const key of touched) mark(key);
         const view = views.get(active);
-        title.textContent = view?.entry.track || view?.entry.fileName || uiText('Session analysis');
+        const stage = view?.entry.track || view?.entry.fileName;
+        const car = view?.entry.car || (view?.entry.nativeWheelSpeeds ? (uiLocale().startsWith('ru') ? 'Машина не определена' : 'Car unknown') : '');
+        title.textContent = [stage, car].filter(Boolean).join(' · ') || uiText('Session analysis');
         caption.textContent = view?.metadata ?? '';
         caption.hidden = !caption.textContent;
     }
