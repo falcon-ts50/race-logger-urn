@@ -374,7 +374,7 @@ class AutoRecordingServiceTest {
             var evoRows = Files.readAllLines(store.path(evoId));
             assertThat(rallyRows.getFirst()).isEqualTo(RecordingCsvFormat.RALLY.header());
             assertThat(rallyRows.get(1).split(",")).hasSize(9);
-            assertThat(evoRows.getFirst()).isEqualTo(RecordingCsvFormat.EVO_DIAGNOSTIC.header());
+            assertThat(evoRows.getFirst()).isEqualTo(RecordingCsvFormat.EVO_EXTENDED.header());
             assertThat(evoRows.get(1)).contains(",1.0,-2.0,3.0,4.0,");
             verify(probes).open(rallyId);
             verify(probes, never()).open(evoId);
