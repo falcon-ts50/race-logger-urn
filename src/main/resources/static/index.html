@@ -44,6 +44,10 @@
     <div class="analysis-plots">
         <section class="analysis-card path-card" aria-labelledby="trajectoryTitle">
             <div class="card-heading map-heading"><h3 id="trajectoryTitle" data-ui>Trajectory</h3>
+                <label id="evoLapControls" class="lap-picker" for="analysisLap" hidden>
+                    <span id="evoLapLabel" data-ui>Lap</span>
+                    <select id="analysisLap" aria-labelledby="evoLapLabel"></select>
+                </label>
                 <div id="mapWidthControls" class="map-width" hidden>
                     <span id="mapWidthLabel" data-ui>Window width</span>
                     <div role="group" aria-labelledby="mapWidthLabel">
