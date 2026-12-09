@@ -627,7 +627,7 @@ test('historical EVO segments use neutral group title and translated inference h
     assert.match(groups()[0].title, /game session ID was not recorded/);
     p.selectLanguage('ru');
     assert.equal(groups().length, 1);
-    assert.equal(groups()[0].children[0].textContent, 'Группа записей · 2 фрагментов');
+    assert.equal(groups()[0].children[0].textContent, 'Группа записей · 2 фрагмента');
     assert.match(groups()[0].title, /Идентификатор игровой сессии не записан/);
 });
 
