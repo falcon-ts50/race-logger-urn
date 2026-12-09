@@ -50,7 +50,7 @@ public final class RallyAnalysisReader {
         checkCancelled(cancelled);
         try (var csv = new RecordingCsv(primary)) {
             String header = csv.readLine();
-            if (RecordingCsvFormat.EVO_DIAGNOSTIC.header().equals(header)) return new HistoryChannels(true, true);
+            if (RecordingCsvFormat.EVO_DIAGNOSTIC.header().equals(header) || RecordingCsvFormat.EVO_EXTENDED.header().equals(header)) return new HistoryChannels(true, true);
             if (RecordingCsvFormat.EVO.header().equals(header)) return new HistoryChannels(false, true);
             if (RecordingCsvFormat.RALLY.header().equals(header))
                 return new HistoryChannels(RallyTrajectoryReader.hasTrajectory(probe, cancelled), false);
@@ -69,7 +69,7 @@ public final class RallyAnalysisReader {
         double duration = primary.duration();
         var samples = primary.overview();
         boolean evo = primary.format() != RecordingCsvFormat.RALLY;
-        if (primary.format() == RecordingCsvFormat.EVO_DIAGNOSTIC) {
+        if (primary.format() == RecordingCsvFormat.EVO_DIAGNOSTIC || primary.format() == RecordingCsvFormat.EVO_EXTENDED) {
             var diagnostic = evoIndex(primaryStamp, duration, cancelled);
             return new AnalysisData(duration, samples, diagnostic.trajectory(),
                     diagnostic.trajectory().isEmpty() ? "No usable EVO positions in this segment." : null,
