@@ -11,6 +11,7 @@
     let labelsLoaded = false, labelsPending = false, labelsRevision = 0, labelsController;
     const dirtyLabelFields = new Set();
     let folderPending = false;
+    let versionLoaded = false, versionPending = false;
     const analysis = createRecordingAnalysis(request, recordingUrl, downloadSessionDiagnostics);
 
     function currentRefresh(revision) {
@@ -62,6 +63,24 @@
 
     async function request(path, method = 'GET', signal, body) {
         return (await response(path, method, signal, body)).json();
+    }
+
+    async function loadVersion() {
+        if (!pageAvailable || versionLoaded || versionPending) return;
+        versionPending = true;
+        try {
+            const result = await request('/api/version');
+            if (!pageAvailable) return;
+            const value = result?.version;
+            if (typeof value !== 'string' || !/^[0-9A-Za-z][0-9A-Za-z.+-]{0,40}$/.test(value)) return;
+            el('appVersion').textContent = value === 'dev' ? 'dev' : 'v' + value;
+            el('appVersion').hidden = false;
+            versionLoaded = true;
+        } catch {
+            // Version is informative, not required for recording or analysis.
+        } finally {
+            versionPending = false;
+        }
     }
 
     function applyApplication(value) {
@@ -488,6 +507,7 @@
     window.addEventListener('pageshow', () => {
         pageAvailable = true;
         connectPresence();
+        loadVersion();
         loadApplication();
         if (el('recordingNames').open) loadLabels();
         scheduleRefresh(0);
@@ -496,6 +516,7 @@
     });
     buttons();
     connectPresence();
+    loadVersion();
     loadApplication();
     refresh();
 })();
