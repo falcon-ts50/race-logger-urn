@@ -317,7 +317,7 @@ class RecordingServiceTest {
             var lines = Files.readAllLines(store.path(id));
             assertThat(lines).hasSize((int) service.status().samples() + 1);
             // The recording clock includes the menu gap. It is not stitched into car movement.
-            assertThat(lines.getLast()).startsWith("elapsed_ns").isFalse();
+            assertThat(lines.getLast()).doesNotStartWith("elapsed_ns");
             var timestamps = lines.stream().skip(1).map(l -> Long.parseLong(l.split(",", 2)[0])).toList();
             long widest = 0;
             for (int i = 1; i < timestamps.size(); i++)
