@@ -207,7 +207,8 @@ final class PrimaryAnalysisRows {
             double brake = Double.parseDouble(fields[3]);
             if (!Double.isFinite(speed) || !Double.isFinite(gas) || !Double.isFinite(brake))
                 throw new IOException("Non-finite main recording sample.");
-            double steer = format == RecordingCsvFormat.RALLY ? steeringCommand(fields[7]) : Double.NaN;
+            // Normalized steering input is available in both Rally and EVO recordings.
+            double steer = steeringCommand(fields[7]);
             return Double.isFinite(steer) ? new double[]{time, speed, gas, brake, segment, steer}
                     : new double[]{time, speed, gas, brake, segment};
         } catch (NumberFormatException e) {
