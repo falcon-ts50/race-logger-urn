@@ -19,6 +19,14 @@ import java.util.function.BooleanSupplier;
  */
 final class EvoAnalysisReader {
     private static final double MAX_GRAPHICS_GAP = .25;
+    private static final double LAP_CONFIRMATION_WINDOW = .75;
+    /**
+     * EVO updates normalized position near the finish line before it updates the completed-lap
+     * counter and lap timer (about 100-170 ms later on observed Spa-Francorchamps captures).
+     * Retain the actual spatial crossing time, but only publish a lap after game confirmation.
+     */
+    private record PendingCrossing(double lapStart, double crossingTime, int completedBefore,
+                                   boolean startedOnLine, boolean valid, boolean inPit) { }
     private static final double MIN_DISPLAY_INTERVAL = .055;
     private static final double MAX_PLAUSIBLE_G = 8.0; // Plausibility threshold; never silently display corrupted peaks.
     private static final int MAX_DISPLAY_POINTS = 32_768;
@@ -50,9 +58,11 @@ final class EvoAnalysisReader {
             long rows = 0;
             int lastGraphicsPacket = Integer.MIN_VALUE, segment = 0, lapNo = 1;
             double firstTime = Double.NaN, lapStart = 0, lastTime = Double.NaN;
-            double previousX = 0, previousZ = 0, previousPos = Double.NaN, previousLapTime = Double.NaN;
+            double previousX = 0, previousZ = 0, previousPos = Double.NaN;
             double originX = Double.NaN, originZ = Double.NaN, distance = 0, lastEmit = Double.NEGATIVE_INFINITY;
             boolean startedOnLine = false, lapValid = true, lapPit = false;
+            int previousCompletedLaps = -1;
+            PendingCrossing pending = null;
             Boolean previousAbs = null, previousTc = null;
             while ((line = csv.readLine()) != null) {
                 if ((++rows & 255) == 0) RallyAnalysisReader.checkCancelled(cancelled);
@@ -86,29 +96,58 @@ final class EvoAnalysisReader {
                 }
                 boolean inPit = "1".equals(fields[21]) || "1".equals(fields[22]);
                 boolean valid = "1".equals(fields[25]);
+                int completedLaps = parsePositiveInt(fields[15]);
+                int lastLapMs = parsePositiveInt(fields[17]);
                 double gap = Double.isNaN(lastTime) ? 0 : time - lastTime;
-                boolean crossing = Double.isFinite(previousPos) && previousPos > .9 && pos < .1
-                        && gap > 0 && gap <= MAX_GRAPHICS_GAP
-                        && (currentLapMs < 3500 || currentLapMs < previousLapTime);
-                if (crossing) {
-                    int lastLapMs = parsePositiveInt(fields[17]);
-                    // First fragment before the first observed line crossing is an out-lap.
-                    boolean complete = startedOnLine && lastLapMs > 0 && !lapPit && gap < .25;
-                    laps.add(new EvoLap(lapNo++, lapStart, time, complete ? lastLapMs : null,
-                            complete, complete && lapValid, lapPit));
-                    startedOnLine = true;
-                    lapStart = time;
-                    lapValid = true;
-                    lapPit = false;
-                    segment++;
-                    distance = 0;
-                }
-                lapValid &= valid;
-                lapPit |= inPit;
                 double move = Double.isNaN(lastTime) ? 0 : Math.hypot(x - previousX, z - previousZ);
                 boolean jump = Double.isFinite(lastTime) && (gap <= 0 || gap > MAX_GRAPHICS_GAP
                         || move > 3 + Math.max(0, speed) / 3.6 * Math.max(gap, 0) * 4);
-                if (jump && !crossing) segment++;
+
+                if (pending != null) {
+                    double confirmationDelay = time - pending.crossingTime();
+                    boolean confirmed = confirmationDelay >= 0
+                            && confirmationDelay <= LAP_CONFIRMATION_WINDOW
+                            && completedLaps > pending.completedBefore()
+                            && lastLapMs > 0 && currentLapMs >= 0 && currentLapMs < 3500;
+                    if (confirmed) {
+                        // The stored spatial crossing, not this later counter update, defines the lap boundary.
+                        boolean complete = pending.startedOnLine() && !pending.inPit() && !jump;
+                        laps.add(new EvoLap(lapNo++, pending.lapStart(), pending.crossingTime(),
+                                complete ? lastLapMs : null, complete, complete && pending.valid(),
+                                pending.inPit()));
+                        startedOnLine = true;
+                        lapStart = pending.crossingTime();
+                        // While EVO's lap counter was delayed, validity still referred to the old lap.
+                        // Start evaluating the new lap only with the confirmed counter value.
+                        lapValid = valid;
+                        lapPit = inPit;
+                        pending = null;
+                    } else if (confirmationDelay > LAP_CONFIRMATION_WINDOW || jump) {
+                        // An unconfirmed position reset is a discontinuity, not a counted lap.
+                        lapValid &= pending.valid();
+                        lapPit |= pending.inPit();
+                        pending = null;
+                    }
+                }
+                // Coordinates move continuously across start/finish while the game timer may still
+                // show the *previous* lap. Reject jumps caused by teleporting to the pit box.
+                boolean crossing = pending == null
+                        && Double.isFinite(previousPos) && previousPos > .9 && pos < .1
+                        && gap > 0 && gap <= MAX_GRAPHICS_GAP && !jump;
+                if (crossing) {
+                    pending = new PendingCrossing(lapStart, time,
+                            previousCompletedLaps >= 0 ? previousCompletedLaps : completedLaps,
+                            startedOnLine, lapValid, lapPit);
+                    // Segment already changes at the real spatial boundary, before counter confirmation.
+                    segment++;
+                    distance = 0;
+                    lapValid = true;
+                    lapPit = false;
+                } else if (pending == null) {
+                    lapValid &= valid;
+                    lapPit |= inPit;
+                }
+                if (jump) segment++;
                 if (!crossing && !jump) distance += move;
                 boolean absActive = "1".equals(fields[23]);
                 Boolean tcActive = !extended ? null : "1".equals(fields[44]) ? Boolean.TRUE
@@ -141,7 +180,7 @@ final class EvoAnalysisReader {
                 previousX = x;
                 previousZ = z;
                 previousPos = pos;
-                previousLapTime = currentLapMs;
+                previousCompletedLaps = completedLaps;
                 lastTime = time;
             }
             if (!Double.isNaN(lastTime)) {
