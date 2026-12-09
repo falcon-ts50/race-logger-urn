@@ -19,7 +19,9 @@
 <header>
     <div><h1 class="brand-wordmark"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">race-logger-<span class="brand-signature">urn</span></span></h1>
         <p id="simulatorCaption" class="muted" data-ui>Local telemetry</p></div>
-    <div class="header-actions">
+    <div class="header-meta">
+        <small id="appVersion" class="app-version" hidden></small>
+        <div class="header-actions">
         <label class="language-picker" for="interfaceLanguage"><span data-ui>Language</span>
             <select id="interfaceLanguage"><option lang="en" value="en">English</option><option lang="ru" value="ru">Русский</option></select></label>
         <fieldset class="theme-switch" id="themeSwitch">
@@ -30,6 +32,7 @@
         </fieldset>
         <strong id="state" data-ui>Connecting...</strong>
         <button id="exit" disabled data-ui>Exit application</button>
+        </div>
     </div>
 </header>
 <p id="applicationMessage" class="muted" data-ui>Connecting to the application.</p><p id="presenceMessage" role="status"></p>
