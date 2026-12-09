@@ -22,7 +22,8 @@ final class EvoAnalysisReader {
     private static final double MAX_PLAUSIBLE_G = 8.0; // Plausibility threshold; never silently display corrupted peaks.
     private static final int MAX_DISPLAY_POINTS = 32_768;
 
-    record Result(List<TrackPoint> trajectory, List<InstrumentPoint> instruments, List<EvoLap> laps) {
+    record Result(List<TrackPoint> trajectory, List<InstrumentPoint> instruments, List<EvoLap> laps,
+                  List<double[]> progress) {
         RallyAnalysisReader.TrajectoryWindow window(double start, double end,
                 List<AnalysisData.WheelPoint> wheels) {
             var points = trajectory.stream().filter(p -> p.seconds() >= start - .05 && p.seconds() <= end + .05).toList();
@@ -37,6 +38,7 @@ final class EvoAnalysisReader {
         var route = new ArrayList<TrackPoint>();
         var readings = new ArrayList<InstrumentPoint>();
         var laps = new ArrayList<EvoLap>();
+        var progress = new ArrayList<double[]>();
         try (var csv = new RecordingCsv(path)) {
             if (!RecordingCsvFormat.EVO_DIAGNOSTIC.header().equals(csv.readLine()))
                 throw new IOException("Not an EVO diagnostic recording.");
@@ -112,7 +114,8 @@ final class EvoAnalysisReader {
                     Float forwardZ = !jump && move > .1 && speed > 8 ? (float) ((z - previousZ) / move) : null;
                     route.add(new TrackPoint(time, x - originX, z - originZ, longitudinal, segment,
                             feltRight, forwardX, forwardZ, null, segment,
-                            null, null, distance, (float) pos));
+                            null, null, distance));
+                    progress.add(new double[]{time, pos});
                     readings.add(new InstrumentPoint(time, segment, longitudinal, feltRight,
                             null, null, null));
                     lastEmit = time;
@@ -130,7 +133,8 @@ final class EvoAnalysisReader {
         RallyAnalysisReader.checkCancelled(cancelled);
         // A stationary trace contains valid position samples but is not a useful trajectory.
         if (route.size() < 2 || route.getLast().distanceMetres() < 2 && laps.size() == 1) route.clear();
-        return new Result(List.copyOf(route), List.copyOf(readings), List.copyOf(laps));
+        return new Result(List.copyOf(route), List.copyOf(readings), List.copyOf(laps),
+                List.copyOf(progress));
     }
 
     private static int parsePositiveInt(String text) {
