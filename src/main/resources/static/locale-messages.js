@@ -125,6 +125,7 @@ const uiRussian = Object.assign(Object.create(null), {
     "Steady": "Равномерно",
     "Acceleration": "Разгон",
     "EVO · speed, pedals & wheel RPM": "EVO · скорость, педали и обороты колёс",
+    "Recordings are grouped by time, track and car. The game session ID was not recorded.": "Записи сгруппированы по времени, трассе и автомобилю. Идентификатор игровой сессии не записан.",
     "Rally · speed & pedals": "Rally · скорость и педали",
     "Speed": "Скорость",
     "km/h": "км/ч",
