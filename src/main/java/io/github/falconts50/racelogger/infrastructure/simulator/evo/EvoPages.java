@@ -19,7 +19,7 @@ import java.util.Arrays;
  * dSyncro/acevo-shared-memory (wrapper.hpp) define the field order used here.
  */
 final class EvoPages {
-    static final int PHYSICS_SIZE = 120;
+    static final int PHYSICS_SIZE = 800; // AC EVO v0.6 full physics page
     static final int GRAPHICS_SIZE = 3944; // AC Evo v0.6 SPageFileGraphicEvo
     private static final int CAR_MODEL_OFFSET = 3086; // graphics.char[33] immediately before pit flags
     private static final int CAR_MODEL_BYTES = 33;
@@ -53,10 +53,19 @@ final class EvoPages {
                 graphics.get(ValueLayout.JAVA_BYTE, 3121) != 0,
                 physics.get(FLOAT, 44), physics.get(FLOAT, 48), physics.get(FLOAT, 52),
                 graphics.get(FLOAT, 3124), graphics.get(FLOAT, 3128), graphics.get(FLOAT, 3132));
+        // Full physics page exposes tyre pressure and core temperature; surface bands live in graphics.
+        var tyreData = new TelemetryFrame.EvoTyreData(
+                wheelValues(physics, 88), wheelValues(physics, 152),
+                wheelValues(physics, 640), graphics.get(ValueLayout.JAVA_BYTE, 45) != 0);
         var frame = new TelemetryFrame(basic.packetId(), basic.gas(), basic.brake(), basic.fuel(),
-                basic.gearRaw(), basic.rpm(), basic.steeringRaw(), basic.speedKmh(), wheels, extra);
+                basic.gearRaw(), basic.rpm(), basic.steeringRaw(), basic.speedKmh(), wheels, extra, tyreData);
         VarHandle.fullFence();
         return PhysicsPrefix.packetId(physics) == id && live(graphics) ? frame : null;
+    }
+
+    private static TelemetryFrame.WheelValues wheelValues(MemorySegment physics, long offset) {
+        return new TelemetryFrame.WheelValues(physics.get(FLOAT, offset), physics.get(FLOAT, offset + 4),
+                physics.get(FLOAT, offset + 8), physics.get(FLOAT, offset + 12));
     }
 
     static SessionMetadata metadata(MemorySegment page) {
