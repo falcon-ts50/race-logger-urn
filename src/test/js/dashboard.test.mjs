@@ -151,6 +151,7 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
             return respond(take('/api/analysis/history'), {recordings, warnings}, code);
         },
         async ready({app = application(), recording = status(), ids = [], recordings = ids.map(id => descriptor(id))} = {}) {
+            await respond(take('/api/version'), {version: '0.1.2'});
             await respond(take('/api/application'), app);
             await respond(take('/api/status'), recording);
             if (['STARTING', 'RECORDING', 'STOPPING'].includes(recording.recording.state)) {
@@ -166,6 +167,17 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
             if (list) {list.taken = true; await respond(list, {recordings: [], warnings: []});}
         }};
 }
+
+test('upper-right version badge reflects the packaged app version and does not poll repeatedly', async () => {
+    assert.match(html, /id="appVersion" class="app-version" hidden/);
+    const p = page();
+    await p.ready();
+    assert.equal(p.el('appVersion').textContent, 'v0.1.2');
+    assert.equal(p.el('appVersion').hidden, false);
+    assert.equal(p.requests.filter(request => request.url === '/api/version').length, 1);
+    p.event('pageshow');
+    assert.equal(p.requests.filter(request => request.url === '/api/version').length, 1);
+});
 
 test('normal UI hides and refuses manual controls until the server explicitly enables debug mode', async () => {
     assert.match(html, /id="debugControls"[^>]*hidden/);
