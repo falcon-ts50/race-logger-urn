@@ -70,7 +70,10 @@
 body { max-width: 980px; margin: clamp(16px, 2vw, 32px) auto; padding: 0 20px; }
 header, .header-actions { display: flex; align-items: center; flex-wrap: wrap; }
 header { justify-content: space-between; gap: 12px 20px; }
-.header-actions { gap: 8px 14px; min-width: 0; }
+.header-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; }
+.header-actions { gap: 8px 14px; min-width: 0; justify-content: flex-end; }
+.app-version { color: var(--muted); font-size: 11px; line-height: 1.15; font-weight: 500;
+    letter-spacing: .02em; font-variant-numeric: tabular-nums; }
 header h1 { margin: 0; }
 .brand-wordmark {
     display: inline-flex; align-items: center; gap: .27em;
