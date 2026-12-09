@@ -3,6 +3,7 @@ package io.github.falconts50.racelogger.infrastructure.analysis;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.InstrumentPoint;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.TrackPoint;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.EvoLap;
+import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.EvoAid;
 import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
 
 import java.io.IOException;
@@ -23,7 +24,7 @@ final class EvoAnalysisReader {
     private static final int MAX_DISPLAY_POINTS = 32_768;
 
     record Result(List<TrackPoint> trajectory, List<InstrumentPoint> instruments, List<EvoLap> laps,
-                  List<double[]> progress) {
+                  List<double[]> progress, List<EvoAid> aids) {
         RallyAnalysisReader.TrajectoryWindow window(double start, double end,
                 List<AnalysisData.WheelPoint> wheels) {
             var points = trajectory.stream().filter(p -> p.seconds() >= start - .05 && p.seconds() <= end + .05).toList();
@@ -39,8 +40,11 @@ final class EvoAnalysisReader {
         var readings = new ArrayList<InstrumentPoint>();
         var laps = new ArrayList<EvoLap>();
         var progress = new ArrayList<double[]>();
+        var aids = new ArrayList<EvoAid>();
         try (var csv = new RecordingCsv(path)) {
-            if (!RecordingCsvFormat.EVO_DIAGNOSTIC.header().equals(csv.readLine()))
+            String header = csv.readLine();
+            boolean extended = RecordingCsvFormat.EVO_EXTENDED.header().equals(header);
+            if (!extended && !RecordingCsvFormat.EVO_DIAGNOSTIC.header().equals(header))
                 throw new IOException("Not an EVO diagnostic recording.");
             String line;
             long rows = 0;
@@ -49,10 +53,12 @@ final class EvoAnalysisReader {
             double previousX = 0, previousZ = 0, previousPos = Double.NaN, previousLapTime = Double.NaN;
             double originX = Double.NaN, originZ = Double.NaN, distance = 0, lastEmit = Double.NEGATIVE_INFINITY;
             boolean startedOnLine = false, lapValid = true, lapPit = false;
+            Boolean previousAbs = null, previousTc = null;
             while ((line = csv.readLine()) != null) {
                 if ((++rows & 255) == 0) RallyAnalysisReader.checkCancelled(cancelled);
                 var fields = line.split(",", -1);
-                if (fields.length != 32) throw new IOException("Malformed EVO diagnostic sample.");
+                if (fields.length != (extended ? 45 : 32))
+                    throw new IOException("Malformed EVO diagnostic sample.");
                 if (fields[13].isEmpty()) continue;
                 int packet;
                 double time, x, z, pos, speed, currentLapMs;
@@ -104,7 +110,11 @@ final class EvoAnalysisReader {
                         || move > 3 + Math.max(0, speed) / 3.6 * Math.max(gap, 0) * 4);
                 if (jump && !crossing) segment++;
                 if (!crossing && !jump) distance += move;
-                boolean send = crossing || jump || time - lastEmit >= displayInterval;
+                boolean absActive = "1".equals(fields[23]);
+                Boolean tcActive = extended ? "1".equals(fields[44]) : null;
+                boolean aidChange = previousAbs == null || absActive != previousAbs
+                        || !java.util.Objects.equals(previousTc, tcActive);
+                boolean send = crossing || jump || aidChange || time - lastEmit >= displayInterval;
                 if (send && route.size() < MAX_DISPLAY_POINTS) {
                     Float longitudinal = validG(fields[28]);
                     Float lateral = validG(fields[26]);
@@ -116,10 +126,17 @@ final class EvoAnalysisReader {
                             feltRight, forwardX, forwardZ, null, segment,
                             null, null, distance));
                     progress.add(new double[]{time, pos});
+                    Float[] pressures = extended ? tyreValues(fields, 32, 1, 100) : null;
+                    Float[] coreTemperatures = extended ? tyreValues(fields, 36, -30, 180) : null;
                     readings.add(new InstrumentPoint(time, segment, longitudinal, feltRight,
-                            null, null, null));
+                            null, pressures, coreTemperatures));
+                    aids.add(new EvoAid(time, segment, absActive, tcActive,
+                            extended ? maximumRawSlip(fields) : null,
+                            finiteRaw(fields[2]), finiteRaw(fields[3])));
                     lastEmit = time;
                 }
+                previousAbs = absActive;
+                previousTc = tcActive;
                 previousX = x;
                 previousZ = z;
                 previousPos = pos;
@@ -134,7 +151,44 @@ final class EvoAnalysisReader {
         // A stationary trace contains valid position samples but is not a useful trajectory.
         if (route.size() < 2 || route.getLast().distanceMetres() < 2 && laps.size() == 1) route.clear();
         return new Result(List.copyOf(route), List.copyOf(readings), List.copyOf(laps),
-                List.copyOf(progress));
+                List.copyOf(progress), List.copyOf(aids));
+    }
+
+    private static float finiteRaw(String text) {
+        try {
+            float value = Float.parseFloat(text);
+            return Float.isFinite(value) ? value : 0f;
+        } catch (NumberFormatException ignored) {
+            return 0f;
+        }
+    }
+
+    private static Float[] tyreValues(String[] fields, int start, float min, float max) {
+        var values = new Float[4];
+        boolean any = false;
+        for (int i = 0; i < 4; i++) {
+            float value = finiteRaw(fields[start + i]);
+            if (value > min && value <= max && value != 0f) {
+                values[i] = value;
+                any = true;
+            }
+        }
+        // Never promote unpopulated, zero-filled shared-memory channels to tyre readings.
+        return any ? values : null;
+    }
+
+    /** Raw EVO ratios are displayed as evidence only, not a brake/traction verdict. */
+    private static Float maximumRawSlip(String[] fields) {
+        Float greatest = null;
+        for (int i = 40; i < 44; i++) {
+            try {
+                float value = Float.parseFloat(fields[i]);
+                if (!Float.isFinite(value) || Math.abs(value) > 10) continue;
+                float magnitude = Math.abs(value);
+                if (greatest == null || magnitude > greatest) greatest = magnitude;
+            } catch (NumberFormatException ignored) { /* Raw source did not expose this wheel. */ }
+        }
+        return greatest;
     }
 
     private static int parsePositiveInt(String text) {
