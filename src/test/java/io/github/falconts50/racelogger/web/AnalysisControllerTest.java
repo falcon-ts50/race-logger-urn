@@ -93,7 +93,7 @@ class AnalysisControllerTest {
             var id = UUID.randomUUID();
             var session = new AnalysisController.Session(id, "evo-" + i + ".csv",
                     time.plusSeconds(starts[i]), "local", directory.toString(),
-                    "Imola", "", durations[i], true, true);
+                    "Imola", "", durations[i], i != 1, true); // One older EVO CSV has no trajectory.
             entries.add(new AnalysisController.HistoryEntry(session, true, true, "", false));
         }
         var earlierId = entries.getFirst().session().id();
@@ -106,6 +106,9 @@ class AnalysisControllerTest {
         assertThat(entries).extracting(AnalysisController.HistoryEntry::segmentCount)
                 .containsOnly(4);
         assertThat(entries.getLast().session().id()).isEqualTo(lastId);
+
+        // Mix of diagnostic and legacy EVO formats is one inferred grouping, not a split.
+        assertThat(entries.get(1).session().hasTrajectory()).isFalse();
 
         // A different source and a different simulator must never inherit the group.
         var other = new AnalysisController.HistoryEntry(new AnalysisController.Session(
