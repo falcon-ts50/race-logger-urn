@@ -61,3 +61,23 @@ The user supplied `recordings.zip` from EVO 0.9.1: four diagnostic 32-column rec
 
 The analysis implements an initial normalized-position lap detector and sparse position/G reader with a bounded index. The group is inferred by a short time gap on the same recorded track; it is **not** an authoritative session binding. End-of-capture statuses outside LIVE are still not written, so transitions need a future event journal. Do not equate any current "complete" flag with race-rule validation without testing lap-counter and pit-flag variants.
 
+
+### One physical CSV across EVO menus (December 9, 2026)
+
+EVO capture no longer finalizes the CSV merely because graphics reports OFF, REPLAY or PAUSE.
+These statuses suspend capture temporarily: the same recording UUID, CSV file, and elapsed
+clock are retained. The recorder writes no synthetic frames while suspended and waits for
+a return to LIVE, polling every 100 ms. Upon resumption it inserts an explicit diagnostics
+discontinuity and resets the packet watchdog; the actual elapsed gap remains in the CSV
+timestamps, so the trajectory reader must not connect the car across a teleport.
+
+Terminal conditions remain explicit Stop/application shutdown, capture failure, one-hour
+recording limit, missing LIVE packet for 5 seconds *while LIVE*, unknown graphics status,
+or 30 minutes continuously outside LIVE. This safety timeout is not the definition of a lap
+or game session; it prevents leaving a CSV inaccessible indefinitely when the user has left
+the game in the menu without closing Race Logger.
+
+The historical four Dec 9 test files remain four separate immutable recordings, grouped
+as a probable session in the history. **Only new captures use the one-file behavior.**
+During a suspended capture the history/analysis cannot read the still-open CSV; to inspect
+the run immediately, close the Race Logger app gracefully after finishing the test.
