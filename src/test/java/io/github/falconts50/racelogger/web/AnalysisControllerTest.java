@@ -84,6 +84,43 @@ class AnalysisControllerTest {
     }
 
     @Test
+    void groupsShortEvoFragmentsWithoutChangingTheirIndividualRecordingIds() {
+        var time = Instant.parse("2026-12-09T12:15:14Z");
+        var starts = new int[]{0, 34, 62, 603};
+        var durations = new double[]{16.13, 20.84, 536.28, 204.65};
+        var entries = new java.util.ArrayList<AnalysisController.HistoryEntry>();
+        for (int i = 0; i < starts.length; i++) {
+            var id = UUID.randomUUID();
+            var session = new AnalysisController.Session(id, "evo-" + i + ".csv",
+                    time.plusSeconds(starts[i]), "local", directory.toString(),
+                    "Imola", "", durations[i], true, true);
+            entries.add(new AnalysisController.HistoryEntry(session, true, true, "", false));
+        }
+        var earlierId = entries.getFirst().session().id();
+        var lastId = entries.getLast().session().id();
+        AnalysisController.groupAdjacentEvoSegments(entries);
+        assertThat(entries).extracting(AnalysisController.HistoryEntry::sessionGroupId)
+                .containsOnly(earlierId.toString());
+        assertThat(entries).extracting(AnalysisController.HistoryEntry::segmentIndex)
+                .containsExactly(1, 2, 3, 4);
+        assertThat(entries).extracting(AnalysisController.HistoryEntry::segmentCount)
+                .containsOnly(4);
+        assertThat(entries.getLast().session().id()).isEqualTo(lastId);
+
+        // A different source and a different simulator must never inherit the group.
+        var other = new AnalysisController.HistoryEntry(new AnalysisController.Session(
+                UUID.randomUUID(), "rally.csv", time.plusSeconds(825), "local",
+                directory.toString(), "Imola", "", 90., true, false), true, true, "", false);
+        var elsewhere = new AnalysisController.HistoryEntry(new AnalysisController.Session(
+                UUID.randomUUID(), "evo.csv", time.plusSeconds(825), "external",
+                directory.toString(), "Imola", "", 30., true, true), true, true, "", false);
+        var isolated = new java.util.ArrayList<>(java.util.List.of(entries.getLast(), other, elsewhere));
+        AnalysisController.groupAdjacentEvoSegments(isolated);
+        assertThat(isolated).extracting(AnalysisController.HistoryEntry::sessionGroupId)
+                .containsExactly(earlierId.toString(), null, null);
+    }
+
+    @Test
     void analysisSelectsTheRequestedSourceWhenTwoFoldersHaveTheSameUuid() throws Exception {
         var standard = directory.resolve("RaceLogger/recordings");
         var run = directory.resolve("RaceLogger/measurements/run/recordings");
