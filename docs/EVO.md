@@ -41,3 +41,23 @@ The experimental EVO recording profile appends 19 diagnostic columns to the orig
 The capture still ends on non-LIVE graphics status, including PAUSE. Preserve the accompanying diagnostics JSON and application log, and record wall-clock timestamps when opening settings, pausing, teleporting and driving into pit lane. The status column only covers accepted LIVE frames; it is not a transition event journal. The 333 Hz physics polling does not imply graphics updates at 333 Hz.
 
 For the next test drive: use two complete laps, a progressive and a firm ABS-5 stop, menu return to pits, and a separate pit return by driving. Export the original CSV and diagnostics together. This experiment is distinct from the fixed-v0.1.2 Rally A/B/A measurements.
+
+## EVO analysis and multi-fragment sessions (December 9, 2026)
+
+The user supplied `recordings.zip` from EVO 0.9.1: four diagnostic 32-column recordings on Imola with 259,289 total frames. The original source files are private and **must not be committed to this public repository**. The report and machine-specific data are documented in the private `race-logger-urn-notes` repository.
+
+- 001 (16.13 s), 002 (20.84 s): stationary pit captures; 003 (536.28 s): out lap and two complete laps; 004 (204.65 s): later drive after a menu-return teleport.
+- The physical captures have gaps of 17.29, 7.17 and 5.53 seconds. An inferred group may identify adjacent recordings with matching simulator/source/track and a short gap. This is **not** a confirmed native game-session ID and must **not** join the time axes or draw the teleport as a road segment.
+- Measured graphics updates were approximately 60 Hz within the 333 Hz primary polling. New EVO analysis consumes a graphics position only when its graphics packet ID changes and detects discontinuities.
+- For single-player Imola, `slot0_x/z` agrees with speed and odometer (speed correlation 0.978/0.984). It is **not yet validated** for multiplayer or switching camera/player slot.
+- Normalized progress wraps near 1→0 at ~202.57, ~314.22, ~423.65 seconds in 003. Two complete lap times are 111,648 and 109,425 ms. A partial pit lap must not enter the fastest-lap ranking.
+- `acc_gz` is longitudinal acceleration; `acc_gx` represents lateral acceleration with sign to be calibrated. Single-frame spikes such as -56.5 g are rejected from the visual load indicators; the raw CSV remains unchanged. Temperature, pressure and calibrated slip values are still unavailable.
+- The configured ABS level was 5 and `evo_abs_active` was high in 5,808 recorded frames, ~17.4 s. The detailed ABS chart remains a follow-up feature; wheel-angle and lock-up classification are not validated.
+- The source car model is read from the LIVE graphics page at candidate offset 3086, while the track is from static offset 136. The old December 9 CSV manifests contain track = Imola and **no car name**; the reader cannot reconstruct a missing model from those CSV bytes. New captures should show both labels if the game's LIVE graphics model is available. The file names/reservations are immutable, so old manifests must never be silently rewritten.
+
+**Visual scope:** choose a lap above the map; the map renders only that lap (avoids 20 overlapping passes). Switching laps seeks the nearest recorded normalized position on the new lap. If a lap has missing coordinates, preserve an empty state; never interpolate across an end-of-segment or teleport. The history labels probable multi-file group membership while each CSV/UUID/diagnostics remains individually downloadable.
+
+### Current implementation limits
+
+The analysis implements an initial normalized-position lap detector and sparse position/G reader with a bounded index. The group is inferred by a short time gap on the same recorded track; it is **not** an authoritative session binding. End-of-capture statuses outside LIVE are still not written, so transitions need a future event journal. Do not equate any current "complete" flag with race-rule validation without testing lap-counter and pit-flag variants.
+
