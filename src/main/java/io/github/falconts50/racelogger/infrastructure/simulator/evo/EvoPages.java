@@ -31,10 +31,12 @@ final class EvoPages {
     private static final ValueLayout.OfFloat FLOAT = ValueLayout.JAVA_FLOAT.withOrder(ByteOrder.LITTLE_ENDIAN);
     private static final VarHandle STATUS = ValueLayout.JAVA_INT.withOrder(ByteOrder.LITTLE_ENDIAN).varHandle();
 
-    static boolean live(MemorySegment graphics) {
-        // EVO graphics enum: OFF=0, REPLAY=1, LIVE=2, PAUSE=3. Ignore unknown future values.
-        return (int) STATUS.getVolatile(graphics, 4L) == 2;
+    static int graphicsStatus(MemorySegment graphics) {
+        // EVO graphics enum: OFF=0, REPLAY=1, LIVE=2, PAUSE=3.
+        return (int) STATUS.getVolatile(graphics, 4L);
     }
+
+    static boolean live(MemorySegment graphics) { return graphicsStatus(graphics) == 2; }
 
     static TelemetryFrame read(MemorySegment physics, MemorySegment graphics) {
         if (!live(graphics)) return null;
