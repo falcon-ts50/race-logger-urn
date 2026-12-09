@@ -111,7 +111,8 @@ final class EvoAnalysisReader {
                 if (jump && !crossing) segment++;
                 if (!crossing && !jump) distance += move;
                 boolean absActive = "1".equals(fields[23]);
-                Boolean tcActive = extended ? "1".equals(fields[44]) : null;
+                Boolean tcActive = !extended ? null : "1".equals(fields[44]) ? Boolean.TRUE
+                        : "0".equals(fields[44]) ? Boolean.FALSE : null;
                 boolean aidChange = previousAbs == null || absActive != previousAbs
                         || !java.util.Objects.equals(previousTc, tcActive);
                 boolean send = crossing || jump || aidChange || time - lastEmit >= displayInterval;
