@@ -178,8 +178,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         el('evoGripReading').hidden = !evo;
         for (const corner of corners) {
             for (const cls of ['tyre-pressure', 'tyre-temp']) {
-                const target = el('rpm-' + corner).closest('.tyre-reading').querySelector('.' + cls);
-                target.hidden = evo && !hasTyreMeasurements;
+                el((cls === 'tyre-pressure' ? 'pressure-line-' : 'temp-line-') + corner).hidden = evo && !hasTyreMeasurements;
             }
         }
         uiSetText(el('slipHelp'), evo
@@ -240,11 +239,12 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
             severity = 'neutral';
         }
         const rawSlip = current?.[4];
-        if (Number.isFinite(rawSlip) && (gas >= .15 || brake >= .15))
-            evidence += ' Max |raw slip ratio|: ' + uiNumber(rawSlip, 2) + '.';
+        const evidenceText = uiText(evidence) + (Number.isFinite(rawSlip) && (gas >= .15 || brake >= .15)
+                ? ' ' + uiText('Max |raw slip ratio|: {value}.', {value: uiNumber(rawSlip, 2)})
+                : '');
         reading.setAttribute('data-severity', severity);
         uiSetText(el('evoGripState'), state);
-        uiSetText(el('evoGripEvidence'), evidence);
+        uiSetText(el('evoGripEvidence'), evidenceText);
     }
 
     function showLoad(value, outputId, directionId, axis, positive, negative) {
