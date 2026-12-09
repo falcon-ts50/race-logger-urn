@@ -73,7 +73,7 @@ public final class RallyAnalysisReader {
             var diagnostic = evoIndex(primaryStamp, duration, cancelled);
             return new AnalysisData(duration, samples, diagnostic.trajectory(),
                     diagnostic.trajectory().isEmpty() ? "No usable EVO positions in this segment." : null,
-                    diagnostic.instruments(), true, diagnostic.laps());
+                    diagnostic.instruments(), true, diagnostic.laps(), diagnostic.progress());
         }
         if (evo || probeCsv == null || samples.isEmpty())
             return new AnalysisData(duration, samples, List.of(), null, List.of(), evo);
