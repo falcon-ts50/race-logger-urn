@@ -172,7 +172,7 @@ function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
     }
     try {
         $rally = New-FixturePage 'Local\acpmf_physics' 800
-        $physics = New-FixturePage 'Local\acevo_pmf_physics' 120
+        $physics = New-FixturePage 'Local\acevo_pmf_physics' 800
         $graphics = New-FixturePage 'Local\acevo_pmf_graphics' 3944
         $staticPage = New-FixturePage 'Local\acevo_pmf_static' 512
         $graphics.Write(4, [int]1) # An EVO replay must not block or trigger a Rally recording.
@@ -190,6 +190,20 @@ function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
         for ($wheel = 0; $wheel -lt 4; $wheel++) {
             $physics.Write(104 + 4 * $wheel, $wheelOmega[$wheel])
         }
+        # AC EVO v0.6 candidate tyre channels; live game values still need field validation.
+        $physics.Write(88, [single]27.1)
+        $physics.Write(92, [single]27.3)
+        $physics.Write(96, [single]26.8)
+        $physics.Write(100, [single]27.0)
+        $physics.Write(152, [single]87.5)
+        $physics.Write(156, [single]88.0)
+        $physics.Write(160, [single]85.0)
+        $physics.Write(164, [single]86.3)
+        $physics.Write(640, [single]0.10)
+        $physics.Write(644, [single]0.12)
+        $physics.Write(648, [single]0.08)
+        $physics.Write(652, [single]0.15)
+        $graphics.Write(45, [byte]1)
         $packet = $physics.ReadInt32(0)
         foreach ($state in @(1, 2)) {
             $graphics.Write(4, [int]$state) # REPLAY, then LIVE; physics changes in both phases.
@@ -250,10 +264,15 @@ function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
             throw 'EVO CSV was incomplete or included physics from a non-LIVE source'
         }
         $columns = @($rows[0].PSObject.Properties)
-        if ($columns.Count -ne 32 -or [double]$rows[0].gas -ne 0.25 -or [double]$rows[0].brake -ne 0.125 -or
+        if ($columns.Count -ne 45 -or [double]$rows[0].gas -ne 0.25 -or [double]$rows[0].brake -ne 0.125 -or
             [int]$rows[0].rpm -ne 3210) { throw 'EVO primary CSV schema or physics values differ' }
         if ([int]$rows[0].evo_status -ne 2 -or [int]$rows[0].evo_graphics_packet_id -le 0) {
             throw 'Extended EVO graphics diagnostics are missing'
+        }
+        if ([Math]::Abs([double]$rows[0].evo_tyre_pressure_fl_psi - 27.1) -gt .01 -or
+                [Math]::Abs([double]$rows[0].evo_tyre_core_fl_c - 87.5) -gt .01 -or
+                [int]$rows[0].evo_tc_active -ne 1) {
+            throw 'Extended EVO tyre pressures, core temperatures or TC flag are missing'
         }
         $wheelNames = @('fl', 'fr', 'rl', 'rr')
         for ($i = 0; $i -lt 4; $i++) {
