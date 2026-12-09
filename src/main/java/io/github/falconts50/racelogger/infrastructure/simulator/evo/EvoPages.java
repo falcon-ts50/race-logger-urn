@@ -21,6 +21,8 @@ import java.util.Arrays;
 final class EvoPages {
     static final int PHYSICS_SIZE = 120;
     static final int GRAPHICS_SIZE = 3944; // AC Evo v0.6 SPageFileGraphicEvo
+    private static final int CAR_MODEL_OFFSET = 3086; // graphics.char[33] immediately before pit flags
+    private static final int CAR_MODEL_BYTES = 33;
     private static final int TRACK_OFFSET = 136;
     private static final int TRACK_BYTES = 33;
     static final int STATIC_SIZE = TRACK_OFFSET + TRACK_BYTES;
@@ -58,19 +60,28 @@ final class EvoPages {
     }
 
     static SessionMetadata metadata(MemorySegment page) {
-        if (page.byteSize() < STATIC_SIZE) return SessionMetadata.unknown();
-        var track = page.asSlice(TRACK_OFFSET, TRACK_BYTES);
-        byte[] bytes = track.toArray(ValueLayout.JAVA_BYTE);
+        return metadata(page, null);
+    }
+
+    static SessionMetadata metadata(MemorySegment staticPage, MemorySegment graphics) {
+        String track = text(staticPage, TRACK_OFFSET, TRACK_BYTES);
+        String car = graphics == null || graphics.byteSize() < CAR_MODEL_OFFSET + CAR_MODEL_BYTES
+                || !live(graphics) ? "" : text(graphics, CAR_MODEL_OFFSET, CAR_MODEL_BYTES);
+        return SessionMetadata.fromSimulator(track, car);
+    }
+
+    private static String text(MemorySegment page, int offset, int length) {
+        if (page == null || page.byteSize() < offset + length) return "";
+        byte[] bytes = page.asSlice(offset, length).toArray(ValueLayout.JAVA_BYTE);
         VarHandle.fullFence();
-        if (!Arrays.equals(bytes, track.toArray(ValueLayout.JAVA_BYTE))) return SessionMetadata.unknown();
+        if (!Arrays.equals(bytes, page.asSlice(offset, length).toArray(ValueLayout.JAVA_BYTE))) return "";
         int end = 0;
         while (end < bytes.length && bytes[end] != 0) end++;
-        if (end == 0 || end == bytes.length) return SessionMetadata.unknown();
+        if (end == 0 || end == bytes.length) return "";
         try {
-            String label = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, end)).toString();
-            return SessionMetadata.fromSimulator(label, "");
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, end)).toString();
         } catch (CharacterCodingException malformed) {
-            return SessionMetadata.unknown();
+            return "";
         }
     }
 }

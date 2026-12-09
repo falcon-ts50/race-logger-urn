@@ -621,7 +621,7 @@ test('history groups local days and keeps focus, language and the visited cursor
     await p.respond(p.take('/api/sessions/same/analysis?source=a'), analysisData);
     assert.equal(p.el('analysisHistoryTable').children.length, 2);
     assert.equal(p.el('analysisHistoryCount').textContent, '2 recordings');
-    assert.equal(p.el('analysisTitle').textContent, '<Mountain>');
+    assert.equal(p.el('analysisTitle').textContent, '<Mountain> · Xsara');
     assert.match(p.el('analysisCurrent').textContent, /^Xsara · \d{2}:\d{2}:\d{2}$/);
     assert.equal(historyRow(p, 'a/same').children[1].children[0].textContent, '<Mountain>');
     assert.equal(historyRow(p, 'b/same').children[4].textContent, 'Rally · speed & pedals');

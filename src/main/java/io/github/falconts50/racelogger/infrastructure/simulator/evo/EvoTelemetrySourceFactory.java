@@ -56,7 +56,7 @@ public final class EvoTelemetrySourceFactory implements TelemetrySourceFactory {
 
         @Override public SessionMetadata metadata() {
             try (var metadata = WindowsMapping.open("Local\\acevo_pmf_static", EvoPages.STATIC_SIZE)) {
-                return EvoPages.metadata(metadata.data());
+                return EvoPages.metadata(metadata.data(), graphics.data());
             } catch (VirtualMachineError | ThreadDeath fatal) {
                 throw fatal;
             } catch (Throwable unavailable) {
