@@ -138,15 +138,20 @@ class EvoRecordingAnalysisTest {
     void reconstructsFullEvoLapsAndNeverDrawsAcrossTeleport() throws Exception {
         var store = new CsvRecordingStore(directory.toString());
         var id = UUID.randomUUID();
-        float[] npos = {.10f, .50f, .98f, .02f, .50f, .98f, .02f, .50f, .98f, .02f, .25f};
+        // Each spatial finish-line wrap precedes the authoritative counter/timer update.
+        float[] npos = {.10f, .50f, .98f, .02f, .05f,
+                        .50f, .98f, .02f, .05f,
+                        .50f, .98f, .02f, .05f, .25f};
         try (var writer = store.create(id, Instant.now(), SessionMetadata.fromSimulator("Imola", ""),
                 RecordingCsvFormat.EVO_DIAGNOSTIC)) {
             for (int i = 0; i < npos.length; i++) {
-                int lastLap = i >= 9 ? 88000 : i >= 6 ? 90000 : 0;
-                var diag = new TelemetryFrame.EvoDiagnostics(i + 100, 2, i >= 9 ? 2 : i >= 6 ? 1 : 0,
-                        (i % 3) * 1000, lastLap, i * .002f, npos[i], 1, false, false,
-                        i > 0 && i < 4, 5, i != 8, i == 2 ? 2 : -1,
-                        0, i == 2 ? -56.5f : -.4f, i == 10 ? 350 : i * 2f + 1, 0, i * 3f + 1);
+                int count = i >= 12 ? 3 : i >= 8 ? 2 : i >= 4 ? 1 : 0;
+                int lastLap = i >= 12 ? 88000 : i >= 8 ? 92000 : i >= 4 ? 90000 : 0;
+                int currentLapTime = i == 4 || i == 8 || i == 12 ? 120 : 50_000 + i * 100;
+                var diag = new TelemetryFrame.EvoDiagnostics(i + 100, 2, count,
+                        currentLapTime, lastLap, i * .002f, npos[i], 1, false, false,
+                        i > 0 && i < 4, 5, i != 10, i == 2 ? 2 : -1,
+                        0, i == 2 ? -56.5f : -.4f, i == 13 ? 350 : i * 2f + 1, 0, i * 3f + 1);
                 RecordingCsvFormat.EVO_DIAGNOSTIC.write(writer, i * 100_000_000L,
                         new TelemetryFrame(i + 1, .4f, .5f, 30, 2, 4600, .1f, 90,
                                 new TelemetryFrame.WheelSpeeds(10, 20, 30, 40), diag));
@@ -160,7 +165,10 @@ class EvoRecordingAnalysisTest {
         assertThat(result.laps()).hasSize(4);
         assertThat(result.laps().getFirst().complete()).isFalse();
         assertThat(result.laps().get(1).complete()).isTrue();
-        assertThat(result.laps().get(1).lapTimeMs()).isEqualTo(90000);
+        assertThat(result.laps().get(1).lapTimeMs()).isEqualTo(92000);
+        assertThat(result.laps().getFirst().endSeconds()).isEqualTo(.3);
+        assertThat(result.laps().get(1).endSeconds()).isEqualTo(.7);
+        assertThat(result.laps().get(2).endSeconds()).isEqualTo(1.1);
         assertThat(result.laps().get(2).valid()).isFalse();
         assertThat(result.laps().getLast().complete()).isFalse();
         assertThat(result.instruments().get(2).lateralFeltRight()).isEqualTo(-2f);
@@ -171,7 +179,7 @@ class EvoRecordingAnalysisTest {
                 .isLessThan(route.get(route.size() - 2).distanceMetres() + 10);
         var detail = reader.detail(store.path(id), null, 0, () -> false);
         assertThat(detail.trajectory()).hasSizeGreaterThan(7);
-        assertThat(detail.wheels()).hasSize(11);
+        assertThat(detail.wheels()).hasSize(14);
     }
 
     @Test
