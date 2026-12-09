@@ -272,6 +272,63 @@ class RecordingServiceTest {
     }
 
     @Test
+    void evoMenuDoesNotSplitTheRecordingFileAndResumesWithTheSameIdentity() throws Exception {
+        var phase = new AtomicReference<>(TelemetrySource.SessionState.LIVE);
+        var store = new CsvRecordingStore(temp.toString());
+        var factory = new TelemetrySourceFactory() {
+            @Override public io.github.falconts50.racelogger.domain.Simulator simulator() {
+                return io.github.falconts50.racelogger.domain.Simulator.EVO;
+            }
+            @Override public boolean supported() { return true; }
+            @Override public TelemetrySource open() {
+                return new TelemetrySource() {
+                    private int packet;
+                    @Override public SessionState sessionState() { return phase.get(); }
+                    @Override public TelemetryFrame read() {
+                        return phase.get() == SessionState.LIVE
+                                ? new TelemetryFrame(++packet, .4f, .1f, 20, 2, 4000, 0, 65)
+                                : null;
+                    }
+                    @Override public void close() { }
+                };
+            }
+        };
+        var service = new RecordingService(List.of(factory), store, () -> new JavaPollingTimer(500_000),
+                settings(), new RecordingLabelsService(), mock(ProbeRecorder.class));
+        try {
+            UUID id = UUID.fromString(service.start().recordingId());
+            await(() -> service.status().samples() >= 5);
+            phase.set(TelemetrySource.SessionState.SUSPENDED);
+            await(() -> service.status().message().contains("EVO menu"));
+            long before = service.status().samples();
+            assertThat(service.active(id)).isTrue();
+            assertThat(store.list()).containsExactly(id);
+            Thread.sleep(250);
+            assertThat(service.status().samples()).isEqualTo(before);
+
+            phase.set(TelemetrySource.SessionState.LIVE);
+            await(() -> service.status().samples() >= before + 5);
+            assertThat(service.status().recordingId()).isEqualTo(id.toString());
+            assertThat(store.list()).containsExactly(id);
+            service.stop();
+            await(() -> !service.busy());
+            assertThat(service.status().state()).isEqualTo(RecordingStatus.State.COMPLETED);
+            assertThat(service.status().discontinuities()).isPositive();
+            var lines = Files.readAllLines(store.path(id));
+            assertThat(lines).hasSize((int) service.status().samples() + 1);
+            // The recording clock includes the menu gap. It is not stitched into car movement.
+            assertThat(lines.getLast()).startsWith("elapsed_ns").isFalse();
+            var timestamps = lines.stream().skip(1).map(l -> Long.parseLong(l.split(",", 2)[0])).toList();
+            long widest = 0;
+            for (int i = 1; i < timestamps.size(); i++)
+                widest = Math.max(widest, timestamps.get(i) - timestamps.get(i - 1));
+            assertThat(widest).isGreaterThan(200_000_000L);
+        } finally {
+            service.shutdown();
+        }
+    }
+
+    @Test
     void inactiveSessionClosesAndRearmsWithoutWritingTheLastFrame() throws Exception {
         var store = new CsvRecordingStore(temp.toString());
         var factory = new TelemetrySourceFactory() {
