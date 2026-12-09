@@ -151,6 +151,7 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
             return respond(take('/api/analysis/history'), {recordings, warnings}, code);
         },
         async ready({app = application(), recording = status(), ids = [], recordings = ids.map(id => descriptor(id))} = {}) {
+            await respond(take('/api/version'), {version: '0.1.2'});
             await respond(take('/api/application'), app);
             await respond(take('/api/status'), recording);
             if (['STARTING', 'RECORDING', 'STOPPING'].includes(recording.recording.state)) {
@@ -166,6 +167,17 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
             if (list) {list.taken = true; await respond(list, {recordings: [], warnings: []});}
         }};
 }
+
+test('upper-right version badge reflects the packaged app version and does not poll repeatedly', async () => {
+    assert.match(html, /id="appVersion" class="app-version" hidden/);
+    const p = page();
+    await p.ready();
+    assert.equal(p.el('appVersion').textContent, 'v0.1.2');
+    assert.equal(p.el('appVersion').hidden, false);
+    assert.equal(p.requests.filter(request => request.url === '/api/version').length, 1);
+    p.event('pageshow');
+    assert.equal(p.requests.filter(request => request.url === '/api/version').length, 1);
+});
 
 test('normal UI hides and refuses manual controls until the server explicitly enables debug mode', async () => {
     assert.match(html, /id="debugControls"[^>]*hidden/);
@@ -608,6 +620,27 @@ test('library opens copied UUIDs through their own sources and shows unavailable
     assert.equal(rows[0].children[1].children[1].textContent, 'Second');
     assert.equal(p.requests.filter(r => r.url === '/api/library/sessions').length, 0);
     assert.equal(p.requests.filter(r => r.url === '/api/sessions/copied/analysis?source=source-b').length, 0);
+});
+
+test('historical EVO segments use neutral group title and translated inference hint', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    const rows = [
+        descriptor('segment2', {source: 'local', sessionGroupId: 'original-uuid', segmentIndex: 2,
+            segmentCount: 2, startedAt: '2026-12-09T18:01:00Z'}),
+        descriptor('segment1', {source: 'local', sessionGroupId: 'original-uuid', segmentIndex: 1,
+            segmentCount: 2, startedAt: '2026-12-09T18:00:00Z'})
+    ];
+    await p.history(rows);
+    const groups = () => p.el('analysisHistoryTable').children
+        .flatMap(body => body.children).filter(row => row.className === 'history-session-group');
+    assert.equal(groups().length, 1);
+    assert.equal(groups()[0].children[0].textContent, 'Recording group · 2 segments');
+    assert.match(groups()[0].title, /game session ID was not recorded/);
+    p.selectLanguage('ru');
+    assert.equal(groups().length, 1);
+    assert.equal(groups()[0].children[0].textContent, 'Группа записей · 2 фрагмента');
+    assert.match(groups()[0].title, /Идентификатор игровой сессии не записан/);
 });
 
 test('history groups local days and keeps focus, language and the visited cursor for source-qualified rows', async () => {
@@ -1184,6 +1217,26 @@ test('wheel details work without graphics and show individual native states, gap
     timeAt(p, 2.1);
     assert.equal(p.el('rpm-fl').textContent, '—');
     assert.equal(p.requests.filter(r => r.url.includes('/analysis/trajectory?')).length, 1);
+});
+
+test('EVO steering input rotates the front-wheel illustration for existing recordings', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('evo-steer')]);
+    await p.respond(p.take('/api/sessions/evo-steer/analysis'), {
+        durationSeconds: 1, nativeWheelSpeeds: true, trajectory: [], instruments: [],
+        samples: [[0, 70, 0.2, 0, 0, 0.5], [1, 65, 0.2, 0, 0, -0.5]]
+    });
+    assert.equal(p.el('analysisSteer').textContent, '+50%');
+    assert.equal(p.el('wheel-fl').style.transform, 'rotate(14deg)');
+    assert.equal(p.el('wheel-fr').style.transform, 'rotate(14deg)');
+    assert.equal(p.el('wheel-rl').style.transform, undefined);
+    assert.equal(p.el('wheel-rr').style.transform, undefined);
+    p.el('analysisTime').value = '1';
+    p.el('analysisTime').oninput();
+    assert.equal(p.el('analysisSteer').textContent, '-50%');
+    assert.equal(p.el('wheel-fl').style.transform, 'rotate(-14deg)');
+    assert.equal(p.el('wheel-fr').style.transform, 'rotate(-14deg)');
 });
 
 test('EVO wheel readings open without position or instruments and have no lock assessment', async () => {
