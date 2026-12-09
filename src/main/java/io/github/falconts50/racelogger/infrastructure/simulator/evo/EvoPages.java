@@ -20,11 +20,12 @@ import java.util.Arrays;
  */
 final class EvoPages {
     static final int PHYSICS_SIZE = 120;
-    static final int GRAPHICS_SIZE = 8;
+    static final int GRAPHICS_SIZE = 3944; // AC Evo v0.6 SPageFileGraphicEvo
     private static final int TRACK_OFFSET = 136;
     private static final int TRACK_BYTES = 33;
     static final int STATIC_SIZE = TRACK_OFFSET + TRACK_BYTES;
 
+    private static final ValueLayout.OfInt INT = ValueLayout.JAVA_INT.withOrder(ByteOrder.LITTLE_ENDIAN);
     private static final ValueLayout.OfFloat FLOAT = ValueLayout.JAVA_FLOAT.withOrder(ByteOrder.LITTLE_ENDIAN);
     private static final VarHandle STATUS = ValueLayout.JAVA_INT.withOrder(ByteOrder.LITTLE_ENDIAN).varHandle();
 
@@ -38,7 +39,20 @@ final class EvoPages {
         int id = PhysicsPrefix.packetId(physics);
         var wheels = new TelemetryFrame.WheelSpeeds(physics.get(FLOAT, 104), physics.get(FLOAT, 108),
                 physics.get(FLOAT, 112), physics.get(FLOAT, 116));
-        var frame = PhysicsPrefix.read(physics, id, wheels);
+        var basic = PhysicsPrefix.read(physics, id, wheels);
+        var extra = new TelemetryFrame.EvoDiagnostics(
+                graphics.get(INT, 0), graphics.get(INT, 4), graphics.get(INT, 2384),
+                graphics.get(INT, 188), graphics.get(INT, 2396), graphics.get(FLOAT, 160),
+                graphics.get(FLOAT, 1244), graphics.get(INT, 1388),
+                graphics.get(ValueLayout.JAVA_BYTE, 3119) != 0,
+                graphics.get(ValueLayout.JAVA_BYTE, 3120) != 0,
+                graphics.get(ValueLayout.JAVA_BYTE, 46) != 0,
+                graphics.get(ValueLayout.JAVA_BYTE, 1874),
+                graphics.get(ValueLayout.JAVA_BYTE, 3121) != 0,
+                physics.get(FLOAT, 44), physics.get(FLOAT, 48), physics.get(FLOAT, 52),
+                graphics.get(FLOAT, 3124), graphics.get(FLOAT, 3128), graphics.get(FLOAT, 3132));
+        var frame = new TelemetryFrame(basic.packetId(), basic.gas(), basic.brake(), basic.fuel(),
+                basic.gearRaw(), basic.rpm(), basic.steeringRaw(), basic.speedKmh(), wheels, extra);
         VarHandle.fullFence();
         return PhysicsPrefix.packetId(physics) == id && live(graphics) ? frame : null;
     }

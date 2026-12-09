@@ -57,6 +57,31 @@ class EvoRecordingAnalysisTest {
     }
 
     @Test
+    void diagnosticEvoProfileRoundTripsWithoutBreakingExistingWheelReader() throws Exception {
+        var store = new CsvRecordingStore(directory.toString());
+        var id = UUID.randomUUID();
+        var extra = new TelemetryFrame.EvoDiagnostics(
+                25, 2, 4, 10000, 90000, 1.1f, .3f, 4, false, false, true, 5,
+                true, -.5f, 0, 1.25f, 150, 0, -50);
+        try (var writer = store.create(id, Instant.now(), SessionMetadata.unknown(), RecordingCsvFormat.EVO_DIAGNOSTIC)) {
+            RecordingCsvFormat.EVO_DIAGNOSTIC.write(writer, 0, new TelemetryFrame(10, .3f, .7f, 15, 3,
+                    5000, .1f, 100, new TelemetryFrame.WheelSpeeds(10, 20, 30, 40), extra));
+            RecordingCsvFormat.EVO_DIAGNOSTIC.write(writer, 10_000_000, new TelemetryFrame(11, 0, 0, 15, 3, 5000, .1f, 98));
+        }
+        var rows = Files.readAllLines(store.path(id));
+        assertThat(rows.getFirst().split(",")).hasSize(32);
+        assertThat(rows.get(1).split(",", -1)).hasSize(32);
+        assertThat(rows.get(2).split(",", -1)).hasSize(32);
+        assertThat(RallyAnalysisReader.historyChannels(store.path(id), null, () -> false).nativeWheelSpeeds()).isTrue();
+        var result = new RallyAnalysisReader().overview(store.path(id), null, () -> false);
+        assertThat(result.nativeWheelSpeeds()).isTrue();
+        assertThat(result.samples()).hasSize(2);
+        var wheels = new RallyAnalysisReader().detail(store.path(id), null, 0, () -> false).wheels();
+        assertThat(wheels).hasSize(2);
+        assertThat(wheels.getFirst().rpm()[0]).isCloseTo(95.493, offset(.001));
+    }
+
+    @Test
     void denseLateWindowStaysBoundedAndDoesNotUseAnOverviewBucketAsAReading() throws Exception {
         var path = directory.resolve("long.csv");
         try (var out = Files.newBufferedWriter(path)) {

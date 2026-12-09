@@ -173,7 +173,7 @@ function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
     try {
         $rally = New-FixturePage 'Local\acpmf_physics' 800
         $physics = New-FixturePage 'Local\acevo_pmf_physics' 120
-        $graphics = New-FixturePage 'Local\acevo_pmf_graphics' 8
+        $graphics = New-FixturePage 'Local\acevo_pmf_graphics' 3944
         $staticPage = New-FixturePage 'Local\acevo_pmf_static' 512
         $graphics.Write(4, [int]1) # An EVO replay must not block or trigger a Rally recording.
         $physics.Write(20, [int]3210)
@@ -250,8 +250,11 @@ function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
             throw 'EVO CSV was incomplete or included physics from a non-LIVE source'
         }
         $columns = @($rows[0].PSObject.Properties)
-        if ($columns.Count -ne 13 -or [double]$rows[0].gas -ne 0.25 -or [double]$rows[0].brake -ne 0.125 -or
+        if ($columns.Count -ne 32 -or [double]$rows[0].gas -ne 0.25 -or [double]$rows[0].brake -ne 0.125 -or
             [int]$rows[0].rpm -ne 3210) { throw 'EVO primary CSV schema or physics values differ' }
+        if ([int]$rows[0].evo_status -ne 2 -or [int]$rows[0].evo_graphics_packet_id -le 0) {
+            throw 'Extended EVO graphics diagnostics are missing'
+        }
         $wheelNames = @('fl', 'fr', 'rl', 'rr')
         for ($i = 0; $i -lt 4; $i++) {
             $column = $columns[9 + $i]
