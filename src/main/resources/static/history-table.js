@@ -88,7 +88,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
             groups.get(signature).push(item);
             return item;
         });
-        let lastDay, body;
+        let lastDay, lastGroup, body;
         for (const item of visible) {
             const {entry, day, time, stage, car} = item, key = keyOf(entry);
             if (day !== lastDay) {
@@ -98,7 +98,17 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
                 header.scope = 'rowgroup';
                 header.colSpan = 6;
                 lastDay = day;
+                lastGroup = null;
             }
+            if (entry.sessionGroupId && entry.sessionGroupId !== lastGroup) {
+                const groupRow = append(body, 'tr', 'history-session-group');
+                const heading = append(groupRow, 'th', '',
+                    (uiLocale().startsWith('ru') ? 'Вероятная общая сессия · ' : 'Probable shared session · ')
+                    + entry.segmentCount + (uiLocale().startsWith('ru') ? ' фрагмента' : ' segments'));
+                heading.colSpan = 6;
+                heading.scope = 'rowgroup';
+                lastGroup = entry.sessionGroupId;
+            } else if (!entry.sessionGroupId) lastGroup = null;
             const row = append(body, 'tr', 'history-row');
             const canOpen = reviewable && entry.analysisAvailable !== false;
             row.setAttribute('data-key', key);
@@ -128,6 +138,9 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
                 suffix ||= peers.some(other => other !== item && other.entry.fileName === entry.fileName) ? key : entry.fileName;
                 append(track, 'span', 'history-secondary', suffix);
             }
+            if (entry.sessionGroupId) append(track, 'span', 'history-secondary',
+                    (uiLocale().startsWith('ru') ? 'Фрагмент ' : 'Segment ')
+                    + entry.segmentIndex + '/' + entry.segmentCount);
             append(track, 'span', 'history-mobile-car', car);
             append(row, 'td', 'history-car', car);
             const length = append(row, 'td', 'history-duration');
