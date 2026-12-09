@@ -93,7 +93,7 @@ class EvoRecordingAnalysisTest {
                 var diag = new TelemetryFrame.EvoDiagnostics(i + 100, 2, i >= 9 ? 2 : i >= 6 ? 1 : 0,
                         (i % 3) * 1000, lastLap, i * .002f, npos[i], 1, false, false,
                         i > 0 && i < 4, 5, i != 8, i == 2 ? 2 : -1,
-                        0, i == 2 ? -56.5f : -.4f, i == 10 ? 350 : i * 2f, 0, i * 3f);
+                        0, i == 2 ? -56.5f : -.4f, i == 10 ? 350 : i * 2f + 1, 0, i * 3f + 1);
                 RecordingCsvFormat.EVO_DIAGNOSTIC.write(writer, i * 100_000_000L,
                         new TelemetryFrame(i + 1, .4f, .5f, 30, 2, 4600, .1f, 90,
                                 new TelemetryFrame.WheelSpeeds(10, 20, 30, 40), diag));
