@@ -28,7 +28,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     let mapWidth = 100;
     let detailUrl = null, detailWindow = null, detailPending = null, failedDetailBlock = null;
     const corners = ['fl', 'fr', 'rl', 'rr'];
-    let temperatureRange, pressureRange, startTime;
+    let temperatureRange, pressureRange, startTime, activeLapNumber = null;
 
     function wheelRange(rows, column) {
         let min = Infinity, max = -Infinity;
@@ -238,9 +238,76 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         return route;
     }
 
+
+    function availableLaps() {
+        return Array.isArray(data?.laps) ? data.laps : [];
+    }
+
+    // The map displays one lap at a time; speed, pedals and wheel samples stay on
+    // the original recording clock. Normalized positions allow changing laps without
+    // jumping to an unrelated corner or to the same elapsed-time fraction.
+    function setLapMap(lap) {
+        if (!lap || lap.number === activeLapNumber) return;
+        activeLapNumber = lap.number;
+        const rows = data.trajectory.filter(row => row[0] >= lap.startSeconds && row[0] <= lap.endSeconds);
+        const firstDistance = rows[0]?.[12] || 0;
+        map.setRows(rows.map(row => {
+            const adjusted = row.slice();
+            adjusted[12] = Number.isFinite(adjusted[12]) ? Math.max(0, adjusted[12] - firstDistance) : null;
+            return adjusted;
+        }));
+        distanceSlider.max = String(map.totalDistance() || 0);
+        el('analysisLap').value = String(lap.number);
+    }
+
+    function lapAtTime(seconds) {
+        const laps = availableLaps();
+        return laps.find(lap => seconds >= lap.startSeconds && seconds < lap.endSeconds)
+            || laps.find(lap => seconds === lap.endSeconds)
+            || laps.at(-1);
+    }
+
+    function seekSamePlace(nextLap) {
+        const currentRows = data.trajectory.filter(row => row[0] >= (lapAtTime(time)?.startSeconds ?? 0)
+            && row[0] <= (lapAtTime(time)?.endSeconds ?? data.durationSeconds));
+        const nearest = currentRows.reduce((chosen, row) =>
+            !chosen || Math.abs(row[0] - time) < Math.abs(chosen[0] - time) ? row : chosen, null);
+        const fraction = Number.isFinite(nearest?.[13]) ? nearest[13]
+            : (time - (lapAtTime(time)?.startSeconds ?? 0)) /
+                Math.max(.001, (lapAtTime(time)?.endSeconds ?? data.durationSeconds)
+                    - (lapAtTime(time)?.startSeconds ?? 0));
+        const targetRows = data.trajectory.filter(row => row[0] >= nextLap.startSeconds
+            && row[0] <= nextLap.endSeconds && Number.isFinite(row[13]));
+        const target = targetRows.reduce((chosen, row) =>
+            !chosen || Math.abs(row[13] - fraction) < Math.abs(chosen[13] - fraction) ? row : chosen, null);
+        const fallback = nextLap.startSeconds + Math.max(0, Math.min(1, fraction))
+            * (nextLap.endSeconds - nextLap.startSeconds);
+        seek(target?.[0] ?? fallback);
+    }
+
+    function prepareLapSelector() {
+        const laps = availableLaps();
+        el('evoLapControls').hidden = laps.length < 2;
+        const select = el('analysisLap');
+        select.replaceChildren();
+        const russian = uiLocale().startsWith('ru');
+        for (const lap of laps) {
+            const option = document.createElement('option');
+            option.value = String(lap.number);
+            const status = !lap.complete ? (russian ? 'неполный' : 'partial')
+                : !lap.valid ? (russian ? 'вне зачёта' : 'invalid') : '';
+            const lapTime = Number.isFinite(lap.lapTimeMs) ? clock(lap.lapTimeMs / 1000, true) : '';
+            option.textContent = (russian ? 'Круг ' : 'Lap ') + lap.number
+                + (lapTime ? ' · ' + lapTime : '') + (status ? ' · ' + status : '');
+            select.append(option);
+        }
+        activeLapNumber = null;
+    }
+
     function seek(seconds = time, loadDetails = true) {
         if (!data) return;
         time = Math.max(startTime, Math.min(data.durationSeconds, seconds));
+        if (availableLaps().length) setLapMap(lapAtTime(time));
         slider.value = String(time);
         el('analysisClock').textContent = clock(time, true);
         slider.setAttribute('aria-valuetext', clock(time, true));
@@ -297,6 +364,8 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         detailWindow = null;
         failedDetailBlock = null;
         map.setRows([]);
+        activeLapNumber = null;
+        el('evoLapControls').hidden = true;
         el('detailFallback').hidden = true;
         el('analysisContent').hidden = true;
         el('trajectoryCursor').hidden = true;
@@ -363,7 +432,12 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
             clearPlots();
             data = result;
             activeKey = id;
-            map.setRows(data.trajectory);
+            prepareLapSelector();
+            if (availableLaps().length) {
+                map.setRows([]);
+            } else {
+                map.setRows(data.trajectory);
+            }
             const hasPositions = data.trajectory.length > 0;
             el('mapNavigation').hidden = !hasPositions;
             el('mapWidthControls').hidden = !hasPositions;
@@ -379,7 +453,10 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
             const firstCommon = Math.max(startTime, data.trajectory[0]?.[0] ?? startTime, instruments[0]?.[0] ?? startTime);
             const initial = firstCommon - startTime <= .25 && (!data.samples.length || bracket(data.samples, firstCommon, 4))
                 ? firstCommon : startTime;
-            time = Math.max(startTime, Math.min(data.durationSeconds, savedTimes.get(id) ?? initial));
+            const recommendedLap = availableLaps().filter(lap => lap.complete && lap.valid).at(-1)
+                || availableLaps().filter(lap => lap.complete).at(-1);
+            const suggestedStart = recommendedLap?.startSeconds ?? initial;
+            time = Math.max(startTime, Math.min(data.durationSeconds, savedTimes.get(id) ?? suggestedStart));
             slider.min = String(startTime);
             slider.max = String(data.durationSeconds);
             slider.disabled = data.durationSeconds <= startTime;
@@ -496,6 +573,10 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     }
 
     slider.oninput = () => seek(Number(slider.value));
+    el('analysisLap').onchange = event => {
+        const lap = availableLaps().find(row => String(row.number) === event.target.value);
+        if (lap) seekSamePlace(lap);
+    };
     for (const width of widths) {
         el('mapWidth' + width).onclick = () => {
             mapWidth = width;
