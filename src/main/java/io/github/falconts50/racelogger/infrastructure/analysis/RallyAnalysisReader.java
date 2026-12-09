@@ -70,7 +70,7 @@ public final class RallyAnalysisReader {
         var samples = primary.overview();
         boolean evo = primary.format() != RecordingCsvFormat.RALLY;
         if (primary.format() == RecordingCsvFormat.EVO_DIAGNOSTIC) {
-            var diagnostic = evoIndex(primaryStamp, cancelled);
+            var diagnostic = evoIndex(primaryStamp, duration, cancelled);
             return new AnalysisData(duration, samples, diagnostic.trajectory(),
                     diagnostic.trajectory().isEmpty() ? "No usable EVO positions in this segment." : null,
                     diagnostic.instruments(), true, diagnostic.laps());
@@ -106,10 +106,10 @@ public final class RallyAnalysisReader {
         return index;
     }
 
-    private EvoAnalysisReader.Result evoIndex(FileStamp stamp, BooleanSupplier cancelled) throws IOException {
+    private EvoAnalysisReader.Result evoIndex(FileStamp stamp, double duration, BooleanSupplier cancelled) throws IOException {
         var index = evoIndexes.get(stamp);
         if (index == null) {
-            index = EvoAnalysisReader.read(stamp.path(), cancelled);
+            index = EvoAnalysisReader.read(stamp.path(), duration, cancelled);
             if (!stamp.equals(FileStamp.read(stamp.path())))
                 throw new IOException("EVO recording changed during analysis.");
             evoIndexes.put(stamp, index);
@@ -133,7 +133,7 @@ public final class RallyAnalysisReader {
         var primary = primaryIndex(stamp, cancelled);
         if (primary.format() == RecordingCsvFormat.EVO_DIAGNOSTIC) {
             double to = from + RallyTrajectoryReader.DETAIL_BLOCK_SECONDS;
-            var diagnostic = evoIndex(stamp, cancelled);
+            var diagnostic = evoIndex(stamp, primary.duration(), cancelled);
             var wheels = primary.wheels(csv, from, to, cancelled);
             if (!stamp.equals(FileStamp.read(csv))) throw new IOException("Recording changed during analysis.");
             return diagnostic.window(from, to, wheels);
