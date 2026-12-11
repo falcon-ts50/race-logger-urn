@@ -62,6 +62,7 @@ final class EvoAnalysisReader {
             double originX = Double.NaN, originZ = Double.NaN, distance = 0, lastEmit = Double.NEGATIVE_INFINITY;
             boolean startedOnLine = false, lapValid = true, lapPit = false;
             int previousCompletedLaps = -1;
+            double counterChangeAt = Double.NaN;
             PendingCrossing pending = null;
             Boolean previousAbs = null, previousTc = null;
             while ((line = csv.readLine()) != null) {
@@ -98,6 +99,10 @@ final class EvoAnalysisReader {
                 boolean valid = "1".equals(fields[25]);
                 int completedLaps = parsePositiveInt(fields[15]);
                 int lastLapMs = parsePositiveInt(fields[17]);
+                // EVO versions can update completed_laps/timer one graphics tick *before*
+                // the normalized-position wrap, or 70-165 ms afterwards (observed Imola vs Spa).
+                if (previousCompletedLaps >= 0 && completedLaps > previousCompletedLaps)
+                    counterChangeAt = time;
                 double gap = Double.isNaN(lastTime) ? 0 : time - lastTime;
                 double move = Double.isNaN(lastTime) ? 0 : Math.hypot(x - previousX, z - previousZ);
                 boolean jump = Double.isFinite(lastTime) && (gap <= 0 || gap > MAX_GRAPHICS_GAP
@@ -111,7 +116,7 @@ final class EvoAnalysisReader {
                             && lastLapMs > 0 && currentLapMs >= 0 && currentLapMs < 3500;
                     if (confirmed) {
                         // The stored spatial crossing, not this later counter update, defines the lap boundary.
-                        boolean complete = pending.startedOnLine() && !pending.inPit() && !jump;
+                        boolean complete = pending.startedOnLine() && !pending.inPit() && !inPit && !jump;
                         laps.add(new EvoLap(lapNo++, pending.lapStart(), pending.crossingTime(),
                                 complete ? lastLapMs : null, complete, complete && pending.valid(),
                                 pending.inPit()));
@@ -135,14 +140,36 @@ final class EvoAnalysisReader {
                         && Double.isFinite(previousPos) && previousPos > .9 && pos < .1
                         && gap > 0 && gap <= MAX_GRAPHICS_GAP && !jump;
                 if (crossing) {
-                    pending = new PendingCrossing(lapStart, time,
-                            previousCompletedLaps >= 0 ? previousCompletedLaps : completedLaps,
-                            startedOnLine, lapValid, lapPit);
-                    // Segment already changes at the real spatial boundary, before counter confirmation.
+                    boolean recentlyCounted = Double.isFinite(counterChangeAt)
+                            && time - counterChangeAt >= 0
+                            && time - counterChangeAt <= LAP_CONFIRMATION_WINDOW
+                            && lastLapMs > 0 && currentLapMs >= 0 && currentLapMs < 3500;
+                    // EVO can reset its lap clock at the very first out-lap crossing without
+                    // incrementing completed_laps or reporting any last-lap duration.
+                    // This is a visible boundary, but NEVER a ranked/complete lap.
+                    boolean firstOutlap = !startedOnLine && completedLaps == 0
+                            && currentLapMs >= 0 && currentLapMs < 3500
+                            && speed > 20 && !inPit;
+                    if (recentlyCounted || firstOutlap) {
+                        boolean complete = recentlyCounted && startedOnLine && !lapPit && !inPit;
+                        laps.add(new EvoLap(lapNo++, lapStart, time,
+                                complete ? lastLapMs : null, complete, complete && lapValid,
+                                lapPit || inPit));
+                        startedOnLine = true;
+                        lapStart = time;
+                        pending = null;
+                    } else {
+                        // Other EVO builds advance completed_laps shortly AFTER crossing.
+                        // Preserve the crossing time, but wait for an authoritative counter change.
+                        pending = new PendingCrossing(lapStart, time,
+                                previousCompletedLaps >= 0 ? previousCompletedLaps : completedLaps,
+                                startedOnLine, lapValid, lapPit);
+                    }
+                    // Route discontinuity at the spatial finish even if confirmation comes later.
                     segment++;
                     distance = 0;
-                    lapValid = true;
-                    lapPit = false;
+                    lapValid = valid;
+                    lapPit = inPit;
                 } else if (pending == null) {
                     lapValid &= valid;
                     lapPit |= inPit;
