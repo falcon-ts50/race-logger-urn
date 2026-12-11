@@ -1,0 +1,119 @@
+name: Publish v0.1.3
+
+# One-time stable release. The owner merges develop into main; only a successful
+# Windows/Linux build of that exact main commit is eligible for publication.
+on:
+  workflow_run:
+    workflows: ["Build Race Logger"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-v0.1.3
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the exact CI-tested commit
+        shell: bash
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+        run: |
+          set -euo pipefail
+          case "${#SHA}" in
+            40) object_format=sha1 ;;
+            64) object_format=sha256 ;;
+            *) echo "Unexpected Git object hash length" >&2; exit 1 ;;
+          esac
+          git init --object-format="$object_format" .
+          git remote add origin "$REPO_URL"
+          git fetch --no-tags --depth=1 origin "$SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$SHA"
+
+      - name: Confirm release version and absence of an already published release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)
+          if [ "$current" != "$SHA" ]; then
+            echo "Main has advanced beyond the tested commit; not releasing an old build."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version=$(python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse('pom.xml').getroot()
+          print(root.findtext('{http://maven.apache.org/POM/4.0.0}version') or '')
+          PY
+          )
+          if [ "$version" != "0.1.3" ]; then
+            echo "This is a one-time v0.1.3 release workflow; version=$version."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag="v$version"
+          state=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo missing)
+          if [ "$state" = "false" ]; then
+            echo "$tag is already published; not overwriting immutable release assets."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Download the Windows artifact from the successful main build
+        if: steps.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/RaceLogger
+          gh run download "$RUN_ID" --name RaceLogger-Windows-x64 --dir dist/RaceLogger --repo "$GH_REPO"
+          test -s dist/RaceLogger/RaceLogger.exe
+          ( cd dist && zip -q -r ../RaceLogger-v0.1.3-Windows-x64.zip RaceLogger )
+          test -s RaceLogger-v0.1.3-Windows-x64.zip
+          sha256sum RaceLogger-v0.1.3-Windows-x64.zip
+
+      - name: Upload asset and publish stable release as Latest
+        if: steps.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          TAG: ${{ steps.check.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo missing)
+          if [ "$draft" = "missing" ]; then
+            gh release create "$TAG" --draft --target "$SHA" \
+              --title "race-logger-urn $TAG" --notes-file docs/RELEASE-0.1.3.md
+          elif [ "$draft" != "true" ]; then
+            echo "Refusing to overwrite an already published release." >&2
+            exit 1
+          fi
+          gh release upload "$TAG" RaceLogger-v0.1.3-Windows-x64.zip --clobber
+          gh release edit "$TAG" --draft=false --latest
+          gh release view "$TAG" --json tagName,name,isDraft,isPrerelease,assets \
+            --jq '{tag:.tagName,name:.name,draft:.isDraft,prerelease:.isPrerelease,assets:[.assets[].name]}'
