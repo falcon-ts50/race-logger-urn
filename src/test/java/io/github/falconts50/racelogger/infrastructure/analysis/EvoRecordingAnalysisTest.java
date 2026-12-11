@@ -183,6 +183,50 @@ class EvoRecordingAnalysisTest {
     }
 
     @Test
+    void acceptsImolaLapCounterBeforePositionWrapAndCountZeroOutlap() throws Exception {
+        var store = new CsvRecordingStore(directory.toString());
+        var id = UUID.randomUUID();
+        long[] nanos = {0, 50_000_000, 70_000_000, 120_000_000, 170_000_000, 190_000_000,
+                240_000_000, 290_000_000, 310_000_000, 430_000_000, 500_000_000};
+        float[] npos = {.98f, .9998f, .0002f, .50f, .9998f, .0002f,
+                .50f, .9998f, .0002f, .001f, .10f};
+        int[] counts = {0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2};
+        int[] timers = {59000, 50, 67, 50000, 50, 67, 100000, 120000, 120010, 50, 6000};
+        int[] lastTimes = {0, 0, 0, 0, 80000, 80000, 80000, 80000, 80000, 76000, 76000};
+        try (var writer = store.create(id, Instant.now(), SessionMetadata.fromSimulator("Imola", ""),
+                RecordingCsvFormat.EVO_DIAGNOSTIC)) {
+            for (int i = 0; i < nanos.length; i++) {
+                var graphics = new TelemetryFrame.EvoDiagnostics(
+                        100 + i, 2, counts[i], timers[i], lastTimes[i], 1f,
+                        npos[i], 1, false, false, false, 5, true,
+                        0, 0, 0, 20f + i, 0, 50f + i);
+                RecordingCsvFormat.EVO_DIAGNOSTIC.write(writer, nanos[i],
+                        new TelemetryFrame(10 + i, .6f, .2f, 20f, 3, 5000,
+                                .1f, 220f, new TelemetryFrame.WheelSpeeds(10, 11, 12, 13), graphics));
+            }
+        }
+        var result = new RallyAnalysisReader().overview(store.path(id), null, () -> false);
+        assertThat(result.laps()).hasSize(4);
+        var outlap = result.laps().getFirst();
+        assertThat(outlap.complete()).isFalse();
+        assertThat(outlap.lapTimeMs()).isNull();
+        assertThat(outlap.endSeconds()).isCloseTo(.07, offset(.000001));
+
+        var beforeWrapCount = result.laps().get(1);
+        assertThat(beforeWrapCount.complete()).isTrue();
+        assertThat(beforeWrapCount.lapTimeMs()).isEqualTo(80000);
+        assertThat(beforeWrapCount.startSeconds()).isCloseTo(.07, offset(.000001));
+        assertThat(beforeWrapCount.endSeconds()).isCloseTo(.19, offset(.000001));
+
+        var afterWrapCount = result.laps().get(2);
+        assertThat(afterWrapCount.complete()).isTrue();
+        assertThat(afterWrapCount.lapTimeMs()).isEqualTo(76000);
+        // Counter became 2 at 0.43 s but crossing was at 0.31 s.
+        assertThat(afterWrapCount.endSeconds()).isCloseTo(.31, offset(.000001));
+        assertThat(result.laps().getLast().complete()).isFalse();
+    }
+
+    @Test
     void denseLateWindowStaysBoundedAndDoesNotUseAnOverviewBucketAsAReading() throws Exception {
         var path = directory.resolve("long.csv");
         try (var out = Files.newBufferedWriter(path)) {
