@@ -106,6 +106,36 @@ class AutoRecordingServiceTest {
     }
 
     @Test
+    void finishCurrentClosesCsvAndDiagnosticsWithoutExitingAppOrInstantlyRestarting() throws Exception {
+        var source = new FakeSimulator(Mode.ACTIVE_STATIONARY);
+        try (var fixture = fixture(source)) {
+            fixture.automatic.ready();
+            await(() -> fixture.recordings.status().samples() >= 5);
+            var activeId = UUID.fromString(fixture.recordings.status().recordingId());
+            var stop = fixture.automatic.finishCurrent();
+            assertThat(stop.state()).isEqualTo(RecordingStatus.State.STOPPING);
+            await(() -> !fixture.recordings.busy());
+            assertThat(fixture.recordings.status().state()).isEqualTo(RecordingStatus.State.COMPLETED);
+            assertThat(fixture.automatic.status().enabled()).isFalse();
+            assertThat(fixture.automatic.status().state()).isEqualTo(AutoRecordingStatus.State.PAUSED);
+            assertThat(fixture.store.list()).containsExactly(activeId);
+            assertThat(fixture.store.readDiagnostics(activeId).terminationReason())
+                    .isEqualTo(SessionDiagnostics.TerminationReason.MANUAL_STOP);
+            int opened = source.opened.get();
+            assertRemains(() -> !fixture.recordings.busy() && source.opened.get() == opened);
+            assertThatThrownBy(fixture.automatic::finishCurrent)
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("No recording");
+
+            // The application is still alive: re-enable detection for a different outing.
+            source.mode.set(Mode.ABSENT);
+            fixture.automatic.setEnabled(true);
+            await(() -> fixture.automatic.status().enabled());
+            assertThat(fixture.automatic.status().state()).isNotEqualTo(AutoRecordingStatus.State.PAUSED);
+        }
+        source.assertReleasedAndConfined();
+    }
+
+    @Test
     void sessionAbortedDuringHandoffStillFinishesWhenTheCollectorOnlySeesZeros() throws Exception {
         var source = new FakeSimulator(Mode.ACTIVE_STATIONARY);
         var gate = new CloseGate();
