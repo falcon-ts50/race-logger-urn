@@ -58,7 +58,8 @@ public final class EvoTelemetrySourceFactory implements TelemetrySourceFactory {
             int state = EvoPages.graphicsStatus(graphics.data());
             return switch (state) {
                 case 2 -> SessionState.LIVE;
-                case 0, 1, 3 -> SessionState.SUSPENDED;
+                case 0, 1 -> SessionState.MENU;
+                case 3 -> SessionState.SUSPENDED;
                 default -> SessionState.INACTIVE; // Unknown status: do not hang forever.
             };
         }

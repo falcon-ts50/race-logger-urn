@@ -199,6 +199,31 @@ test('normal UI hides and refuses manual controls until the server explicitly en
     assert.equal(p.el('toggleAuto').textContent, 'Enable automatic recording');
 });
 
+test('normal UI finalizes a recording without stopping the server or racing auto-restart', async () => {
+    const p = page(); // Debug controls are intentionally off.
+    await p.ready();
+    assert.equal(p.el('debugControls').hidden, true);
+    assert.equal(p.el('finishRecording').hidden, false);
+    assert.equal(p.el('finishRecording').disabled, false);
+    assert.equal(p.el('finishHelp').hidden, false);
+    await p.advance(200);
+    const old = p.take('/api/status');
+    const finish = p.click('finishRecording');
+    const request = p.take('/api/recording/finish', 'POST');
+    assert.equal(request.headers['X-Race-Logger'], '1');
+    assert.equal(p.el('finishRecording').disabled, true, 'do not submit twice');
+    await p.respond(request, {state: 'STOPPING', message: 'Stopping'});
+    await finish;
+    await p.respond(old, status('RECORDING', true));
+    assert.equal(p.el('state').textContent, 'STOPPING', 'old response must not reopen the file');
+    assert.equal(p.el('toggleAuto').textContent, 'Enable automatic recording');
+    await p.fresh(status('COMPLETED', false, 42));
+    assert.equal(p.el('finishRecording').hidden, true);
+    assert.equal(p.el('state').textContent, 'COMPLETED');
+    assert.equal(p.closeCalls, 0, 'the server remains running');
+    assert.equal(p.requests.filter(x => x.url.includes('/shutdown')).length, 0);
+});
+
 test('debug Stop ignores a pre-command status response and subsequent fresh polling still updates', async () => {
     const p = page();
     await p.ready({app: application({debugControls: true})});

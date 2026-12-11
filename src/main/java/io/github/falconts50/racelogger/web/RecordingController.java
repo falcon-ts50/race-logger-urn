@@ -70,6 +70,17 @@ public final class RecordingController {
         return ResponseEntity.accepted().body(automatic.stopManually());
     }
 
+    /** Finalize the current CSV without shutting down the local application. */
+    @PostMapping("/recording/finish")
+    public ResponseEntity<RecordingStatus> finish() {
+        requireRunning();
+        try {
+            return ResponseEntity.accepted().body(automatic.finishCurrent());
+        } catch (IllegalStateException failure) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, failure.getMessage());
+        }
+    }
+
     @PostMapping("/recording/auto/{enabled}")
     public AutoRecordingStatus automatic(@PathVariable boolean enabled) {
         requireRunning();

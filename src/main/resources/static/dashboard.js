@@ -26,6 +26,9 @@
         el('start').disabled = !available || !debug || active || !supported;
         el('stop').disabled = !available || !debug || !active || state === 'STOPPING';
         el('toggleAuto').disabled = !available || !supported;
+        el('finishRecording').hidden = !active;
+        el('finishHelp').hidden = !active;
+        el('finishRecording').disabled = !available || !active || state === 'STOPPING';
         uiSetText(el('toggleAuto'), autoEnabled ? 'Pause automatic recording' : 'Enable automatic recording');
         el('toggleAuto').setAttribute('aria-pressed', String(autoEnabled));
         el('exit').disabled = !pageAvailable || !application || pendingCommand !== null
@@ -279,6 +282,19 @@
         }, {debug: true});
     }
 
+    function finishCurrentRecording() {
+        return mutate('/api/recording/finish', recording => {
+            state = recording.state;
+            analysis.recordingChanged(recording);
+            uiSetText(el('state'), state);
+            setServerMessage(el('message'), recording.message);
+            automation({enabled: false, message:
+                'Recording finalized by user; enable automatic recording for the next session'});
+        }, {errorText: error => error.status === 409
+            ? 'There is no active recording to finish.'
+            : 'Could not finish the recording: {reason}'});
+    }
+
     function stopReadRequests() {
         analysis.hide();
         clearTimeout(refreshTimer);
@@ -458,6 +474,7 @@
     };
     el('start').onclick = () => manual('start');
     el('stop').onclick = () => manual('stop');
+    el('finishRecording').onclick = finishCurrentRecording;
     el('toggleAuto').onclick = () => mutate('/api/recording/auto/' + !autoEnabled, automation);
     el('exit').onclick = exitApplication;
     el('folderForm').onsubmit = async event => {
