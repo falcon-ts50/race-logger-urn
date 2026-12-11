@@ -298,8 +298,8 @@ class RecordingServiceTest {
         try {
             UUID id = UUID.fromString(service.start().recordingId());
             await(() -> service.status().samples() >= 5);
-            phase.set(TelemetrySource.SessionState.SUSPENDED);
-            await(() -> service.status().message().contains("EVO menu"));
+            phase.set(TelemetrySource.SessionState.MENU);
+            await(() -> service.status().message().contains("EVO main menu"));
             long before = service.status().samples();
             assertThat(service.active(id)).isTrue();
             assertThat(store.list()).containsExactly(id);
