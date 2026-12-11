@@ -20,6 +20,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -40,7 +41,18 @@ public final class AnalysisController {
                           String track, String car, Double durationSeconds, Boolean hasTrajectory, boolean nativeWheelSpeeds) { }
 
     public record HistoryEntry(@JsonUnwrapped Session session, boolean analysisAvailable, boolean diagnosticsAvailable,
-                               String diagnosticsFileName, boolean legacy) { }
+                               String diagnosticsFileName, boolean legacy,
+                               String sessionGroupId, int segmentIndex, int segmentCount) {
+        public HistoryEntry(Session session, boolean analysisAvailable, boolean diagnosticsAvailable,
+                            String diagnosticsFileName, boolean legacy) {
+            this(session, analysisAvailable, diagnosticsAvailable, diagnosticsFileName, legacy, null, 1, 1);
+        }
+
+        HistoryEntry grouped(String groupId, int index, int count) {
+            return new HistoryEntry(session, analysisAvailable, diagnosticsAvailable,
+                    diagnosticsFileName, legacy, groupId, index, count);
+        }
+    }
     public record History(List<HistoryEntry> recordings, List<String> warnings) { }
 
     @GetMapping("/analysis/sessions")
@@ -76,11 +88,55 @@ public final class AnalysisController {
                         descriptor.diagnosticsFileName(), descriptor.legacy()));
             });
         } catch (CancellationException interrupted) { throw busy(); }
+        groupAdjacentEvoSegments(entries);
         var byStart = Comparator.comparing(Session::startedAt).reversed().thenComparing(Session::fileName)
                 .thenComparing(Session::source).thenComparing(Session::id);
         entries.sort(Comparator.comparing(HistoryEntry::session, byStart));
         requireIdle(cancelled);
         return new History(entries, warnings);
+    }
+
+    /**
+     * A UI-only, inferred group. Keep every physical CSV and its UUID independent:
+     * menus, replay/pause and teleports can separate captures without ending the drive.
+     * The grouping is not a verified game session ID, and must never merge sample clocks.
+     */
+    static void groupAdjacentEvoSegments(List<HistoryEntry> history) {
+        var ordered = new ArrayList<>(history);
+        ordered.sort(Comparator.comparing((HistoryEntry entry) -> entry.session().startedAt())
+                .thenComparing(entry -> entry.session().id()));
+        int first = 0;
+        while (first < ordered.size()) {
+            int after = first + 1;
+            while (after < ordered.size() && likelyContinuation(ordered.get(after - 1), ordered.get(after))) after++;
+            int count = after - first;
+            if (count > 1) {
+                String groupId = ordered.get(first).session().id().toString();
+                for (int i = first; i < after; i++) {
+                    var current = ordered.get(i);
+                    int originalIndex = history.indexOf(current);
+                    if (originalIndex >= 0) history.set(originalIndex, current.grouped(groupId, i - first + 1, count));
+                }
+            }
+            first = after;
+        }
+    }
+
+    private static boolean likelyContinuation(HistoryEntry previous, HistoryEntry current) {
+        var a = previous.session();
+        var b = current.session();
+        if (!previous.analysisAvailable() || !current.analysisAvailable()
+                || !a.nativeWheelSpeeds() || !b.nativeWheelSpeeds()
+                // Historical 13-column EVO files lack positions but can belong to the same
+                // outing as newer diagnostic 32-column segments. Native wheel fields identify EVO.
+                || !a.source().equals(b.source()) || a.track() == null || a.track().isBlank()
+                || !a.track().equalsIgnoreCase(b.track())
+                || a.car() != null && b.car() != null && !a.car().isBlank() && !b.car().isBlank()
+                    && !a.car().equalsIgnoreCase(b.car())) return false;
+        Double elapsed = a.durationSeconds();
+        if (elapsed == null || !Double.isFinite(elapsed) || elapsed <= 0) return false;
+        double gap = Duration.between(a.startedAt(), b.startedAt()).toNanos() / 1e9 - elapsed;
+        return gap >= 0 && gap <= 90;
     }
 
     @GetMapping("/sessions/{id}/analysis")

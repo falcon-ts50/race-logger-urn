@@ -22,6 +22,7 @@ public final class RallyAnalysisReader {
     private final LinkedHashMap<FilesKey, RallyTrajectoryReader.Index> indexes = new LinkedHashMap<>(4, .75f, true);
 
     private final LinkedHashMap<FileStamp, PrimaryAnalysisRows.Index> primaryIndexes = new LinkedHashMap<>(4, .75f, true);
+    private final LinkedHashMap<FileStamp, EvoAnalysisReader.Result> evoIndexes = new LinkedHashMap<>(4, .75f, true);
 
     public record PedalWindow(double fromSeconds, double toSeconds, List<double[]> samples, boolean reduced) {}
 
@@ -49,6 +50,7 @@ public final class RallyAnalysisReader {
         checkCancelled(cancelled);
         try (var csv = new RecordingCsv(primary)) {
             String header = csv.readLine();
+            if (RecordingCsvFormat.EVO_DIAGNOSTIC.header().equals(header) || RecordingCsvFormat.EVO_EXTENDED.header().equals(header)) return new HistoryChannels(true, true);
             if (RecordingCsvFormat.EVO.header().equals(header)) return new HistoryChannels(false, true);
             if (RecordingCsvFormat.RALLY.header().equals(header))
                 return new HistoryChannels(RallyTrajectoryReader.hasTrajectory(probe, cancelled), false);
@@ -66,7 +68,13 @@ public final class RallyAnalysisReader {
         var primary = primaryIndex(primaryStamp, cancelled);
         double duration = primary.duration();
         var samples = primary.overview();
-        boolean evo = primary.format() == RecordingCsvFormat.EVO;
+        boolean evo = primary.format() != RecordingCsvFormat.RALLY;
+        if (primary.format() == RecordingCsvFormat.EVO_DIAGNOSTIC || primary.format() == RecordingCsvFormat.EVO_EXTENDED) {
+            var diagnostic = evoIndex(primaryStamp, duration, cancelled);
+            return new AnalysisData(duration, samples, diagnostic.trajectory(),
+                    diagnostic.trajectory().isEmpty() ? "No usable EVO positions in this segment." : null,
+                    diagnostic.instruments(), true, diagnostic.laps(), diagnostic.progress(), diagnostic.aids());
+        }
         if (evo || probeCsv == null || samples.isEmpty())
             return new AnalysisData(duration, samples, List.of(), null, List.of(), evo);
 
@@ -98,6 +106,18 @@ public final class RallyAnalysisReader {
         return index;
     }
 
+    private EvoAnalysisReader.Result evoIndex(FileStamp stamp, double duration, BooleanSupplier cancelled) throws IOException {
+        var index = evoIndexes.get(stamp);
+        if (index == null) {
+            index = EvoAnalysisReader.read(stamp.path(), duration, cancelled);
+            if (!stamp.equals(FileStamp.read(stamp.path())))
+                throw new IOException("EVO recording changed during analysis.");
+            evoIndexes.put(stamp, index);
+            if (evoIndexes.size() > 2) evoIndexes.pollFirstEntry();
+        }
+        return index;
+    }
+
     public PedalWindow pedals(Path csv, double from, double to, BooleanSupplier cancelled) throws IOException {
         checkCancelled(cancelled);
         var stamp = FileStamp.read(csv);
@@ -111,7 +131,14 @@ public final class RallyAnalysisReader {
         double from = RallyTrajectoryReader.blockStart(time);
         var stamp = FileStamp.read(csv);
         var primary = primaryIndex(stamp, cancelled);
-        if (primary.format() == RecordingCsvFormat.EVO) {
+        if (primary.format() == RecordingCsvFormat.EVO_DIAGNOSTIC) {
+            double to = from + RallyTrajectoryReader.DETAIL_BLOCK_SECONDS;
+            var diagnostic = evoIndex(stamp, primary.duration(), cancelled);
+            var wheels = primary.wheels(csv, from, to, cancelled);
+            if (!stamp.equals(FileStamp.read(csv))) throw new IOException("Recording changed during analysis.");
+            return diagnostic.window(from, to, wheels);
+        }
+        if (primary.format() != RecordingCsvFormat.RALLY) {
             double to = from + RallyTrajectoryReader.DETAIL_BLOCK_SECONDS;
             var wheels = primary.wheels(csv, from, to, cancelled);
             if (!stamp.equals(FileStamp.read(csv))) throw new IOException("Recording changed during analysis.");

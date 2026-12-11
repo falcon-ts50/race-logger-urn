@@ -28,7 +28,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     let mapWidth = 100;
     let detailUrl = null, detailWindow = null, detailPending = null, failedDetailBlock = null;
     const corners = ['fl', 'fr', 'rl', 'rr'];
-    let temperatureRange, pressureRange, startTime;
+    let temperatureRange, pressureRange, startTime, activeLapNumber = null, hasTyreMeasurements = false;
 
     function wheelRange(rows, column) {
         let min = Infinity, max = -Infinity;
@@ -140,12 +140,14 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
             ? (steer > 0 ? '+' : '') + uiNumber(steer * 100, 0) + '%' : '—';
         corners.forEach((corner, index) => {
             const pressure = valueAt(instruments, 5, index);
-            const kelvin = valueAt(instruments, 6, index);
+            const rawTemp = valueAt(instruments, 6, index);
+            const celsius = Number.isFinite(rawTemp) && data.nativeWheelSpeeds ? rawTemp
+                : Number.isFinite(rawTemp) ? rawTemp - 273.15 : null;
             el('pressure-' + corner).textContent = uiNumber(pressure, 1);
             const bar = el('bar-' + corner);
             bar.hidden = !Number.isFinite(pressure);
             if (!bar.hidden) bar.style.setProperty('--fill', Math.round(100 * inRange(pressure, pressureRange)) + '%');
-            el('temp-' + corner).textContent = Number.isFinite(kelvin) ? uiNumber(kelvin - 273.15, 1) : '—';
+            el('temp-' + corner).textContent = uiNumber(celsius, 1);
             const wheel = el('wheel-' + corner);
             const rpm = sample?.[1]?.[index], candidate = sample?.[2]?.[index];
             let assessment = Number.isFinite(rpm) ? 'unassessed' : 'missing';
@@ -157,13 +159,92 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
             wheel.setAttribute('data-assessment', assessment);
             // The display angle visualises input travel; road-wheel degrees are unavailable.
             if (index < 2) wheel.style.transform = Number.isFinite(steer) ? 'rotate(' + (steer * 28) + 'deg)' : '';
-            if (Number.isFinite(kelvin)) {
-                const hue = 210 - 188 * inRange(kelvin, temperatureRange);
+            if (Number.isFinite(rawTemp)) {
+                const hue = 210 - 188 * inRange(rawTemp, temperatureRange);
                 wheel.style.setProperty('--heat', 'hsl(' + hue + ' 68% var(--tyre-lightness))');
             } else {
                 wheel.style.removeProperty('--heat');
             }
         });
+    }
+
+
+    function refreshEvoLabels() {
+        const evo = !!data?.nativeWheelSpeeds;
+        uiSetText(el('trackOverviewTitle'), evo ? 'Circuit overview' : 'Stage overview');
+        uiSetText(el('tyresTitle'), evo && !hasTyreMeasurements ? 'Wheels' : 'Tyres');
+        uiSetText(el('slipTitle'), evo ? 'Braking & traction' : 'Body slip');
+        el('slipReading').hidden = evo;
+        el('evoGripReading').hidden = !evo;
+        for (const corner of corners) {
+            for (const cls of ['tyre-pressure', 'tyre-temp']) {
+                el((cls === 'tyre-pressure' ? 'pressure-line-' : 'temp-line-') + corner).hidden = evo && !hasTyreMeasurements;
+            }
+        }
+        uiSetText(el('slipHelp'), evo
+            ? 'ABS/TC indicate electronic intervention, not whether the driver made the optimal decision. Raw slip is uncalibrated.'
+            : 'Angle between body and travel above 18 km/h. Hatching starts at 8°.');
+        uiSetText(el('tyreHelp'), evo
+            ? hasTyreMeasurements
+                ? 'EVO tyre core temperatures (°C) and pressures (psi) are provisional; validate on track. Wheel RPM are signed.'
+                : 'No tyre pressure or temperature in this EVO recording. Wheel RPM are available.'
+            : data?.instruments?.length
+                ? 'Colour shows temperature and blue bars show pressure within this run. An amber outline marks possible lock-up under straight braking. Units and wheel order are provisional.'
+                : 'Tyre pressure and temperature are unavailable for this recording.');
+    }
+
+    function updateEvoGrip(primary) {
+        if (!data?.nativeWheelSpeeds) return;
+        const reading = el('evoGripReading');
+        const aids = data.evoAids || [];
+        const right = atOrAfter(aids, time);
+        const first = aids[right], prior = aids[right - 1];
+        const aid = !prior || (first && first[0] - time < time - prior[0]) ? first : prior;
+        // Never hold the last observed ABS/TC status across a menu, missing packets or teleport.
+        const current = aid && Math.abs(aid[0] - time) <= .12 ? aid : null;
+        const brake = valueAt(primary, 3), gas = valueAt(primary, 2);
+        let state, evidence, severity = 'unknown';
+        if (!Number.isFinite(brake) || !Number.isFinite(gas)) {
+            state = 'No control data';
+            evidence = 'Pedal telemetry is unavailable at this position.';
+        } else if (brake >= .15) {
+            if (!current) {
+                state = 'Braking · no assessment';
+                evidence = 'No synchronized ABS sample.';
+            } else if (current[2] === true) {
+                state = 'ABS intervening';
+                evidence = 'Confirmed ABS intervention. Not proof of excessive braking.';
+                severity = 'aid';
+            } else {
+                state = 'ABS not intervening';
+                evidence = 'No ABS intervention in this sample; braking quality is not assessed.';
+                severity = 'neutral';
+            }
+        } else if (gas >= .15) {
+            if (!current || current[3] === null || current[3] === undefined) {
+                state = 'Acceleration · no TC data';
+                evidence = 'Wheelspin cannot be classified from wheel RPM alone.';
+            } else if (current[3] === true) {
+                state = 'TC intervening';
+                evidence = 'Confirmed TC intervention. Throttle quality still needs context.';
+                severity = 'aid';
+            } else {
+                state = 'TC not intervening';
+                evidence = 'No TC intervention in this sample; wheelspin is not excluded.';
+                severity = 'neutral';
+            }
+        } else {
+            state = 'Coasting / low pedal input';
+            evidence = 'No braking or acceleration assessment in this phase.';
+            severity = 'neutral';
+        }
+        const rawSlip = current?.[4];
+        const evidenceText = uiText(evidence) + (Number.isFinite(rawSlip) && (gas >= .15 || brake >= .15)
+                ? ' ' + uiText('Max |raw slip ratio|: {value}.', {value: uiNumber(rawSlip, 2)})
+                : '');
+        reading.setAttribute('data-severity', severity);
+        uiSetText(el('evoGripState'), state);
+        uiSetText(el('evoGripEvidence'), evidenceText);
     }
 
     function showLoad(value, outputId, directionId, axis, positive, negative) {
@@ -238,9 +319,88 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         return route;
     }
 
+
+    function availableLaps() {
+        return Array.isArray(data?.laps) ? data.laps : [];
+    }
+
+    // The map displays one lap at a time; speed, pedals and wheel samples stay on
+    // the original recording clock. Normalized positions allow changing laps without
+    // jumping to an unrelated corner or to the same elapsed-time fraction.
+    function setLapMap(lap) {
+        if (!lap || lap.number === activeLapNumber) return;
+        activeLapNumber = lap.number;
+        const rows = data.trajectory.filter(row => row[0] >= lap.startSeconds && row[0] <= lap.endSeconds);
+        // Physical distance in EVO can reset at start/finish or after a pit teleport.
+        // Rebase each continuous map segment monotonically: a later reset must not
+        // make the "whole circuit" length zero or break distance navigation.
+        let cumulative = 0, previous = null;
+        map.setRows(rows.map(row => {
+            const adjusted = row.slice();
+            if (previous && row[4] === previous[4]) {
+                const delta = Number.isFinite(row[12]) && Number.isFinite(previous[12])
+                    ? row[12] - previous[12] : NaN;
+                if (Number.isFinite(delta) && delta >= 0)
+                    cumulative += delta;
+                else if (!Number.isFinite(delta))
+                    cumulative += Math.hypot(row[1] - previous[1], row[2] - previous[2]);
+            }
+            adjusted[12] = cumulative;
+            previous = row;
+            return adjusted;
+        }));
+        distanceSlider.max = String(map.totalDistance() || 0);
+        el('analysisLap').value = String(lap.number);
+    }
+
+    function lapAtTime(seconds) {
+        const laps = availableLaps();
+        return laps.find(lap => seconds >= lap.startSeconds && seconds < lap.endSeconds)
+            || laps.find(lap => seconds === lap.endSeconds)
+            || laps.at(-1);
+    }
+
+    function seekSamePlace(nextLap) {
+        const currentRows = (data.evoProgress || []).filter(row => row[0] >= (lapAtTime(time)?.startSeconds ?? 0)
+            && row[0] <= (lapAtTime(time)?.endSeconds ?? data.durationSeconds));
+        const nearest = currentRows.reduce((chosen, row) =>
+            !chosen || Math.abs(row[0] - time) < Math.abs(chosen[0] - time) ? row : chosen, null);
+        const fraction = Number.isFinite(nearest?.[1]) ? nearest[1]
+            : (time - (lapAtTime(time)?.startSeconds ?? 0)) /
+                Math.max(.001, (lapAtTime(time)?.endSeconds ?? data.durationSeconds)
+                    - (lapAtTime(time)?.startSeconds ?? 0));
+        const targetRows = (data.evoProgress || []).filter(row => row[0] >= nextLap.startSeconds
+            && row[0] <= nextLap.endSeconds && Number.isFinite(row[1]));
+        const target = targetRows.reduce((chosen, row) =>
+            !chosen || Math.abs(row[1] - fraction) < Math.abs(chosen[1] - fraction) ? row : chosen, null);
+        const fallback = nextLap.startSeconds + Math.max(0, Math.min(1, fraction))
+            * (nextLap.endSeconds - nextLap.startSeconds);
+        seek(target?.[0] ?? fallback);
+    }
+
+    function prepareLapSelector() {
+        const laps = availableLaps();
+        el('evoLapControls').hidden = laps.length < 2;
+        const select = el('analysisLap');
+        select.replaceChildren();
+        const russian = uiLocale().startsWith('ru');
+        for (const lap of laps) {
+            const option = document.createElement('option');
+            option.value = String(lap.number);
+            const status = !lap.complete ? (russian ? 'неполный' : 'partial')
+                : !lap.valid ? (russian ? 'вне зачёта' : 'invalid') : '';
+            const lapTime = Number.isFinite(lap.lapTimeMs) ? clock(lap.lapTimeMs / 1000, true) : '';
+            option.textContent = (russian ? 'Круг ' : 'Lap ') + lap.number
+                + (lapTime ? ' · ' + lapTime : '') + (status ? ' · ' + status : '');
+            select.append(option);
+        }
+        activeLapNumber = null;
+    }
+
     function seek(seconds = time, loadDetails = true) {
         if (!data) return;
         time = Math.max(startTime, Math.min(data.durationSeconds, seconds));
+        if (availableLaps().length) setLapMap(lapAtTime(time));
         slider.value = String(time);
         el('analysisClock').textContent = clock(time, true);
         slider.setAttribute('aria-valuetext', clock(time, true));
@@ -256,6 +416,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         const longitudinal = route?.longitudinal ?? valueAt(instruments, 2);
         const lateral = route?.lateral ?? valueAt(instruments, 3);
         const slip = valueAt(instruments, 4);
+        updateEvoGrip(primary);
         showLoad(longitudinal, 'analysisLong', 'longDirection', 'Longitudinal', 'Rearward', 'Forward');
         showLoad(lateral, 'analysisLat', 'latDirection', 'Lateral', 'Rightward', 'Leftward');
         el('analysisSlip').textContent = uiNumber(slip, 1);
@@ -280,6 +441,10 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         seek(time, loadDetails);
     }
 
+    window.addEventListener('race-logger-languagechange', () => {
+        if (data) { refreshEvoLabels(); seek(time, false); }
+    });
+
     window.addEventListener('race-theme-change', () => {
         palette = null;
         render(false);
@@ -297,6 +462,9 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         detailWindow = null;
         failedDetailBlock = null;
         map.setRows([]);
+        hasTyreMeasurements = false;
+        activeLapNumber = null;
+        el('evoLapControls').hidden = true;
         el('detailFallback').hidden = true;
         el('analysisContent').hidden = true;
         el('trajectoryCursor').hidden = true;
@@ -363,7 +531,12 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
             clearPlots();
             data = result;
             activeKey = id;
-            map.setRows(data.trajectory);
+            prepareLapSelector();
+            if (availableLaps().length) {
+                map.setRows([]);
+            } else {
+                map.setRows(data.trajectory);
+            }
             const hasPositions = data.trajectory.length > 0;
             el('mapNavigation').hidden = !hasPositions;
             el('mapWidthControls').hidden = !hasPositions;
@@ -379,17 +552,18 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
             const firstCommon = Math.max(startTime, data.trajectory[0]?.[0] ?? startTime, instruments[0]?.[0] ?? startTime);
             const initial = firstCommon - startTime <= .25 && (!data.samples.length || bracket(data.samples, firstCommon, 4))
                 ? firstCommon : startTime;
-            time = Math.max(startTime, Math.min(data.durationSeconds, savedTimes.get(id) ?? initial));
+            const recommendedLap = availableLaps().filter(lap => lap.complete && lap.valid).at(-1)
+                || availableLaps().filter(lap => lap.complete).at(-1);
+            const suggestedStart = recommendedLap?.startSeconds ?? initial;
+            time = Math.max(startTime, Math.min(data.durationSeconds, savedTimes.get(id) ?? suggestedStart));
             slider.min = String(startTime);
             slider.max = String(data.durationSeconds);
             slider.disabled = data.durationSeconds <= startTime;
+            hasTyreMeasurements = data.nativeWheelSpeeds && instruments.some(row =>
+                (row[5] || []).some(Number.isFinite) || (row[6] || []).some(Number.isFinite));
             pressureRange = wheelRange(instruments, 5);
             temperatureRange = wheelRange(instruments, 6);
-            uiSetText(el('tyreHelp'), data.nativeWheelSpeeds
-                ? 'Each wheel shows signed RPM. EVO lock-up assessment requires calibration.'
-                : instruments.length
-                ? 'Colour shows temperature and blue bars show pressure within this run. An amber outline marks possible lock-up under straight braking. Units and wheel order are provisional.'
-                : 'Tyre pressure and temperature are unavailable for this recording.');
+            refreshEvoLabels();
             uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
             el('trajectoryNotice').hidden = data.trajectory.length > 0;
             el('trajectoryLegend').hidden = !data.trajectory.length;
@@ -496,6 +670,10 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     }
 
     slider.oninput = () => seek(Number(slider.value));
+    el('analysisLap').onchange = event => {
+        const lap = availableLaps().find(row => String(row.number) === event.target.value);
+        if (lap) seekSamePlace(lap);
+    };
     for (const width of widths) {
         el('mapWidth' + width).onclick = () => {
             mapWidth = width;
