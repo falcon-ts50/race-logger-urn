@@ -166,3 +166,29 @@ CSV. This is native Windows API/packaging coverage, not an actual EVO game test.
 User check for the test ZIP: drive, open settings for more than five seconds,
 resume (same recording), exit EVO completely (recording completes in a few
 seconds), then reopen EVO (new recording). Keep the previous ZIP and recordings.
+
+## EVO finish timing: before *or* after position wrap (11 Dec 2026)
+
+The 11 Dec 2026 single-file Imola capture (Audi RS 6 Avant, 437,063
+samples, EVO_EXTENDED 45 columns) showed nine continuous `npos` wraps but
+only eight increments of `completed_laps`. The first wrap completed the
+out-lap without a counter increment and `last_lap_ms` remained zero.
+
+Unlike the earlier Spa 017 recording, where the counter reset was delayed by
+70–165 ms **after** the coordinate wrap, Imola increments the counter/timer
+**before** the wrap (typically 15–19 ms, up to 132 ms). A detector requiring
+an *after*-wrap counter increment would incorrectly display all laps on one
+map, without a lap selector.
+
+The lap reader now supports either ordering. It holds a bounded recent counter
+update, accepts an already-counted wrap with a short current-lap timer, or
+waits for a post-wrap counter update as before. The first count-zero
+out-lap still ends at a continuous finish wrap with a new small timer,
+but is always marked **partial / not ranked**. Coordinate teleports must
+still be rejected by the displacement guard, and pit passages cannot be
+promoted to validated completed laps.
+
+A synthetic regression covers a count-zero out-lap, a counter increment
+20 ms before a wrap, and a delayed increment 120 ms after a wrap; the
+boundary is anchored to the position wrap rather than the delayed counter.
+Raw user recordings are not part of this public repository.
