@@ -19,7 +19,9 @@
 <header>
     <div><h1 class="brand-wordmark"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">race-logger-<span class="brand-signature">urn</span></span></h1>
         <p id="simulatorCaption" class="muted" data-ui>Local telemetry</p></div>
-    <div class="header-actions">
+    <div class="header-meta">
+        <small id="appVersion" class="app-version" hidden></small>
+        <div class="header-actions">
         <label class="language-picker" for="interfaceLanguage"><span data-ui>Language</span>
             <select id="interfaceLanguage"><option lang="en" value="en">English</option><option lang="ru" value="ru">Русский</option></select></label>
         <fieldset class="theme-switch" id="themeSwitch">
@@ -30,6 +32,7 @@
         </fieldset>
         <strong id="state" data-ui>Connecting...</strong>
         <button id="exit" disabled data-ui>Exit application</button>
+        </div>
     </div>
 </header>
 <p id="applicationMessage" class="muted" data-ui>Connecting to the application.</p><p id="presenceMessage" role="status"></p>
@@ -82,7 +85,7 @@
                     <button id="distanceForward" type="button" data-ui-aria-label aria-label="Forward 5 metres">+5 <span data-ui>m</span></button>
                 </div>
                 <div class="overview-heading">
-                    <h4 data-ui>Stage overview</h4>
+                    <h4 id="trackOverviewTitle" data-ui>Stage overview</h4>
                     <span data-ui>Click or drag along the route</span>
                 </div>
                 <div class="plot-frame overview-frame">
@@ -98,23 +101,23 @@
                     <span class="steering-readout"><span data-ui>Steering input</span> <b id="analysisSteer">—</b></span></div>
                 <div class="tyre-grid">
                         <div class="tyre-reading fl"><span class="wheel-label" data-ui>Front left</span>
-                            <span class="tyre-temp"><strong id="temp-fl">—</strong> °C</span>
-                            <span class="tyre-pressure"><i class="pressure-bar" id="bar-fl" aria-hidden="true"></i><strong id="pressure-fl">—</strong> psi</span>
+                            <span class="tyre-temp" id="temp-line-fl"><strong id="temp-fl">—</strong> °C</span>
+                            <span class="tyre-pressure" id="pressure-line-fl"><i class="pressure-bar" id="bar-fl" aria-hidden="true"></i><strong id="pressure-fl">—</strong> psi</span>
                             <span class="tyre-rpm"><strong id="rpm-fl">—</strong> <span data-ui>rpm</span></span>
                             <span id="lock-fl" class="lock-state" data-ui>No wheel data</span></div>
                         <div class="tyre-reading fr"><span class="wheel-label" data-ui>Front right</span>
-                            <span class="tyre-temp"><strong id="temp-fr">—</strong> °C</span>
-                            <span class="tyre-pressure"><i class="pressure-bar" id="bar-fr" aria-hidden="true"></i><strong id="pressure-fr">—</strong> psi</span>
+                            <span class="tyre-temp" id="temp-line-fr"><strong id="temp-fr">—</strong> °C</span>
+                            <span class="tyre-pressure" id="pressure-line-fr"><i class="pressure-bar" id="bar-fr" aria-hidden="true"></i><strong id="pressure-fr">—</strong> psi</span>
                             <span class="tyre-rpm"><strong id="rpm-fr">—</strong> <span data-ui>rpm</span></span>
                             <span id="lock-fr" class="lock-state" data-ui>No wheel data</span></div>
                         <div class="tyre-reading rl"><span class="wheel-label" data-ui>Rear left</span>
-                            <span class="tyre-temp"><strong id="temp-rl">—</strong> °C</span>
-                            <span class="tyre-pressure"><i class="pressure-bar" id="bar-rl" aria-hidden="true"></i><strong id="pressure-rl">—</strong> psi</span>
+                            <span class="tyre-temp" id="temp-line-rl"><strong id="temp-rl">—</strong> °C</span>
+                            <span class="tyre-pressure" id="pressure-line-rl"><i class="pressure-bar" id="bar-rl" aria-hidden="true"></i><strong id="pressure-rl">—</strong> psi</span>
                             <span class="tyre-rpm"><strong id="rpm-rl">—</strong> <span data-ui>rpm</span></span>
                             <span id="lock-rl" class="lock-state" data-ui>No wheel data</span></div>
                         <div class="tyre-reading rr"><span class="wheel-label" data-ui>Rear right</span>
-                            <span class="tyre-temp"><strong id="temp-rr">—</strong> °C</span>
-                            <span class="tyre-pressure"><i class="pressure-bar" id="bar-rr" aria-hidden="true"></i><strong id="pressure-rr">—</strong> psi</span>
+                            <span class="tyre-temp" id="temp-line-rr"><strong id="temp-rr">—</strong> °C</span>
+                            <span class="tyre-pressure" id="pressure-line-rr"><i class="pressure-bar" id="bar-rr" aria-hidden="true"></i><strong id="pressure-rr">—</strong> psi</span>
                             <span class="tyre-rpm"><strong id="rpm-rr">—</strong> <span data-ui>rpm</span></span>
                             <span id="lock-rr" class="lock-state" data-ui>No wheel data</span></div>
                     <div class="chassis" aria-hidden="true">
@@ -158,7 +161,11 @@
             <section class="analysis-card slip-card" aria-labelledby="slipTitle">
                 <h3 id="slipTitle" data-ui>Body slip</h3>
                 <div id="slipReading" class="slip-reading"><i class="slip-key"></i><strong id="analysisSlip">—</strong><span>°</span></div>
-                <p class="analysis-note" data-ui>Angle between body and travel above 18 km/h. Hatching starts at 8°.</p>
+                <div id="evoGripReading" class="evo-grip" role="status" hidden>
+                    <strong id="evoGripState">—</strong>
+                    <span id="evoGripEvidence"></span>
+                </div>
+                <p id="slipHelp" class="analysis-note" data-ui>Angle between body and travel above 18 km/h. Hatching starts at 8°.</p>
             </section>
         </aside>
     </div>

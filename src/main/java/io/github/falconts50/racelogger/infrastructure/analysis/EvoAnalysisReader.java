@@ -3,6 +3,7 @@ package io.github.falconts50.racelogger.infrastructure.analysis;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.InstrumentPoint;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.TrackPoint;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.EvoLap;
+import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.EvoAid;
 import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
 
 import java.io.IOException;
@@ -18,12 +19,20 @@ import java.util.function.BooleanSupplier;
  */
 final class EvoAnalysisReader {
     private static final double MAX_GRAPHICS_GAP = .25;
+    private static final double LAP_CONFIRMATION_WINDOW = .75;
+    /**
+     * EVO updates normalized position near the finish line before it updates the completed-lap
+     * counter and lap timer (about 100-170 ms later on observed Spa-Francorchamps captures).
+     * Retain the actual spatial crossing time, but only publish a lap after game confirmation.
+     */
+    private record PendingCrossing(double lapStart, double crossingTime, int completedBefore,
+                                   boolean startedOnLine, boolean valid, boolean inPit) { }
     private static final double MIN_DISPLAY_INTERVAL = .055;
     private static final double MAX_PLAUSIBLE_G = 8.0; // Plausibility threshold; never silently display corrupted peaks.
     private static final int MAX_DISPLAY_POINTS = 32_768;
 
     record Result(List<TrackPoint> trajectory, List<InstrumentPoint> instruments, List<EvoLap> laps,
-                  List<double[]> progress) {
+                  List<double[]> progress, List<EvoAid> aids) {
         RallyAnalysisReader.TrajectoryWindow window(double start, double end,
                 List<AnalysisData.WheelPoint> wheels) {
             var points = trajectory.stream().filter(p -> p.seconds() >= start - .05 && p.seconds() <= end + .05).toList();
@@ -39,20 +48,27 @@ final class EvoAnalysisReader {
         var readings = new ArrayList<InstrumentPoint>();
         var laps = new ArrayList<EvoLap>();
         var progress = new ArrayList<double[]>();
+        var aids = new ArrayList<EvoAid>();
         try (var csv = new RecordingCsv(path)) {
-            if (!RecordingCsvFormat.EVO_DIAGNOSTIC.header().equals(csv.readLine()))
+            String header = csv.readLine();
+            boolean extended = RecordingCsvFormat.EVO_EXTENDED.header().equals(header);
+            if (!extended && !RecordingCsvFormat.EVO_DIAGNOSTIC.header().equals(header))
                 throw new IOException("Not an EVO diagnostic recording.");
             String line;
             long rows = 0;
             int lastGraphicsPacket = Integer.MIN_VALUE, segment = 0, lapNo = 1;
             double firstTime = Double.NaN, lapStart = 0, lastTime = Double.NaN;
-            double previousX = 0, previousZ = 0, previousPos = Double.NaN, previousLapTime = Double.NaN;
+            double previousX = 0, previousZ = 0, previousPos = Double.NaN;
             double originX = Double.NaN, originZ = Double.NaN, distance = 0, lastEmit = Double.NEGATIVE_INFINITY;
             boolean startedOnLine = false, lapValid = true, lapPit = false;
+            int previousCompletedLaps = -1;
+            PendingCrossing pending = null;
+            Boolean previousAbs = null, previousTc = null;
             while ((line = csv.readLine()) != null) {
                 if ((++rows & 255) == 0) RallyAnalysisReader.checkCancelled(cancelled);
                 var fields = line.split(",", -1);
-                if (fields.length != 32) throw new IOException("Malformed EVO diagnostic sample.");
+                if (fields.length != (extended ? 45 : 32))
+                    throw new IOException("Malformed EVO diagnostic sample.");
                 if (fields[13].isEmpty()) continue;
                 int packet;
                 double time, x, z, pos, speed, currentLapMs;
@@ -80,31 +96,65 @@ final class EvoAnalysisReader {
                 }
                 boolean inPit = "1".equals(fields[21]) || "1".equals(fields[22]);
                 boolean valid = "1".equals(fields[25]);
+                int completedLaps = parsePositiveInt(fields[15]);
+                int lastLapMs = parsePositiveInt(fields[17]);
                 double gap = Double.isNaN(lastTime) ? 0 : time - lastTime;
-                boolean crossing = Double.isFinite(previousPos) && previousPos > .9 && pos < .1
-                        && gap > 0 && gap <= MAX_GRAPHICS_GAP
-                        && (currentLapMs < 3500 || currentLapMs < previousLapTime);
-                if (crossing) {
-                    int lastLapMs = parsePositiveInt(fields[17]);
-                    // First fragment before the first observed line crossing is an out-lap.
-                    boolean complete = startedOnLine && lastLapMs > 0 && !lapPit && gap < .25;
-                    laps.add(new EvoLap(lapNo++, lapStart, time, complete ? lastLapMs : null,
-                            complete, complete && lapValid, lapPit));
-                    startedOnLine = true;
-                    lapStart = time;
-                    lapValid = true;
-                    lapPit = false;
-                    segment++;
-                    distance = 0;
-                }
-                lapValid &= valid;
-                lapPit |= inPit;
                 double move = Double.isNaN(lastTime) ? 0 : Math.hypot(x - previousX, z - previousZ);
                 boolean jump = Double.isFinite(lastTime) && (gap <= 0 || gap > MAX_GRAPHICS_GAP
                         || move > 3 + Math.max(0, speed) / 3.6 * Math.max(gap, 0) * 4);
-                if (jump && !crossing) segment++;
+
+                if (pending != null) {
+                    double confirmationDelay = time - pending.crossingTime();
+                    boolean confirmed = confirmationDelay >= 0
+                            && confirmationDelay <= LAP_CONFIRMATION_WINDOW
+                            && completedLaps > pending.completedBefore()
+                            && lastLapMs > 0 && currentLapMs >= 0 && currentLapMs < 3500;
+                    if (confirmed) {
+                        // The stored spatial crossing, not this later counter update, defines the lap boundary.
+                        boolean complete = pending.startedOnLine() && !pending.inPit() && !jump;
+                        laps.add(new EvoLap(lapNo++, pending.lapStart(), pending.crossingTime(),
+                                complete ? lastLapMs : null, complete, complete && pending.valid(),
+                                pending.inPit()));
+                        startedOnLine = true;
+                        lapStart = pending.crossingTime();
+                        // While EVO's lap counter was delayed, validity still referred to the old lap.
+                        // Start evaluating the new lap only with the confirmed counter value.
+                        lapValid = valid;
+                        lapPit = inPit;
+                        pending = null;
+                    } else if (confirmationDelay > LAP_CONFIRMATION_WINDOW || jump) {
+                        // An unconfirmed position reset is a discontinuity, not a counted lap.
+                        lapValid &= pending.valid();
+                        lapPit |= pending.inPit();
+                        pending = null;
+                    }
+                }
+                // Coordinates move continuously across start/finish while the game timer may still
+                // show the *previous* lap. Reject jumps caused by teleporting to the pit box.
+                boolean crossing = pending == null
+                        && Double.isFinite(previousPos) && previousPos > .9 && pos < .1
+                        && gap > 0 && gap <= MAX_GRAPHICS_GAP && !jump;
+                if (crossing) {
+                    pending = new PendingCrossing(lapStart, time,
+                            previousCompletedLaps >= 0 ? previousCompletedLaps : completedLaps,
+                            startedOnLine, lapValid, lapPit);
+                    // Segment already changes at the real spatial boundary, before counter confirmation.
+                    segment++;
+                    distance = 0;
+                    lapValid = true;
+                    lapPit = false;
+                } else if (pending == null) {
+                    lapValid &= valid;
+                    lapPit |= inPit;
+                }
+                if (jump) segment++;
                 if (!crossing && !jump) distance += move;
-                boolean send = crossing || jump || time - lastEmit >= displayInterval;
+                boolean absActive = "1".equals(fields[23]);
+                Boolean tcActive = !extended ? null : "1".equals(fields[44]) ? Boolean.TRUE
+                        : "0".equals(fields[44]) ? Boolean.FALSE : null;
+                boolean aidChange = previousAbs == null || absActive != previousAbs
+                        || !java.util.Objects.equals(previousTc, tcActive);
+                boolean send = crossing || jump || aidChange || time - lastEmit >= displayInterval;
                 if (send && route.size() < MAX_DISPLAY_POINTS) {
                     Float longitudinal = validG(fields[28]);
                     Float lateral = validG(fields[26]);
@@ -116,14 +166,21 @@ final class EvoAnalysisReader {
                             feltRight, forwardX, forwardZ, null, segment,
                             null, null, distance));
                     progress.add(new double[]{time, pos});
+                    Float[] pressures = extended ? tyreValues(fields, 32, 1, 100) : null;
+                    Float[] coreTemperatures = extended ? tyreValues(fields, 36, -30, 180) : null;
                     readings.add(new InstrumentPoint(time, segment, longitudinal, feltRight,
-                            null, null, null));
+                            null, pressures, coreTemperatures));
+                    aids.add(new EvoAid(time, segment, absActive, tcActive,
+                            extended ? maximumRawSlip(fields) : null,
+                            finiteRaw(fields[2]), finiteRaw(fields[3])));
                     lastEmit = time;
                 }
+                previousAbs = absActive;
+                previousTc = tcActive;
                 previousX = x;
                 previousZ = z;
                 previousPos = pos;
-                previousLapTime = currentLapMs;
+                previousCompletedLaps = completedLaps;
                 lastTime = time;
             }
             if (!Double.isNaN(lastTime)) {
@@ -134,7 +191,44 @@ final class EvoAnalysisReader {
         // A stationary trace contains valid position samples but is not a useful trajectory.
         if (route.size() < 2 || route.getLast().distanceMetres() < 2 && laps.size() == 1) route.clear();
         return new Result(List.copyOf(route), List.copyOf(readings), List.copyOf(laps),
-                List.copyOf(progress));
+                List.copyOf(progress), List.copyOf(aids));
+    }
+
+    private static float finiteRaw(String text) {
+        try {
+            float value = Float.parseFloat(text);
+            return Float.isFinite(value) ? value : 0f;
+        } catch (NumberFormatException ignored) {
+            return 0f;
+        }
+    }
+
+    private static Float[] tyreValues(String[] fields, int start, float min, float max) {
+        var values = new Float[4];
+        boolean any = false;
+        for (int i = 0; i < 4; i++) {
+            float value = finiteRaw(fields[start + i]);
+            if (value > min && value <= max && value != 0f) {
+                values[i] = value;
+                any = true;
+            }
+        }
+        // Never promote unpopulated, zero-filled shared-memory channels to tyre readings.
+        return any ? values : null;
+    }
+
+    /** Raw EVO ratios are displayed as evidence only, not a brake/traction verdict. */
+    private static Float maximumRawSlip(String[] fields) {
+        Float greatest = null;
+        for (int i = 40; i < 44; i++) {
+            try {
+                float value = Float.parseFloat(fields[i]);
+                if (!Float.isFinite(value) || Math.abs(value) > 10) continue;
+                float magnitude = Math.abs(value);
+                if (greatest == null || magnitude > greatest) greatest = magnitude;
+            } catch (NumberFormatException ignored) { /* Raw source did not expose this wheel. */ }
+        }
+        return greatest;
     }
 
     private static int parsePositiveInt(String text) {

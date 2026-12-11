@@ -127,7 +127,8 @@ public final class AnalysisController {
         var b = current.session();
         if (!previous.analysisAvailable() || !current.analysisAvailable()
                 || !a.nativeWheelSpeeds() || !b.nativeWheelSpeeds()
-                || !Boolean.TRUE.equals(a.hasTrajectory()) || !Boolean.TRUE.equals(b.hasTrajectory())
+                // Historical 13-column EVO files lack positions but can belong to the same
+                // outing as newer diagnostic 32-column segments. Native wheel fields identify EVO.
                 || !a.source().equals(b.source()) || a.track() == null || a.track().isBlank()
                 || !a.track().equalsIgnoreCase(b.track())
                 || a.car() != null && b.car() != null && !a.car().isBlank() && !b.car().isBlank()

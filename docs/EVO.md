@@ -61,3 +61,79 @@ The user supplied `recordings.zip` from EVO 0.9.1: four diagnostic 32-column rec
 
 The analysis implements an initial normalized-position lap detector and sparse position/G reader with a bounded index. The group is inferred by a short time gap on the same recorded track; it is **not** an authoritative session binding. End-of-capture statuses outside LIVE are still not written, so transitions need a future event journal. Do not equate any current "complete" flag with race-rule validation without testing lap-counter and pit-flag variants.
 
+
+## EVO tyre channels and driver-aid indicators — 9 Dec 2026
+
+The original 9 Dec Imola recordings use a **32-column EVO_DIAGNOSTIC CSV**. They contain wheel RPM and the graphics `evo_abs_active` flag, but not tyre pressure, temperature or TC. The logger did not read the full EVO physics page: older versions mapped only the 120-byte prefix. Blank tyre fields in those recordings are expected and cannot be inferred retroactively.
+
+### New capture contract
+
+New EVO captures use a new **45-column EVO_EXTENDED CSV**, while old 13-column EVO and 32-column EVO_DIAGNOSTIC files remain readable. The 13 appended fields are:
+
+- `evo_tyre_pressure_{fl,fr,rl,rr}_psi`: physics tyre pressure, candidate offsets 88–100 bytes, PSI.
+- `evo_tyre_core_{fl,fr,rl,rr}_c`: physics tyre carcass/core temperature, candidate offsets 152–164 bytes, °C.
+- `evo_slip_ratio_{fl,fr,rl,rr}`: raw slip ratio, candidate offsets 640–652 bytes, **raw units**, not yet a calibrated percentage/threshold.
+- `evo_tc_active`: graphics TC intervention flag at byte offset 45, separate from the configured TC level.
+
+EVO physics mapping is now 800 bytes, graphics mapping remains 3944 bytes. Layout described by the v0.6 public SharedFileOut.h interface (2026-03-31), with field positions cross-checked against the published [RaceIQ v0.24.1 EVO structures](https://github.com/SpeedHQ/RaceIQ/blob/v0.24.1/packages/capture-formats/src/ac-evo/structs.ts). The implementation independently reads the memory layout; no third-party parser logic was reused.
+
+A tyre sensor is shown only when its float is finite and physically plausible; all-zero arrays are missing data, **not** 0 °C or 0 psi. Pressure and core units are provisional until compared to the game's HUD/setup. A full-span 45-column CSV preserves all raw numeric readings; view-level plausibility checks do not modify source data.
+
+### What the right-hand panel actually means
+
+For EVO, the former **Body slip** card becomes **Braking & traction**:
+
+- While braking, show whether the game's ABS intervention flag is set, or that no intervention was observed in the sampled moment.
+- During acceleration, show the game's TC intervention flag when present. Old 32-column recordings have ABS but no TC flag: show **unavailable**, not TC inactive.
+- During coasting or for missing/stale samples, the widget is neutral/unavailable.
+- Optional max absolute *raw* slip ratio is displayed without claiming a unit or an optimal threshold.
+
+Neither ABS intervention nor TC intervention proves that the driver used excessive pedal input. A neutral state does not establish optimal braking or no wheelspin; that assessment needs calibrated wheel slip, speed, grip context, vehicle dynamics and a per-corner reference lap.
+
+The map overview reads **Circuit overview / Вся трасса** for EVO but keeps **Stage overview / Весь спецучасток** for Rally. Existing Rally slip, tyre and temperature behavior stays unchanged.
+
+### Validation needed
+
+1. Reopen the **existing** 32-column EVO Imola CSV: G, map and lap selection continue to work; right panel shows ABS evidence but correctly marks missing TC and tyre data.
+2. With the new recorder, make a short EVO run; verify realistic pressure/core temperatures and TC flags against in-game widgets. Validate version **0.9.1** separately from newer EVO versions; as of Dec 9 the game had a new 0.10 update, and compatibility must not be inferred automatically.
+3. Ensure original CSV headers 9/13/32 and new 45 columns remain distinguishable; run cross-platform tests and Windows portable smoke tests.
+4. Only then consider a calibrated excess-braking/wheelspin detector. Avoid presenting a colour-coded driving judgement from unvalidated slip ratio thresholds.
+
+
+### One physical CSV across EVO menus (December 9, 2026)
+
+EVO capture no longer finalizes the CSV merely because graphics reports OFF, REPLAY or PAUSE.
+These statuses suspend capture temporarily: the same recording UUID, CSV file, and elapsed
+clock are retained. The recorder writes no synthetic frames while suspended and waits for
+a return to LIVE, polling every 100 ms. Upon resumption it inserts an explicit diagnostics
+discontinuity and resets the packet watchdog; the actual elapsed gap remains in the CSV
+timestamps, so the trajectory reader must not connect the car across a teleport.
+
+Terminal conditions remain explicit Stop/application shutdown, capture failure, one-hour
+recording limit, missing LIVE packet for 5 seconds *while LIVE*, unknown graphics status,
+or 30 minutes continuously outside LIVE. This safety timeout is not the definition of a lap
+or game session; it prevents leaving a CSV inaccessible indefinitely when the user has left
+the game in the menu without closing Race Logger.
+
+The historical four Dec 9 test files remain four separate immutable recordings, grouped
+as a probable session in the history. **Only new captures use the one-file behavior.**
+During a suspended capture the history/analysis cannot read the still-open CSV; to inspect
+the run immediately, close the Race Logger app gracefully after finishing the test.
+
+
+## Steering display and historical group presentation (9 Dec 2026)
+
+- EVO `steering_raw` (the shared-physics `steerAngle` input) is recorded in existing
+  13-, 32- and future extended-column CSV files. Analysis now passes through finite
+  values in the normalized **[-1, 1]** range. The tyre widget shows steering **input %**
+  and rotates front-wheel illustrations proportionally (visual gain ±28° for ±100%).
+  **This is not a measured road-wheel steering angle in degrees.** Do not use the
+  illustration to derive actual steering geometry.
+- Missing/non-finite/out-of-range input remains unavailable (dash), not zero.
+  Rally steering handling and original CSV bytes remain unchanged.
+- Historical recording groups are inferred using nearby timestamps, simulator,
+  track and car. 13-column EVO files can be grouped with 32-/45-column EVO files
+  even though they have no positional graphics. The heading is now a neutral
+  “Recording group · N segments” rather than claiming an authoritative game session.
+  Separate CSV clocks, UUIDs and files remain independent. New menu-continuous
+  capture work is tracked independently in PR #36.

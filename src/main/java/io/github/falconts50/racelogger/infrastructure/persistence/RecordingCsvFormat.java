@@ -12,7 +12,15 @@ public enum RecordingCsvFormat {
             + ",evo_graphics_packet_id,evo_status,evo_completed_laps,evo_current_lap_ms,evo_last_lap_ms"
             + ",evo_current_km,evo_npos,evo_car_location,evo_in_pit_box,evo_in_pit_lane"
             + ",evo_abs_active,evo_abs_level,evo_valid_lap,evo_acc_gx,evo_acc_gy,evo_acc_gz"
-            + ",evo_candidate_slot0_x,evo_candidate_slot0_y,evo_candidate_slot0_z");
+            + ",evo_candidate_slot0_x,evo_candidate_slot0_y,evo_candidate_slot0_z"),
+    EVO_EXTENDED(",evo_wheel_fl_rad_s,evo_wheel_fr_rad_s,evo_wheel_rl_rad_s,evo_wheel_rr_rad_s"
+            + ",evo_graphics_packet_id,evo_status,evo_completed_laps,evo_current_lap_ms,evo_last_lap_ms"
+            + ",evo_current_km,evo_npos,evo_car_location,evo_in_pit_box,evo_in_pit_lane"
+            + ",evo_abs_active,evo_abs_level,evo_valid_lap,evo_acc_gx,evo_acc_gy,evo_acc_gz"
+            + ",evo_candidate_slot0_x,evo_candidate_slot0_y,evo_candidate_slot0_z"
+            + ",evo_tyre_pressure_fl_psi,evo_tyre_pressure_fr_psi,evo_tyre_pressure_rl_psi,evo_tyre_pressure_rr_psi"
+            + ",evo_tyre_core_fl_c,evo_tyre_core_fr_c,evo_tyre_core_rl_c,evo_tyre_core_rr_c"
+            + ",evo_slip_ratio_fl,evo_slip_ratio_fr,evo_slip_ratio_rl,evo_slip_ratio_rr,evo_tc_active");
 
     private final String header;
     RecordingCsvFormat(String suffix) {
@@ -22,7 +30,7 @@ public enum RecordingCsvFormat {
     public void write(BufferedWriter writer, long elapsedNanos, TelemetryFrame f) throws IOException {
         writer.write(elapsedNanos + "," + f.unsignedPacketId() + "," + f.gas() + "," + f.brake()
                 + "," + f.fuel() + "," + f.gearRaw() + "," + f.rpm() + "," + f.steeringRaw() + "," + f.speedKmh());
-        if (this == EVO || this == EVO_DIAGNOSTIC) {
+        if (this == EVO || this == EVO_DIAGNOSTIC || this == EVO_EXTENDED) {
             var wheels = f.wheelSpeeds();
             if (wheels == null) {
                 writer.write(",,,,");
@@ -33,7 +41,7 @@ public enum RecordingCsvFormat {
                 wheel(writer, wheels.rearRight());
             }
         }
-        if (this == EVO_DIAGNOSTIC) {
+        if (this == EVO_DIAGNOSTIC || this == EVO_EXTENDED) {
             var e = f.evoDiagnostics();
             if (e == null) {
                 writer.write(",".repeat(19));
@@ -50,7 +58,29 @@ public enum RecordingCsvFormat {
                 decimal(writer, e.candidateCarZ());
             }
         }
+        if (this == EVO_EXTENDED) {
+            var tyre = f.evoTyres();
+            if (tyre == null) {
+                writer.write(",".repeat(13));
+            } else {
+                wheelReadings(writer, tyre.pressurePsi());
+                wheelReadings(writer, tyre.coreTempC());
+                wheelReadings(writer, tyre.slipRatio());
+                writer.write(tyre.tcActive() ? ",1" : ",0");
+            }
+        }
         writer.newLine();
+    }
+
+    private static void wheelReadings(BufferedWriter writer, TelemetryFrame.WheelValues values) throws IOException {
+        if (values == null) {
+            writer.write(",,,,");
+            return;
+        }
+        decimal(writer, values.frontLeft());
+        decimal(writer, values.frontRight());
+        decimal(writer, values.rearLeft());
+        decimal(writer, values.rearRight());
     }
 
     private static void decimal(BufferedWriter writer, float value) throws IOException {

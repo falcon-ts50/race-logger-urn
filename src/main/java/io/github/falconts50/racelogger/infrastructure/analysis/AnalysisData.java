@@ -8,12 +8,25 @@ import java.util.List;
 /** Times are recording-relative seconds. Primary rows end with segment and optional steering command. */
 public record AnalysisData(double durationSeconds, List<double[]> samples, List<TrackPoint> trajectory,
                            String trajectoryNotice, List<InstrumentPoint> instruments, boolean nativeWheelSpeeds, List<EvoLap> laps,
-                           List<double[]> evoProgress) {
+                           List<double[]> evoProgress, List<EvoAid> evoAids) {
     public AnalysisData(double durationSeconds, List<double[]> samples, List<TrackPoint> trajectory,
                         String trajectoryNotice, List<InstrumentPoint> instruments, boolean nativeWheelSpeeds) {
         this(durationSeconds, samples, trajectory, trajectoryNotice, instruments, nativeWheelSpeeds,
-                List.of(), List.of());
+                List.of(), List.of(), List.of());
     }
+
+    public AnalysisData(double durationSeconds, List<double[]> samples, List<TrackPoint> trajectory,
+                        String trajectoryNotice, List<InstrumentPoint> instruments, boolean nativeWheelSpeeds,
+                        List<EvoLap> laps, List<double[]> evoProgress) {
+        this(durationSeconds, samples, trajectory, trajectoryNotice, instruments, nativeWheelSpeeds,
+                laps, evoProgress, List.of());
+    }
+
+    /** Evidence, not an assessment of how well a driver used the pedals. TC may be absent on older recordings. */
+    @JsonFormat(shape = JsonFormat.Shape.ARRAY)
+    @JsonPropertyOrder({"seconds", "segment", "absActive", "tcActive", "maxRawSlipRatio", "gas", "brake"})
+    public record EvoAid(double seconds, int segment, boolean absActive, Boolean tcActive,
+                         Float maxRawSlipRatio, float gas, float brake) { }
 
     /** Lap identity is local to the physical CSV segment; incomplete/out-laps are never ranked. */
     public record EvoLap(int number, double startSeconds, double endSeconds,

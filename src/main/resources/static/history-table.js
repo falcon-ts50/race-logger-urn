@@ -102,9 +102,13 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
             }
             if (entry.sessionGroupId && entry.sessionGroupId !== lastGroup) {
                 const groupRow = append(body, 'tr', 'history-session-group');
+                const russian = uiLocale().startsWith('ru');
+                const plural = new Intl.PluralRules(uiLocale()).select(entry.segmentCount);
+                const noun = russian ? (plural === 'one' ? 'фрагмент' : plural === 'few' ? 'фрагмента' : 'фрагментов')
+                    : entry.segmentCount === 1 ? 'segment' : 'segments';
                 const heading = append(groupRow, 'th', '',
-                    (uiLocale().startsWith('ru') ? 'Вероятная общая сессия · ' : 'Probable shared session · ')
-                    + entry.segmentCount + (uiLocale().startsWith('ru') ? ' фрагмента' : ' segments'));
+                    (russian ? 'Группа записей · ' : 'Recording group · ') + entry.segmentCount + ' ' + noun);
+                groupRow.title = uiText('Recordings are grouped by time, track and car. The game session ID was not recorded.');
                 heading.colSpan = 6;
                 heading.scope = 'rowgroup';
                 lastGroup = entry.sessionGroupId;
