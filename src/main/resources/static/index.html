@@ -206,6 +206,8 @@
 </section>
 <section class="panel"><h2 data-ui>Automatic recording</h2>
 <div class="automation"><strong id="autoState" data-ui>Checking session detection</strong><p id="autoMessage" aria-live="polite" data-ui>Waiting for the local server.</p><button id="toggleAuto" disabled data-ui>Enable automatic recording</button>
+<button id="finishRecording" type="button" disabled hidden data-ui>Finish current recording</button>
+<p id="finishHelp" class="muted" hidden data-ui>Closes this CSV without stopping Race Logger. Automatic recording will pause until you enable it for the next session.</p>
 <p class="muted" data-ui>Recording starts when a session becomes active and finishes when the session ends. Pausing automation leaves the current recording running until it finishes.</p></div>
 <p id="message" aria-live="polite" data-ui>Contacting the local server.</p><p id="notice" role="alert"></p>
 <div class="grid"><div class="metric"><span data-ui>CSV samples</span><strong id="samples">0</strong></div><div class="metric"><span data-ui>CSV rate (Hz)</span><strong id="rate">0</strong></div><div class="metric"><span data-ui>Capture (Hz)</span><strong id="captureRate">—</strong></div></div>
