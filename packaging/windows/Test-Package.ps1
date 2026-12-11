@@ -250,9 +250,17 @@ function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
             throw 'Active Rally replaced a running EVO recording'
         }
         # EVO menu/PAUSE must not finalize the active capture.
-        $beforePause = (Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy).recording.samples
         $graphics.Write(4, [int]3)
         $physics.Write(28, [single]177) # This changed value must never enter the CSV during PAUSE.
+        # Status is published periodically; a pre-pause UI snapshot can lag real captured samples.
+        $deadline = [DateTime]::UtcNow.AddSeconds(3)
+        do {
+            $pauseStart = (Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy).recording
+            if ($pauseStart.message -like 'EVO menu:*') { break }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if ($pauseStart.message -notlike 'EVO menu:*') { throw 'EVO did not enter menu suspension' }
+        $beforePause = $pauseStart.diagnostics.capturedSamples
         $clock.Restart()
         while ($clock.Elapsed.TotalSeconds -lt 6.0) {
             Start-Sleep -Milliseconds 100
@@ -261,7 +269,7 @@ function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
         if ($paused.state -ne 'RECORDING' -or $paused.recordingId -ne $evoId) {
             throw 'EVO menu must keep the original capture open'
         }
-        if ($paused.samples -gt $beforePause + 4) {
+        if ($paused.diagnostics.capturedSamples -ne $beforePause) {
             throw 'Non-LIVE physics was recorded during EVO pause'
         }
         if (@(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*-diagnostics.json').Count -ne 1) {
