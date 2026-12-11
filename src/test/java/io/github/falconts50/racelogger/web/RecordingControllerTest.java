@@ -63,7 +63,8 @@ class RecordingControllerTest {
         var stopping = new RecordingStatus(RecordingStatus.State.STOPPING, UUID.randomUUID().toString(),
                 5, 0, 0, 0, 2, "Stopping", null,
                 io.github.falconts50.racelogger.application.diagnostics.CaptureDiagnostics.empty());
-        when(automatic.finishCurrent()).thenReturn(stopping);
+        // Restubbing a method currently configured to throw needs doReturn, not when().
+        doReturn(stopping).when(automatic).finishCurrent();
         assertThat(controller.finish().getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
         assertThat(controller.finish().getBody()).isEqualTo(stopping);
         verify(automatic, times(3)).finishCurrent();
