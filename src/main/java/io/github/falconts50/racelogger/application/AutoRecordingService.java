@@ -81,6 +81,18 @@ public final class AutoRecordingService {
         return started;
     }
 
+    /**
+     * Normal UI recovery for a recording the game did not explicitly finish.
+     * Suspend the auto detector before stopping, otherwise the still-readable
+     * LIVE mapping could immediately start a second CSV from the same outing.
+     * The browser/server stay alive; the user may re-enable automation for the next run.
+     */
+    public synchronized RecordingStatus finishCurrent() {
+        if (!recordings.busy()) throw new IllegalStateException("No recording is active");
+        pause("Recording finalized by user; enable automatic recording for the next session");
+        return recordings.stop();
+    }
+
     public synchronized RecordingStatus stopManually() {
         pause("Automatic recording paused by Stop; enable it to resume session detection");
         return recordings.stop();
