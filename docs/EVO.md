@@ -137,3 +137,32 @@ the run immediately, close the Race Logger app gracefully after finishing the te
   “Recording group · N segments” rather than claiming an authoritative game session.
   Separate CSV clocks, UUIDs and files remain independent. New menu-continuous
   capture work is tracked independently in PR #36.
+
+
+## Game exit versus a menu pause
+
+The integrated test build retains one CSV through OFF/REPLAY/PAUSE screens for up
+to 30 minutes. These graphics flags do **not** prove that the game process is
+still running: a Windows mapping remains readable while the logger holds it.
+The exit fix binds the source to the `AssettoCorsaEVO.exe` process present when
+opening its pages and checks that original process at most twice a second.
+Confirmed exit takes precedence over frozen OFF, PAUSE and LIVE bytes; the normal
+capture finalizer drains the CSV, releases mappings and writes diagnostics with
+`SESSION_ENDED`. A new game process cannot resume the old source.
+
+Executable name reference: SteamDB's 0.9.1 file-change listing
+<https://steamdb.info/patchnotes/24989348/>. Detection uses an exact,
+case-insensitive executable basename, not directory/substrings or Steam itself.
+If process identity is inaccessible or ambiguous, the logger warns at capture
+start and retains the existing telemetry watchdogs (including the 30-minute menu
+limit), rather than treating missing information as a confirmed exit.
+
+Regression coverage: Windows packaged-app smoke uses a harmless process renamed
+with the game executable basename, retains synthetic mappings after it exits,
+and requires completed diagnostics/history without restarting the logger. It also
+freezes both packet counters during a six-second pause before resuming the same
+CSV. This is native Windows API/packaging coverage, not an actual EVO game test.
+
+User check for the test ZIP: drive, open settings for more than five seconds,
+resume (same recording), exit EVO completely (recording completes in a few
+seconds), then reopen EVO (new recording). Keep the previous ZIP and recordings.

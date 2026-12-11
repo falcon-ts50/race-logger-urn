@@ -32,9 +32,12 @@ public final class EvoTelemetrySourceFactory implements TelemetrySourceFactory {
         try {
             var graphics = WindowsMapping.open("Local\\acevo_pmf_graphics", EvoPages.GRAPHICS_SIZE);
             try {
+                var lifetime = EvoProcessLifetime.attach();
                 if (requireLive && !EvoPages.live(graphics.data()))
                     throw new TelemetryUnavailableException("Waiting for a live Assetto Corsa EVO session");
-                return new EvoSource(WindowsMapping.open("Local\\acevo_pmf_physics", EvoPages.PHYSICS_SIZE), graphics);
+                if (requireLive && !lifetime.tracked())
+                    log.warn("EVO process identity unavailable; exit detection uses telemetry watchdogs only");
+                return new EvoSource(WindowsMapping.open("Local\\acevo_pmf_physics", EvoPages.PHYSICS_SIZE), graphics, lifetime);
             } catch (Throwable failure) {
                 try { graphics.close(); }
                 catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
@@ -47,8 +50,11 @@ public final class EvoTelemetrySourceFactory implements TelemetrySourceFactory {
         }
     }
 
-    private record EvoSource(WindowsMapping physics, WindowsMapping graphics) implements TelemetrySource {
+    private record EvoSource(WindowsMapping physics, WindowsMapping graphics, EvoProcessLifetime lifetime) implements TelemetrySource {
         @Override public SessionState sessionState() {
+            // Our reader keeps the mapping alive after the publisher exits. Status bytes can remain
+            // OFF, PAUSE or even LIVE forever; process exit takes precedence over those stale bytes.
+            if (lifetime.ended()) return SessionState.INACTIVE;
             int state = EvoPages.graphicsStatus(graphics.data());
             return switch (state) {
                 case 2 -> SessionState.LIVE;
@@ -57,7 +63,7 @@ public final class EvoTelemetrySourceFactory implements TelemetrySourceFactory {
             };
         }
 
-        @Override public TelemetryFrame read() { return EvoPages.read(physics.data(), graphics.data()); }
+        @Override public TelemetryFrame read() { return lifetime.ended() ? null : EvoPages.read(physics.data(), graphics.data()); }
 
         @Override public SessionMetadata metadata() {
             try (var metadata = WindowsMapping.open("Local\\acevo_pmf_static", EvoPages.STATIC_SIZE)) {
