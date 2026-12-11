@@ -44,6 +44,13 @@ final class CaptureRun {
         startedAt = lastUpdate = now;
     }
 
+    /** A menu-to-LIVE transition is a hard boundary even when packet IDs remain monotonic. */
+    void resume(long now) {
+        discontinuities++;
+        latest = null;
+        lastUpdate = now; // Fresh 5-second watchdog after a menu pause.
+    }
+
     void end(long now) { ended = true; endedAt = now; }
     long elapsed(long now) { return started ? (ended ? endedAt : now) - startedAt : 0; }
     long sinceUpdate(long now) { return now - lastUpdate; }

@@ -53,7 +53,7 @@ final class PrimaryAnalysisRows {
                 while ((line = csv.readLine()) != null) {
                     if ((rows++ & 127) == 0) checkCancelled(cancelled);
                     String[] fields = line.split(",", -1);
-                    if (fields.length != 13) throw new IOException("Invalid EVO recording row.");
+                    if (fields.length != (format == RecordingCsvFormat.EVO_EXTENDED ? 45 : format == RecordingCsvFormat.EVO_DIAGNOSTIC ? 32 : 13)) throw new IOException("Invalid EVO recording row.");
                     double time = elapsed(fields[0]);
                     if (time > end) break;
                     if (time < start) continue;
@@ -197,7 +197,7 @@ final class PrimaryAnalysisRows {
 
     private static double[] parse(String line, double[] previous, double duration, RecordingCsvFormat format) throws IOException {
         String[] fields = line.split(",", -1);
-        if (fields.length != (format == RecordingCsvFormat.EVO ? 13 : 9)) throw new IOException("Invalid main recording CSV row.");
+        if (fields.length != (format == RecordingCsvFormat.EVO_EXTENDED ? 45 : format == RecordingCsvFormat.EVO_DIAGNOSTIC ? 32 : format == RecordingCsvFormat.EVO ? 13 : 9)) throw new IOException("Invalid main recording CSV row.");
         double time = elapsed(fields[0]);
         if (time > duration || previous != null && time < previous[0]) throw new IOException("Unordered recording timestamps.");
         int segment = previous == null ? 0 : (int) previous[4];
@@ -207,7 +207,8 @@ final class PrimaryAnalysisRows {
             double brake = Double.parseDouble(fields[3]);
             if (!Double.isFinite(speed) || !Double.isFinite(gas) || !Double.isFinite(brake))
                 throw new IOException("Non-finite main recording sample.");
-            double steer = format == RecordingCsvFormat.RALLY ? steeringCommand(fields[7]) : Double.NaN;
+            // Normalized steering input is available in both Rally and EVO recordings.
+            double steer = steeringCommand(fields[7]);
             return Double.isFinite(steer) ? new double[]{time, speed, gas, brake, segment, steer}
                     : new double[]{time, speed, gas, brake, segment};
         } catch (NumberFormatException e) {

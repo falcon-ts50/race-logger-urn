@@ -151,6 +151,7 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
             return respond(take('/api/analysis/history'), {recordings, warnings}, code);
         },
         async ready({app = application(), recording = status(), ids = [], recordings = ids.map(id => descriptor(id))} = {}) {
+            await respond(take('/api/version'), {version: '0.1.2'});
             await respond(take('/api/application'), app);
             await respond(take('/api/status'), recording);
             if (['STARTING', 'RECORDING', 'STOPPING'].includes(recording.recording.state)) {
@@ -166,6 +167,17 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
             if (list) {list.taken = true; await respond(list, {recordings: [], warnings: []});}
         }};
 }
+
+test('upper-right version badge reflects the packaged app version and does not poll repeatedly', async () => {
+    assert.match(html, /id="appVersion" class="app-version" hidden/);
+    const p = page();
+    await p.ready();
+    assert.equal(p.el('appVersion').textContent, 'v0.1.2');
+    assert.equal(p.el('appVersion').hidden, false);
+    assert.equal(p.requests.filter(request => request.url === '/api/version').length, 1);
+    p.event('pageshow');
+    assert.equal(p.requests.filter(request => request.url === '/api/version').length, 1);
+});
 
 test('normal UI hides and refuses manual controls until the server explicitly enables debug mode', async () => {
     assert.match(html, /id="debugControls"[^>]*hidden/);
@@ -610,6 +622,27 @@ test('library opens copied UUIDs through their own sources and shows unavailable
     assert.equal(p.requests.filter(r => r.url === '/api/sessions/copied/analysis?source=source-b').length, 0);
 });
 
+test('historical EVO segments use neutral group title and translated inference hint', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    const rows = [
+        descriptor('segment2', {source: 'local', sessionGroupId: 'original-uuid', segmentIndex: 2,
+            segmentCount: 2, startedAt: '2026-12-09T18:01:00Z'}),
+        descriptor('segment1', {source: 'local', sessionGroupId: 'original-uuid', segmentIndex: 1,
+            segmentCount: 2, startedAt: '2026-12-09T18:00:00Z'})
+    ];
+    await p.history(rows);
+    const groups = () => p.el('analysisHistoryTable').children
+        .flatMap(body => body.children).filter(row => row.className === 'history-session-group');
+    assert.equal(groups().length, 1);
+    assert.equal(groups()[0].children[0].textContent, 'Recording group · 2 segments');
+    assert.match(groups()[0].title, /game session ID was not recorded/);
+    p.selectLanguage('ru');
+    assert.equal(groups().length, 1);
+    assert.equal(groups()[0].children[0].textContent, 'Группа записей · 2 фрагмента');
+    assert.match(groups()[0].title, /Идентификатор игровой сессии не записан/);
+});
+
 test('history groups local days and keeps focus, language and the visited cursor for source-qualified rows', async () => {
     const p = page({honorAbort: false});
     await p.ready({recording: status('IDLE')});
@@ -621,7 +654,7 @@ test('history groups local days and keeps focus, language and the visited cursor
     await p.respond(p.take('/api/sessions/same/analysis?source=a'), analysisData);
     assert.equal(p.el('analysisHistoryTable').children.length, 2);
     assert.equal(p.el('analysisHistoryCount').textContent, '2 recordings');
-    assert.equal(p.el('analysisTitle').textContent, '<Mountain>');
+    assert.equal(p.el('analysisTitle').textContent, '<Mountain> · Xsara');
     assert.match(p.el('analysisCurrent').textContent, /^Xsara · \d{2}:\d{2}:\d{2}$/);
     assert.equal(historyRow(p, 'a/same').children[1].children[0].textContent, '<Mountain>');
     assert.equal(historyRow(p, 'b/same').children[4].textContent, 'Rally · speed & pedals');
@@ -1186,6 +1219,26 @@ test('wheel details work without graphics and show individual native states, gap
     assert.equal(p.requests.filter(r => r.url.includes('/analysis/trajectory?')).length, 1);
 });
 
+test('EVO steering input rotates the front-wheel illustration for existing recordings', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('evo-steer')]);
+    await p.respond(p.take('/api/sessions/evo-steer/analysis'), {
+        durationSeconds: 1, nativeWheelSpeeds: true, trajectory: [], instruments: [],
+        samples: [[0, 70, 0.2, 0, 0, 0.5], [1, 65, 0.2, 0, 0, -0.5]]
+    });
+    assert.equal(p.el('analysisSteer').textContent, '+50%');
+    assert.equal(p.el('wheel-fl').style.transform, 'rotate(14deg)');
+    assert.equal(p.el('wheel-fr').style.transform, 'rotate(14deg)');
+    assert.equal(p.el('wheel-rl').style.transform, undefined);
+    assert.equal(p.el('wheel-rr').style.transform, undefined);
+    p.el('analysisTime').value = '1';
+    p.el('analysisTime').oninput();
+    assert.equal(p.el('analysisSteer').textContent, '-50%');
+    assert.equal(p.el('wheel-fl').style.transform, 'rotate(-14deg)');
+    assert.equal(p.el('wheel-fr').style.transform, 'rotate(-14deg)');
+});
+
 test('EVO wheel readings open without position or instruments and have no lock assessment', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
@@ -1203,8 +1256,61 @@ test('EVO wheel readings open without position or instruments and have no lock a
     assert.equal(p.el('mapNavigation').hidden, true);
     assert.equal(historyRow(p, 'evo').children[4].textContent, 'EVO · speed, pedals & wheel RPM');
     p.selectLanguage('ru');
-    assert.match(p.el('tyreHelp').textContent, /калибровка/);
+    assert.match(p.el('tyreHelp').textContent, /нет давления и температуры/);
+    assert.equal(p.el('trackOverviewTitle').textContent, 'Вся трасса');
+    assert.equal(p.el('slipTitle').textContent, 'Торможение и тяга');
+    assert.equal(p.el('evoGripState').textContent, 'Торможение · нет оценки');
     assert.equal(historyRow(p, 'evo').children[4].textContent, 'EVO · скорость, педали и обороты колёс');
+});
+
+test('EVO distinguishes measured tyre values, ABS/TC intervention and unassessed pedal quality', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('evo-tyres')]);
+    await p.respond(p.take('/api/sessions/evo-tyres/analysis'), {
+        durationSeconds: .4, nativeWheelSpeeds: true, trajectory: [],
+        samples: [[0, 60, .8, 0, 0], [.1, 62, .8, 0, 0], [.2, 58, 0, .7, 0], [.4, 55, 0, .7, 0]],
+        instruments: [[0, 0, .4, -.1, null, [27, 27.1, 27.2, 27.3], [87, 88, 85, 86]],
+            [.4, 0, -.5, .2, null, [27, 27.1, 27.2, 27.3], [87, 88, 85, 86]]],
+        evoAids: [[0, 0, false, true, .12, .8, 0], [.1, 0, false, false, .08, .8, 0],
+            [.2, 0, true, false, .17, 0, .7], [.4, 0, false, false, .05, 0, .7]]
+    });
+    assert.equal(p.el('trackOverviewTitle').textContent, 'Circuit overview');
+    assert.equal(p.el('tyresTitle').textContent, 'Tyres');
+    assert.equal(p.el('temp-fl').textContent, '87.0');
+    assert.equal(p.el('pressure-fr').textContent, '27.1');
+    assert.equal(p.el('evoGripState').textContent, 'TC intervening');
+    assert.equal(p.el('evoGripReading')['data-severity'], 'aid');
+    timeAt(p, .2);
+    assert.equal(p.el('evoGripState').textContent, 'ABS intervening');
+    assert.equal(p.el('evoGripReading')['data-severity'], 'aid');
+    timeAt(p, .4);
+    assert.equal(p.el('evoGripState').textContent, 'ABS not intervening');
+    p.selectLanguage('ru');
+    assert.equal(p.el('trackOverviewTitle').textContent, 'Вся трасса');
+    assert.equal(p.el('slipTitle').textContent, 'Торможение и тяга');
+    assert.equal(p.el('evoGripState').textContent, 'ABS не вмешивается');
+    assert.equal(p.el('temp-rr').textContent, '86,0');
+});
+
+test('EVO lap distance stays usable when a later pit teleport resets the source odometer', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('evo-partial')]);
+    const route = [[0, 0, 0, -.2, 0, .1, null, null, null, 0, null, null, 100],
+        [.5, 20, 0, -.2, 0, .1, null, null, null, 0, null, null, 120],
+        [.8, 20, 5, 0, 1, 0, null, null, null, 1, null, null, 0],
+        [1, 30, 5, .2, 1, 0, null, null, null, 1, null, null, 10]];
+    await p.respond(p.take('/api/sessions/evo-partial/analysis'), {
+        durationSeconds: 1, nativeWheelSpeeds: true, trajectory: route,
+        samples: [[0, 40, 0, 0, 0], [1, 40, 0, 0, 0]],
+        instruments: [], evoAids: [], evoProgress: [[0, .2], [.5, .3], [.8, .4], [1, .5]],
+        laps: [{number: 1, startSeconds: 0, endSeconds: 1, complete: false, valid: false}]
+    });
+    assert.equal(p.el('analysisDistance').max, '30');
+    assert.match(p.el('distanceValue').textContent, /30/);
+    assert.equal(p.el('distanceForward').disabled, false);
+    assert.equal(p.el('trackOverviewTitle').textContent, 'Circuit overview');
 });
 
 test('a new source, a failed detail or capture cannot inherit an old candidate', async () => {

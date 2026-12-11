@@ -10,7 +10,7 @@
     </parent>
     <groupId>io.github.falconts50</groupId>
     <artifactId>race-logger</artifactId>
-    <version>0.1.2</version>
+    <version>0.1.3</version>
     <properties>
         <java.version>25</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -70,6 +70,13 @@
                         </exclude>
                     </excludes>
                 </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>build-info</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

@@ -4,6 +4,8 @@ race-logger-urn records Assetto Corsa Rally and Assetto Corsa EVO telemetry on W
 
 [English](#quick-start-windows-x64) · [Русский](#быстрый-старт-windows-x64)
 
+**v0.1.3:** [изменения, совместимость и известные ограничения / release notes](docs/RELEASE-0.1.3.md).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-analysis-dark.png">
   <img src="docs/images/session-analysis.png" alt="race-logger-urn analysing the Elatia–Zeli stage in Greece, with the trajectory, tyres, pedals, speed, G-force and body slip at 0:51.73">
@@ -17,6 +19,8 @@ race-logger-urn records Assetto Corsa Rally and Assetto Corsa EVO telemetry on W
 4. Enter a driving session in Rally or EVO. Race Logger detects the active game and starts recording. When the run ends, open **Recording history** to review it or download its files. New recordings from both games go to `%USERPROFILE%\RaceLogger\recordings` by default.
 
 You can switch back to the game or minimize the browser. Closing the last race-logger-urn tab finishes the recording and exits the app after a short delay.
+
+The small version label in the upper-right header is read from the packaged Maven build metadata (`pom.xml`); it updates automatically when the project version changes. Developer runs without build metadata display `dev`.
 
 The dashboard uses your browser's preferred language where available. Use the language selector in the header to switch between English and Русский. **Auto** follows your system colour scheme. Select **Light** or **Dark** to override it. The browser remembers both settings. To stop the server from the page, choose **Exit application** and wait for the confirmation that you can close the tab.
 

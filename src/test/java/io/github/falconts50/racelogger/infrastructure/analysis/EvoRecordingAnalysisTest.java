@@ -41,10 +41,10 @@ class EvoRecordingAnalysisTest {
         assertThat(analysis.trajectoryNotice()).isNull();
         assertThat(analysis.trajectory()).isEmpty();
         assertThat(analysis.instruments()).isEmpty();
-        // No normalized steering column for EVO, even at raw inputs in the range [-1, 1].
-        assertThat(analysis.samples().getFirst()).containsExactly(0, 72, 0, 1, 0);
+        // EVO steerAngle is a normalized input command. Historical EVO CSVs already contain it.
+        assertThat(analysis.samples().getFirst()).containsExactly(0, 72, 0, 1, 0, .5);
         assertThat(reader.pedals(store.path(id), 0, .01, () -> false).samples().getLast())
-                .containsExactly(.01, 70, .5, 0, 0);
+                .containsExactly(.01, 70, .5, 0, 0, .5);
         var wheels = reader.detail(store.path(id), sidecar, 0, () -> false).wheels();
         assertThat(wheels).hasSize(2);
         var first = wheels.getFirst();
@@ -54,6 +54,176 @@ class EvoRecordingAnalysisTest {
         assertThat(first.rpm()[2]).isCloseTo(190.986, offset(.001));
         assertThat(first.rpm()[3]).isNull();
         assertThat(wheels.getLast().rpm()).containsOnlyNulls();
+    }
+
+    @Test
+    void diagnosticEvoProfileRoundTripsWithoutBreakingExistingWheelReader() throws Exception {
+        var store = new CsvRecordingStore(directory.toString());
+        var id = UUID.randomUUID();
+        var extra = new TelemetryFrame.EvoDiagnostics(
+                25, 2, 4, 10000, 90000, 1.1f, .3f, 4, false, false, true, 5,
+                true, -.5f, 0, 1.25f, 150, 0, -50);
+        try (var writer = store.create(id, Instant.now(), SessionMetadata.unknown(), RecordingCsvFormat.EVO_DIAGNOSTIC)) {
+            RecordingCsvFormat.EVO_DIAGNOSTIC.write(writer, 0, new TelemetryFrame(10, .3f, .7f, 15, 3,
+                    5000, .1f, 100, new TelemetryFrame.WheelSpeeds(10, 20, 30, 40), extra));
+            RecordingCsvFormat.EVO_DIAGNOSTIC.write(writer, 10_000_000, new TelemetryFrame(11, 0, 0, 15, 3, 5000, .1f, 98));
+        }
+        var rows = Files.readAllLines(store.path(id));
+        assertThat(rows.getFirst().split(",")).hasSize(32);
+        assertThat(rows.get(1).split(",", -1)).hasSize(32);
+        assertThat(rows.get(2).split(",", -1)).hasSize(32);
+        assertThat(RallyAnalysisReader.historyChannels(store.path(id), null, () -> false).nativeWheelSpeeds()).isTrue();
+        var result = new RallyAnalysisReader().overview(store.path(id), null, () -> false);
+        assertThat(result.nativeWheelSpeeds()).isTrue();
+        assertThat(result.samples()).hasSize(2);
+        assertThat(result.samples().getFirst()[5]).isEqualTo(.1);
+        var wheels = new RallyAnalysisReader().detail(store.path(id), null, 0, () -> false).wheels();
+        assertThat(wheels).hasSize(2);
+        assertThat(wheels.getFirst().rpm()[0]).isCloseTo(95.493, offset(.001));
+    }
+
+    @Test
+    void steeringInputOutsideNormalizedRangeIsNotTreatedAsRoadWheelAngle() throws Exception {
+        var path = directory.resolve("invalid-steering.csv");
+        try (var writer = Files.newBufferedWriter(path)) {
+            writer.write(RecordingCsvFormat.EVO.header());
+            writer.newLine();
+            writer.write("0,1,0,0,10,2,3500,2.5,50,1,1,1,1\n");
+            writer.write("10000000,2,0,0,10,2,3500,-0.5,50,1,1,1,1\n");
+        }
+        var result = new RallyAnalysisReader().overview(path, null, () -> false);
+        assertThat(result.samples()).hasSize(2);
+        assertThat(result.samples().getFirst()).containsExactly(0, 50, 0, 0, 0);
+        assertThat(result.samples().getLast()).containsExactly(.01, 50, 0, 0, 0, -.5);
+    }
+
+    @Test
+    void extendedEvoReadsTyrePressureCoreTemperatureAndDiscreteDriverAidStates() throws Exception {
+        var store = new CsvRecordingStore(directory.toString());
+        var id = UUID.randomUUID();
+        var wheel = new TelemetryFrame.WheelValues(27f, 27.3f, 26.9f, 27.2f);
+        var core = new TelemetryFrame.WheelValues(87f, 88f, 86f, 89f);
+        var slip = new TelemetryFrame.WheelValues(.04f, .08f, .12f, .15f);
+        try (var writer = store.create(id, Instant.now(), SessionMetadata.fromSimulator("Imola", ""),
+                RecordingCsvFormat.EVO_EXTENDED)) {
+            for (int i = 0; i < 3; i++) {
+                var diag = new TelemetryFrame.EvoDiagnostics(i + 10, 2, 1, i * 100, 80000,
+                        .25f + i * .01f, .2f + i * .01f, 1, false, false,
+                        i < 2, 5, true, -.4f, 0, -.8f,
+                        150 + 3 * i, 0, 100 + 2 * i);
+                var tyres = new TelemetryFrame.EvoTyreData(wheel, core, slip, i == 2);
+                RecordingCsvFormat.EVO_EXTENDED.write(writer, 100_000_000L * i,
+                        new TelemetryFrame(i + 1, .7f, .6f, 30f, 3, 5000, .1f, 100,
+                                new TelemetryFrame.WheelSpeeds(10, 11, 12, 13), diag, tyres));
+            }
+        }
+        var rows = Files.readAllLines(store.path(id));
+        assertThat(rows).hasSize(4);
+        assertThat(rows.getFirst()).isEqualTo(RecordingCsvFormat.EVO_EXTENDED.header());
+        assertThat(rows.get(1).split(",", -1)).hasSize(45);
+        var reader = new RallyAnalysisReader();
+        var data = reader.overview(store.path(id), null, () -> false);
+        assertThat(data.instruments()).hasSize(3);
+        assertThat(data.instruments().getFirst().pressureRaw()).containsExactly(27f, 27.3f, 26.9f, 27.2f);
+        assertThat(data.instruments().getFirst().temperatureRaw()).containsExactly(87f, 88f, 86f, 89f);
+        assertThat(data.evoAids()).hasSize(3);
+        assertThat(data.evoAids().getFirst().absActive()).isTrue();
+        assertThat(data.evoAids().getFirst().tcActive()).isFalse();
+        assertThat(data.evoAids().getLast().tcActive()).isTrue();
+        assertThat(data.evoAids().getFirst().maxRawSlipRatio()).isEqualTo(.15f);
+        assertThat(reader.detail(store.path(id), null, .1, () -> false).wheels()).hasSize(3);
+    }
+
+    @Test
+    void reconstructsFullEvoLapsAndNeverDrawsAcrossTeleport() throws Exception {
+        var store = new CsvRecordingStore(directory.toString());
+        var id = UUID.randomUUID();
+        // Each spatial finish-line wrap precedes the authoritative counter/timer update.
+        float[] npos = {.10f, .50f, .98f, .02f, .05f,
+                        .50f, .98f, .02f, .05f,
+                        .50f, .98f, .02f, .05f, .25f};
+        try (var writer = store.create(id, Instant.now(), SessionMetadata.fromSimulator("Imola", ""),
+                RecordingCsvFormat.EVO_DIAGNOSTIC)) {
+            for (int i = 0; i < npos.length; i++) {
+                int count = i >= 12 ? 3 : i >= 8 ? 2 : i >= 4 ? 1 : 0;
+                int lastLap = i >= 12 ? 88000 : i >= 8 ? 92000 : i >= 4 ? 90000 : 0;
+                int currentLapTime = i == 4 || i == 8 || i == 12 ? 120 : 50_000 + i * 100;
+                var diag = new TelemetryFrame.EvoDiagnostics(i + 100, 2, count,
+                        currentLapTime, lastLap, i * .002f, npos[i], 1, false, false,
+                        i > 0 && i < 4, 5, i != 10, i == 2 ? 2 : -1,
+                        0, i == 2 ? -56.5f : -.4f, i == 13 ? 350 : i * 2f + 1, 0, i * 3f + 1);
+                RecordingCsvFormat.EVO_DIAGNOSTIC.write(writer, i * 100_000_000L,
+                        new TelemetryFrame(i + 1, .4f, .5f, 30, 2, 4600, .1f, 90,
+                                new TelemetryFrame.WheelSpeeds(10, 20, 30, 40), diag));
+            }
+        }
+        var reader = new RallyAnalysisReader();
+        var result = reader.overview(store.path(id), null, () -> false);
+        assertThat(result.nativeWheelSpeeds()).isTrue();
+        assertThat(result.trajectory()).hasSizeGreaterThan(7);
+        assertThat(result.instruments()).hasSizeGreaterThan(7);
+        assertThat(result.laps()).hasSize(4);
+        assertThat(result.laps().getFirst().complete()).isFalse();
+        assertThat(result.laps().get(1).complete()).isTrue();
+        assertThat(result.laps().get(1).lapTimeMs()).isEqualTo(92000);
+        assertThat(result.laps().getFirst().endSeconds()).isEqualTo(.3);
+        assertThat(result.laps().get(1).endSeconds()).isEqualTo(.7);
+        assertThat(result.laps().get(2).endSeconds()).isEqualTo(1.1);
+        assertThat(result.laps().get(2).valid()).isFalse();
+        assertThat(result.laps().getLast().complete()).isFalse();
+        assertThat(result.instruments().get(2).lateralFeltRight()).isEqualTo(-2f);
+        assertThat(result.instruments().get(2).longitudinal()).isNull(); // Implausible -56.5g.
+        var route = result.trajectory();
+        assertThat(route.getLast().segment()).isGreaterThan(route.get(route.size() - 2).segment());
+        assertThat(route.getLast().distanceMetres())
+                .isLessThan(route.get(route.size() - 2).distanceMetres() + 10);
+        var detail = reader.detail(store.path(id), null, 0, () -> false);
+        assertThat(detail.trajectory()).hasSizeGreaterThan(7);
+        assertThat(detail.wheels()).hasSize(14);
+    }
+
+    @Test
+    void acceptsImolaLapCounterBeforePositionWrapAndCountZeroOutlap() throws Exception {
+        var store = new CsvRecordingStore(directory.toString());
+        var id = UUID.randomUUID();
+        long[] nanos = {0, 50_000_000, 70_000_000, 120_000_000, 170_000_000, 190_000_000,
+                240_000_000, 290_000_000, 310_000_000, 430_000_000, 500_000_000};
+        float[] npos = {.98f, .9998f, .0002f, .50f, .9998f, .0002f,
+                .50f, .9998f, .0002f, .001f, .10f};
+        int[] counts = {0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2};
+        int[] timers = {59000, 50, 67, 50000, 50, 67, 100000, 120000, 120010, 50, 6000};
+        int[] lastTimes = {0, 0, 0, 0, 80000, 80000, 80000, 80000, 80000, 76000, 76000};
+        try (var writer = store.create(id, Instant.now(), SessionMetadata.fromSimulator("Imola", ""),
+                RecordingCsvFormat.EVO_DIAGNOSTIC)) {
+            for (int i = 0; i < nanos.length; i++) {
+                var graphics = new TelemetryFrame.EvoDiagnostics(
+                        100 + i, 2, counts[i], timers[i], lastTimes[i], 1f,
+                        npos[i], 1, false, false, false, 5, true,
+                        0, 0, 0, 20f + i, 0, 50f + i);
+                RecordingCsvFormat.EVO_DIAGNOSTIC.write(writer, nanos[i],
+                        new TelemetryFrame(10 + i, .6f, .2f, 20f, 3, 5000,
+                                .1f, 220f, new TelemetryFrame.WheelSpeeds(10, 11, 12, 13), graphics));
+            }
+        }
+        var result = new RallyAnalysisReader().overview(store.path(id), null, () -> false);
+        assertThat(result.laps()).hasSize(4);
+        var outlap = result.laps().getFirst();
+        assertThat(outlap.complete()).isFalse();
+        assertThat(outlap.lapTimeMs()).isNull();
+        assertThat(outlap.endSeconds()).isCloseTo(.07, offset(.000001));
+
+        var beforeWrapCount = result.laps().get(1);
+        assertThat(beforeWrapCount.complete()).isTrue();
+        assertThat(beforeWrapCount.lapTimeMs()).isEqualTo(80000);
+        assertThat(beforeWrapCount.startSeconds()).isCloseTo(.07, offset(.000001));
+        assertThat(beforeWrapCount.endSeconds()).isCloseTo(.19, offset(.000001));
+
+        var afterWrapCount = result.laps().get(2);
+        assertThat(afterWrapCount.complete()).isTrue();
+        assertThat(afterWrapCount.lapTimeMs()).isEqualTo(76000);
+        // Counter became 2 at 0.43 s but crossing was at 0.31 s.
+        assertThat(afterWrapCount.endSeconds()).isCloseTo(.31, offset(.000001));
+        assertThat(result.laps().getLast().complete()).isFalse();
     }
 
     @Test

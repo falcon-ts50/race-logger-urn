@@ -252,3 +252,27 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
     #analysisHistoryTable .history-start { min-height: 44px; }
     .history-files :is(a, button) { min-height: 24px; min-width: 24px; }
 }
+
+/* EVO lap-aware navigation: overlays never draw all laps as a single pass. */
+.lap-picker {display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);}
+.lap-picker select {min-width:105px;background:var(--plot-bg);color:var(--ink);border:1px solid var(--rule);
+    border-radius:5px;padding:5px 8px;cursor:pointer;}
+@media(max-width:600px){.lap-picker{order:2;}.lap-picker select{min-width:90px;}}
+
+#analysisHistoryTable .history-session-group th {
+    padding: 6px 12px 6px 20px;
+    background: var(--selected-bg);
+    border-top: 1px solid var(--rule);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .012em;
+}
+
+/* EVO driver's aids: factual intervention states, never an uncalibrated driving score. */
+.evo-grip {display:flex;flex-direction:column;gap:8px;margin-top:12px;line-height:1.35;}
+.evo-grip strong {font-size:clamp(17px,1.4vw,23px);font-weight:680;letter-spacing:-.02em;color:var(--ink);}
+.evo-grip span {font-size:12px;color:var(--muted);}
+.evo-grip[data-severity="aid"] strong {color:var(--amber);}
+.evo-grip[hidden],.tyre-reading .tyre-pressure[hidden],.tyre-reading .tyre-temp[hidden],
+.slip-reading[hidden] {display:none!important;}
