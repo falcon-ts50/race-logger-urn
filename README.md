@@ -4,6 +4,8 @@ race-logger-urn records Assetto Corsa Rally and Assetto Corsa EVO telemetry on W
 
 [English](#quick-start-windows-x64) · [Русский](#быстрый-старт-windows-x64)
 
+**v0.1.3:** [изменения, совместимость и известные ограничения / release notes](docs/RELEASE-0.1.3.md).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-analysis-dark.png">
   <img src="docs/images/session-analysis.png" alt="race-logger-urn analysing the Elatia–Zeli stage in Greece, with the trajectory, tyres, pedals, speed, G-force and body slip at 0:51.73">
