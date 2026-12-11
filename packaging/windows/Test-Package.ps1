@@ -168,6 +168,12 @@ function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
     if ($status.simulator -or $status.recording.state -ne 'IDLE' -or !$status.autoRecording.enabled) {
         throw 'The desktop should wait for either game with automatic recording enabled'
     }
+    # A harmless process with the game's executable name exercises real Windows process discovery.
+    # The fixture retains the mappings after this process exits, just as a reader retains game pages.
+    $fixtureExe = Join-Path $smokeDirectory 'AssettoCorsaEVO.exe'
+    Copy-Item (Join-Path $env:SystemRoot 'System32/ping.exe') $fixtureExe
+    $publisher = Start-Process -FilePath $fixtureExe -ArgumentList @('-t', '127.0.0.1') `
+        -WindowStyle Hidden -RedirectStandardOutput (Join-Path $smokeDirectory 'publisher.log') -PassThru
     $owned = [System.Collections.Generic.List[System.IDisposable]]::new()
     function New-FixturePage([string] $name, [int] $bytes) {
         $map = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew($name, $bytes)
@@ -248,10 +254,8 @@ function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
         $graphics.Write(4, [int]3)
         $physics.Write(28, [single]177) # This changed value must never enter the CSV during PAUSE.
         $clock.Restart()
-        while ($clock.Elapsed.TotalSeconds -lt 1.0) {
-            $graphics.Write(0, [int](++$packet))
-            $physics.Write(0, [int]$packet)
-            Start-Sleep -Milliseconds 35
+        while ($clock.Elapsed.TotalSeconds -lt 6.0) {
+            Start-Sleep -Milliseconds 100
         }
         $paused = (Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy).recording
         if ($paused.state -ne 'RECORDING' -or $paused.recordingId -ne $evoId) {
@@ -277,8 +281,26 @@ function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
                 $resumed.samples -le $paused.samples + 5) {
             throw 'EVO LIVE did not resume capture using the previous UUID'
         }
-        return $resumed.recordingId
+        # Exit while OFF, then retain all mappings with frozen bytes. This used to wait 30 minutes.
+        $graphics.Write(4, [int]0)
+        $publisher.Kill()
+        $publisher.WaitForExit()
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        do {
+            $finished = (Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy).recording
+            if ($finished.state -eq 'COMPLETED') { break }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if ($finished.state -ne 'COMPLETED' -or $finished.recordingId -ne $evoId) {
+            throw 'EVO process exit did not finalize the CSV while its mappings were still readable'
+        }
+        $diagnostics = Invoke-RestMethod -Uri "$BaseUrl/api/sessions/$evoId/diagnostics" -NoProxy
+        if ($diagnostics.terminationReason -ne 'SESSION_ENDED') { throw 'Incorrect EVO exit reason' }
+        Test-SavedEvoAnalysis $BaseUrl $evoId $OutputDirectory # Visible without restarting the logger.
+        return $evoId
     } finally {
+        if (!$publisher.HasExited) { $publisher.Kill(); $publisher.WaitForExit() }
+        $publisher.Dispose()
         for ($i = $owned.Count - 1; $i -ge 0; $i--) { $owned[$i].Dispose() }
     }
 }
