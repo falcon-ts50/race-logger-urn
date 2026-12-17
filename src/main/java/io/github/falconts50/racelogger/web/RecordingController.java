@@ -71,11 +71,11 @@ public final class RecordingController {
     }
 
     /** Finalize the current CSV without shutting down the local application. */
-    @PostMapping("/recording/finish")
-    public ResponseEntity<RecordingStatus> finish() {
+    @PostMapping("/recordings/{id}/finish")
+    public ResponseEntity<RecordingStatus> finish(@PathVariable UUID id) {
         requireRunning();
         try {
-            return ResponseEntity.accepted().body(automatic.finishCurrent());
+            return ResponseEntity.accepted().body(automatic.finishCurrent(id));
         } catch (IllegalStateException failure) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, failure.getMessage());
         }

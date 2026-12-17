@@ -1,7 +1,7 @@
 (() => {
     'use strict';
     const el = id => document.getElementById(id);
-    let state = 'IDLE', supported = false, autoEnabled = false, lastStatus = null;
+    let state = 'IDLE', recordingId = null, supported = false, autoEnabled = false, lastStatus = null;
     let application = null, commandRevision = 0, pendingCommand = null;
     let pageAvailable = true, refreshPending = false, applicationPending = false;
     let refreshTimer, applicationTimer, reconnectTimer;
@@ -25,10 +25,10 @@
         el('debugControls').hidden = !debug;
         el('start').disabled = !available || !debug || active || !supported;
         el('stop').disabled = !available || !debug || !active || state === 'STOPPING';
-        el('toggleAuto').disabled = !available || !supported;
+        el('toggleAuto').disabled = !available || !supported || (state === 'STOPPING' && !autoEnabled);
         el('finishRecording').hidden = !active;
         el('finishHelp').hidden = !active;
-        el('finishRecording').disabled = !available || !active || state === 'STOPPING';
+        el('finishRecording').disabled = !available || !recordingId || !active || state === 'STOPPING';
         uiSetText(el('toggleAuto'), autoEnabled ? 'Pause automatic recording' : 'Enable automatic recording');
         el('toggleAuto').setAttribute('aria-pressed', String(autoEnabled));
         el('exit').disabled = !pageAvailable || !application || pendingCommand !== null
@@ -175,6 +175,7 @@
         const recording = data.recording;
         lastStatus = data;
         state = recording.state;
+        recordingId = recording.recordingId;
         analysis.recordingChanged(recording);
         supported = data.captureSupported;
         if (data.simulator) {
@@ -275,6 +276,7 @@
     function manual(action) {
         return mutate('/api/recording/' + action, recording => {
             state = recording.state;
+            recordingId = recording.recordingId;
             analysis.recordingChanged(recording);
             uiSetText(el('state'), state);
             setServerMessage(el('message'), recording.message);
@@ -283,15 +285,17 @@
     }
 
     function finishCurrentRecording() {
-        return mutate('/api/recording/finish', recording => {
+        if (!recordingId || state === 'STOPPING') return;
+        return mutate('/api/recordings/' + encodeURIComponent(recordingId) + '/finish', recording => {
             state = recording.state;
+            recordingId = recording.recordingId;
             analysis.recordingChanged(recording);
             uiSetText(el('state'), state);
             setServerMessage(el('message'), recording.message);
             automation({enabled: false, message:
-                'Recording finalized by user; enable automatic recording for the next session'});
+                'Automatic recording paused by Finish. Enable it after the recording closes.'});
         }, {errorText: error => error.status === 409
-            ? 'There is no active recording to finish.'
+            ? 'This recording has ended, is stopping or has changed. Refresh the recording status.'
             : 'Could not finish the recording: {reason}'});
     }
 
@@ -475,7 +479,13 @@
     el('start').onclick = () => manual('start');
     el('stop').onclick = () => manual('stop');
     el('finishRecording').onclick = finishCurrentRecording;
-    el('toggleAuto').onclick = () => mutate('/api/recording/auto/' + !autoEnabled, automation);
+    el('toggleAuto').onclick = () => {
+        if (el('toggleAuto').disabled) return;
+        return mutate('/api/recording/auto/' + !autoEnabled, automation, {
+            errorText: error => error.status === 409
+                ? 'Wait for the recording to finish before enabling automatic recording' : '{reason}'
+        });
+    };
     el('exit').onclick = exitApplication;
     el('folderForm').onsubmit = async event => {
         event.preventDefault();

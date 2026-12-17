@@ -107,13 +107,48 @@ class AutoRecordingServiceTest {
     }
 
     @Test
+    void finishRejectsDuplicateAndRearmWhileSourceIsClosing() throws Exception {
+        var source = new FakeSimulator(Mode.ACTIVE_STATIONARY);
+        var gate = new CloseGate();
+        source.firstCloseGate = gate;
+        try (var fixture = new Fixture(source, temp, () -> new JavaPollingTimer(500_000), false)) {
+            fixture.automatic.ready();
+            var id = UUID.fromString(fixture.automatic.startManually().recordingId());
+            try {
+                await(() -> fixture.recordings.status().samples() >= 5);
+                fixture.automatic.finishCurrent(id);
+                assertThat(gate.entered.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThatThrownBy(() -> fixture.automatic.finishCurrent(id))
+                        .isInstanceOf(IllegalStateException.class);
+                assertThatThrownBy(() -> fixture.automatic.setEnabled(true))
+                        .isInstanceOf(IllegalStateException.class).hasMessageContaining("Wait");
+                assertThat(fixture.automatic.status().enabled()).isFalse();
+            } finally {
+                gate.release.countDown();
+            }
+            await(() -> !fixture.recordings.busy());
+            assertThat(fixture.recordings.status().state()).isEqualTo(RecordingStatus.State.COMPLETED);
+            fixture.automatic.setEnabled(true);
+            await(() -> fixture.recordings.busy() && fixture.recordings.status().samples() >= 5);
+            assertThatThrownBy(() -> fixture.automatic.finishCurrent(id)).isInstanceOf(IllegalStateException.class);
+            assertThat(fixture.automatic.status().enabled()).isTrue();
+            assertThat(fixture.recordings.status().recordingId()).isNotEqualTo(id.toString());
+        }
+        source.assertReleasedAndConfined();
+    }
+
+    @Test
     void finishCurrentClosesCsvAndDiagnosticsWithoutExitingAppOrInstantlyRestarting() throws Exception {
         var source = new FakeSimulator(Mode.ACTIVE_STATIONARY);
         try (var fixture = fixture(source)) {
             fixture.automatic.ready();
             await(() -> fixture.recordings.status().samples() >= 5);
             var activeId = UUID.fromString(fixture.recordings.status().recordingId());
-            var stop = fixture.automatic.finishCurrent();
+            assertThatThrownBy(() -> fixture.automatic.finishCurrent(UUID.randomUUID()))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(fixture.automatic.status().enabled()).isTrue();
+            assertThat(fixture.recordings.active(activeId)).isTrue();
+            var stop = fixture.automatic.finishCurrent(activeId);
             assertThat(stop.state()).isEqualTo(RecordingStatus.State.STOPPING);
             await(() -> !fixture.recordings.busy());
             assertThat(fixture.recordings.status().state()).isEqualTo(RecordingStatus.State.COMPLETED);
@@ -124,7 +159,7 @@ class AutoRecordingServiceTest {
                     .isEqualTo(SessionDiagnostics.TerminationReason.MANUAL_STOP);
             int opened = source.opened.get();
             assertRemains(() -> !fixture.recordings.busy() && source.opened.get() == opened);
-            assertThatThrownBy(fixture.automatic::finishCurrent)
+            assertThatThrownBy(() -> fixture.automatic.finishCurrent(activeId))
                     .isInstanceOf(IllegalStateException.class).hasMessageContaining("No recording");
 
             // The application is still alive: re-enable detection for a different outing.

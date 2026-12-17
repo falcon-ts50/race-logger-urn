@@ -4,7 +4,13 @@ import java.io.IOException;
 
 /** Owned by one collector thread, including open/read/close. */
 public interface TelemetrySource extends AutoCloseable {
-    enum SessionState { UNKNOWN, LIVE, MENU, SUSPENDED, INACTIVE }
+    enum SessionState {
+        UNKNOWN, LIVE, MENU, SUSPENDED, INACTIVE;
+
+        public boolean isSuspended() {
+            return this == MENU || this == SUSPENDED;
+        }
+    }
 
     /** MENU is a game menu/replay: preserve brief returns, but eventually finalize an idle file.
      * SUSPENDED is an in-session pause: preserve the same file for a longer interval.
