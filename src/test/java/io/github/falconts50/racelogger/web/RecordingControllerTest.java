@@ -56,24 +56,25 @@ class RecordingControllerTest {
         var controller = new RecordingController(service, new CsvRecordingStore(directory.toString()),
                 automatic, application, new RecordingLabelsService());
         when(application.status()).thenReturn(new ApplicationStatus(true, false, false, 10, 120, 1, null, null));
-        when(automatic.finishCurrent()).thenThrow(new IllegalStateException("No recording is active"));
-        assertThatThrownBy(controller::finish).isInstanceOf(ResponseStatusException.class)
+        var id = UUID.randomUUID();
+        when(automatic.finishCurrent(id)).thenThrow(new IllegalStateException("No recording is active"));
+        assertThatThrownBy(() -> controller.finish(id)).isInstanceOf(ResponseStatusException.class)
                 .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
 
-        var stopping = new RecordingStatus(RecordingStatus.State.STOPPING, UUID.randomUUID().toString(),
+        var stopping = new RecordingStatus(RecordingStatus.State.STOPPING, id.toString(),
                 5, 0, 0, 0, 2, "Stopping", null,
                 io.github.falconts50.racelogger.application.diagnostics.CaptureDiagnostics.empty());
         // Restubbing a method currently configured to throw needs doReturn, not when().
-        doReturn(stopping).when(automatic).finishCurrent();
-        assertThat(controller.finish().getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
-        assertThat(controller.finish().getBody()).isEqualTo(stopping);
-        verify(automatic, times(3)).finishCurrent();
+        doReturn(stopping).when(automatic).finishCurrent(id);
+        assertThat(controller.finish(id).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(controller.finish(id).getBody()).isEqualTo(stopping);
+        verify(automatic, times(3)).finishCurrent(id);
 
         when(application.status()).thenReturn(new ApplicationStatus(true, false, true, 10, 120, 1, "USER_REQUEST", null));
-        assertThatThrownBy(controller::finish).isInstanceOf(ResponseStatusException.class)
+        assertThatThrownBy(() -> controller.finish(id)).isInstanceOf(ResponseStatusException.class)
                 .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode())
                         .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
-        verify(automatic, times(3)).finishCurrent();
+        verify(automatic, times(3)).finishCurrent(id);
     }
 
     @Test

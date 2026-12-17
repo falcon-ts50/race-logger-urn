@@ -274,6 +274,7 @@ class RecordingServiceTest {
     @Test
     void evoMenuDoesNotSplitTheRecordingFileAndResumesWithTheSameIdentity() throws Exception {
         var phase = new AtomicReference<>(TelemetrySource.SessionState.LIVE);
+        var enterMenu = new java.util.concurrent.atomic.AtomicBoolean();
         var store = new CsvRecordingStore(temp.toString());
         var factory = new TelemetrySourceFactory() {
             @Override public io.github.falconts50.racelogger.domain.Simulator simulator() {
@@ -285,6 +286,10 @@ class RecordingServiceTest {
                     private int packet;
                     @Override public SessionState sessionState() { return phase.get(); }
                     @Override public TelemetryFrame read() {
+                        if (enterMenu.getAndSet(false)) {
+                            phase.set(SessionState.MENU);
+                            return new TelemetryFrame(1_000_000, .4f, .1f, 20, 2, 4000, 0, 65);
+                        }
                         return phase.get() == SessionState.LIVE
                                 ? new TelemetryFrame(++packet, .4f, .1f, 20, 2, 4000, 0, 65)
                                 : null;
@@ -298,9 +303,10 @@ class RecordingServiceTest {
         try {
             UUID id = UUID.fromString(service.start().recordingId());
             await(() -> service.status().samples() >= 5);
-            phase.set(TelemetrySource.SessionState.MENU);
+            enterMenu.set(true);
             await(() -> service.status().message().contains("EVO main menu"));
             long before = service.status().samples();
+            assertThat(service.status().latest().packetId()).isNotEqualTo(1_000_000);
             assertThat(service.active(id)).isTrue();
             assertThat(store.list()).containsExactly(id);
             Thread.sleep(250);

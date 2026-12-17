@@ -4,7 +4,7 @@ race-logger-urn records Assetto Corsa Rally and Assetto Corsa EVO telemetry on W
 
 [English](#quick-start-windows-x64) · [Русский](#быстрый-старт-windows-x64)
 
-**v0.1.3:** [изменения, совместимость и известные ограничения / release notes](docs/RELEASE-0.1.3.md).
+**v0.1.4:** [изменения, совместимость и известные ограничения / release notes](docs/RELEASE-0.1.4.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-analysis-dark.png">
