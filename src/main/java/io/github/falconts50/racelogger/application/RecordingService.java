@@ -107,6 +107,14 @@ public final class RecordingService {
         return status;
     }
 
+    synchronized RecordingStatus finish(UUID expectedId) {
+        if (worker == null) throw new IllegalStateException("No recording is active");
+        if (!expectedId.toString().equals(status.recordingId()) || status.state() == STOPPING) {
+            throw new IllegalStateException("Recording changed or is already stopping");
+        }
+        return stop();
+    }
+
     public synchronized RecordingStatus stop() {
         if (worker == null) return status;
         requestedStopReason = closing ? TerminationReason.APPLICATION_SHUTDOWN : TerminationReason.MANUAL_STOP;
@@ -189,8 +197,7 @@ public final class RecordingService {
                                     break;
                                 }
                                 var sessionState = source.sessionState();
-                                if (sessionState == TelemetrySource.SessionState.MENU
-                                        || sessionState == TelemetrySource.SessionState.SUSPENDED) {
+                                if (sessionState.isSuspended()) {
                                     if (suspendedAt < 0) suspendedAt = now;
                                     if (suspension.observe(sessionState, now)) {
                                         log.info("Capture {} entered EVO {}: keeping one CSV; menu limit 120 s, pause limit 30 min",
@@ -242,9 +249,9 @@ public final class RecordingService {
                                 now = System.nanoTime();
                                 run.reads.add(now - readStart);
                                 // The graphics page can transition to a menu during the physics read.
-                                // Discard any such frame; next poll will enter SUSPENDED.
+                                // Discard any such frame; the next poll handles menu or pause.
                                 var afterRead = source.sessionState();
-                                if (afterRead == TelemetrySource.SessionState.SUSPENDED) continue;
+                                if (afterRead.isSuspended()) continue;
                                 if (afterRead == TelemetrySource.SessionState.INACTIVE) {
                                     message = "Simulator session is no longer live";
                                     outcome = Completion.SESSION_ENDED;

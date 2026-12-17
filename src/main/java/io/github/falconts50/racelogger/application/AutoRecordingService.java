@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
 import static io.github.falconts50.racelogger.application.AutoRecordingStatus.State.*;
@@ -62,6 +63,9 @@ public final class AutoRecordingService {
             throw new UnsupportedOperationException("Simulator capture requires Windows x64");
         }
         if (requested && enabled) return status();
+        if (requested && recordings.status().state() == RecordingStatus.State.STOPPING) {
+            throw new IllegalStateException("Wait for the recording to finish before enabling automatic recording");
+        }
         // Enabling after a terminal result is an explicit retry. Enabling during a run
         // still observes that run's eventual failure/limit before starting another one.
         if (requested && !recordings.busy()) handledCompletion = recordings.status();
@@ -81,16 +85,12 @@ public final class AutoRecordingService {
         return started;
     }
 
-    /**
-     * Normal UI recovery for a recording the game did not explicitly finish.
-     * Suspend the auto detector before stopping, otherwise the still-readable
-     * LIVE mapping could immediately start a second CSV from the same outing.
-     * The browser/server stay alive; the user may re-enable automation for the next run.
-     */
-    public synchronized RecordingStatus finishCurrent() {
-        if (!recordings.busy()) throw new IllegalStateException("No recording is active");
-        pause("Recording finalized by user; enable automatic recording for the next session");
-        return recordings.stop();
+    public synchronized RecordingStatus finishCurrent(UUID expectedId) {
+        // The monitor cannot start a probe or capture while we hold this lock.
+        // A stale request must fail before changing the detector's generation.
+        var stopping = recordings.finish(expectedId);
+        pause("Automatic recording paused by Finish. Enable it after the recording closes.");
+        return stopping;
     }
 
     public synchronized RecordingStatus stopManually() {
