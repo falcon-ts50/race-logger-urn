@@ -256,10 +256,10 @@ function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
         $deadline = [DateTime]::UtcNow.AddSeconds(3)
         do {
             $pauseStart = (Invoke-RestMethod -Uri "$BaseUrl/api/status" -NoProxy).recording
-            if ($pauseStart.message -like 'EVO menu:*') { break }
+            if ($pauseStart.message -like 'EVO paused:*') { break }
             Start-Sleep -Milliseconds 100
         } while ([DateTime]::UtcNow -lt $deadline)
-        if ($pauseStart.message -notlike 'EVO menu:*') { throw 'EVO did not enter menu suspension' }
+        if ($pauseStart.message -notlike 'EVO paused:*') { throw 'EVO did not enter in-session PAUSE' }
         $beforePause = $pauseStart.diagnostics.capturedSamples
         $clock.Restart()
         while ($clock.Elapsed.TotalSeconds -lt 6.0) {

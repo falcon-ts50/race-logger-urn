@@ -4,9 +4,11 @@ import java.io.IOException;
 
 /** Owned by one collector thread, including open/read/close. */
 public interface TelemetrySource extends AutoCloseable {
-    enum SessionState { UNKNOWN, LIVE, SUSPENDED, INACTIVE }
+    enum SessionState { UNKNOWN, LIVE, MENU, SUSPENDED, INACTIVE }
 
-    /** SUSPENDED denotes a temporarily non-live game (menu/pause): preserve one capture file.\n     * INACTIVE means the source has definitively ended. UNKNOWN uses the legacy physics detector. */
+    /** MENU is a game menu/replay: preserve brief returns, but eventually finalize an idle file.
+     * SUSPENDED is an in-session pause: preserve the same file for a longer interval.
+     * INACTIVE means the source has definitively ended. UNKNOWN uses the legacy physics detector. */
     default SessionState sessionState() { return SessionState.UNKNOWN; }
 
     /** Null denotes no consistent live snapshot. */
