@@ -35,9 +35,8 @@ import static io.github.falconts50.racelogger.application.RecordingStatus.State.
 @RequiredArgsConstructor
 public final class RecordingService {
     private static final long STALE_NANOS = Duration.ofSeconds(5).toNanos();
-    // Menus and setup screens should not create multiple CSVs. A prolonged absence
-    // of LIVE telemetry eventually finishes a run so it remains accessible in history.
-    private static final long EVO_MENU_TIMEOUT_NANOS = Duration.ofMinutes(30).toNanos();
+    // Keep a short menu visit in the same CSV; finalization deadlines are tracked
+    // separately for main-menu/replay and in-session PAUSE.
     private static final long EVO_MENU_POLL_NANOS = Duration.ofMillis(100).toNanos();
     private static final long MAX_NANOS = Duration.ofHours(1).toNanos();
     private final List<TelemetrySourceFactory> factories;
@@ -178,6 +177,7 @@ public final class RecordingService {
                         if (probe != null) probe.begin(start, startedAt);
                         long lastPublish = start;
                         long suspendedAt = -1;
+                        var suspension = new EvoSuspensionPolicy();
                         try {
                             publish(run.snapshot(RECORDING, id, "Recording", writer, start));
                             while (!stopRequested) {
@@ -189,26 +189,33 @@ public final class RecordingService {
                                     break;
                                 }
                                 var sessionState = source.sessionState();
-                                if (sessionState == TelemetrySource.SessionState.SUSPENDED) {
-                                    if (suspendedAt < 0) {
-                                        suspendedAt = now;
-                                        log.info("Capture {} suspended in EVO menu; keeping the same CSV", id);
+                                if (sessionState == TelemetrySource.SessionState.MENU
+                                        || sessionState == TelemetrySource.SessionState.SUSPENDED) {
+                                    if (suspendedAt < 0) suspendedAt = now;
+                                    if (suspension.observe(sessionState, now)) {
+                                        log.info("Capture {} entered EVO {}: keeping one CSV; menu limit 120 s, pause limit 30 min",
+                                                id, sessionState);
                                     }
-                                    if (now - suspendedAt >= EVO_MENU_TIMEOUT_NANOS) {
-                                        message = "No LIVE EVO telemetry for 30 minutes";
+                                    if (suspension.expired(now)) {
+                                        message = suspension.expiryMessage();
+                                        log.info("Capture {}: {}", id, message);
                                         outcome = Completion.SESSION_ENDED;
                                         break;
                                     }
-                                    // A paused game need not publish physics. Do not trigger the
-                                    // ordinary 5-second packet watchdog, and do not write menu frames.
+                                    // Pauses and menus do not have to publish physics. Never apply
+                                    // the LIVE 5-second packet watchdog or write synthetic samples here.
                                     if (now - lastPublish >= 250_000_000L) {
-                                        publish(run.snapshot(RECORDING, id, "EVO menu: same recording, waiting for LIVE",
+                                        publish(run.snapshot(RECORDING, id,
+                                                sessionState == TelemetrySource.SessionState.MENU
+                                                    ? "EVO main menu: the recording is held briefly; use Finish recording to close it"
+                                                    : "EVO paused: same recording, waiting for LIVE",
                                                 writer, now));
                                         lastPublish = now;
                                     }
                                     LockSupport.parkNanos(EVO_MENU_POLL_NANOS);
                                     continue;
                                 }
+                                suspension.observe(sessionState, now);
                                 if (sessionState == TelemetrySource.SessionState.INACTIVE) {
                                     message = "Simulator session is no longer live";
                                     outcome = Completion.SESSION_ENDED;
@@ -219,7 +226,7 @@ public final class RecordingService {
                                     // A hard segment break prevents treating a teleport as a road edge.
                                     run.resume(now);
                                     suspendedAt = -1;
-                                    log.info("Capture {} resumed after EVO menu", id);
+                                    log.info("Capture {} resumed EVO telemetry after menu/pause", id);
                                 }
                                 if (run.sinceUpdate(now) >= STALE_NANOS) {
                                     message = "No new simulator packets for 5 seconds";

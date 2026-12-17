@@ -192,3 +192,51 @@ A synthetic regression covers a count-zero out-lap, a counter increment
 20 ms before a wrap, and a delayed increment 120 ms after a wrap; the
 boundary is anchored to the position wrap rather than the delayed counter.
 Raw user recordings are not part of this public repository.
+
+## Finishing an EVO recording without closing Race Logger (11 Dec 2026)
+
+A real Ford Mustang GT3 / Spa-Francorchamps recording from the 11 Dec ZIP contained
+997,721 valid 45-column frames (zero CSV queue drops). Its final accepted LIVE
+sample was **40.46 seconds before** finalization, and its diagnostics show
+`terminationReason=APPLICATION_SHUTDOWN`. The user had to stop the server.
+The uploaded ZIP includes the recording files and diagnostics but **no application
+logs or independent proof that the EVO process itself exited**.
+
+This limitation is not solved simply by watching `AssettoCorsaEVO.exe`: returning
+from a drive to the **main menu** may keep that process alive, while Windows
+read-only mappings can retain the final game-state bytes after the producer exits.
+Without a game-provided authoritative session identifier, a short menu visit
+must remain distinguishable from the end of an outing by policy or explicit action.
+
+**New finishing policy:**
+
+- EVO `graphics.status=0` (OFF) or `1` (REPLAY) is `MENU`: up to **120 seconds**
+  in this state keeps the **same CSV**. Returning to LIVE before the grace period
+  continues the capture and introduces a discontinuity. A sustained MENU state
+  completes the CSV with a clear `SESSION_ENDED` diagnostic.
+- `graphics.status=3` (PAUSE) retains its **30-minute** fallback, because a
+  normal in-session pause should not split the file after a short break.
+- An unambiguous original EVO process exit still takes precedence and ends the
+  recording immediately. If its identity cannot be retrieved, the MENU deadline
+  is a bounded fallback, not proof of actual game exit.
+- A visible **Finish current recording** / **Завершить текущую запись** control in
+  the normal recording dashboard finalizes the current CSV and diagnostics
+  **without shutting down Race Logger**. It pauses automatic detection to avoid
+  immediately creating another CSV from the same still-LIVE memory mapping.
+  To arm the next drive, choose **Enable automatic recording** again.
+- Do not infer completion from low vehicle speed or `inPitBox`; those are valid
+  states in an active lap/session. The system never writes synthetic menu frames.
+
+The 120-second threshold is a conservative fallback motivated by the captured
+**38.68-second** menu return on Spa; it is not an authoritative simulator event
+or a guarantee that longer setup visits will stay within the same CSV.
+If the intended outing is over, the explicit finish control avoids this timeout.
+
+**Regression checks:** deterministic tests for both grace periods, normal-mode
+API access/conflict/shutdown, UI handling of out-of-order status requests and
+automatic recording remaining paused until manually re-enabled.
+
+For investigation of subsequent failures, include both
+`%USERPROFILE%\\RaceLogger\\logs\\race-logger.log` and the matching
+`-diagnostics.json`, along with the time and whether the **game process closed**
+or only the **drive returned to the game's menu**.
