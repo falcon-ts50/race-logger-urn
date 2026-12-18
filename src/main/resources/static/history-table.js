@@ -1,4 +1,20 @@
 // The table holds only the session index. Opening a row is the sole action that requests a recording.
+function showCaptureQuality(element, quality) {
+    const warnings = [];
+    const zero = quality?.zeroPhysics;
+    if (zero?.sustainedRuns > 0) {
+        warnings.push(uiText('EVO reported zero values for all primary channels. Longest interval starts at {start} s and lasts {duration} s. Check this part of the recording.', {
+            start: uiNumber(zero.longestStartNanos / 1e9, 2),
+            duration: uiNumber(zero.longestDurationNanos / 1e9, 2)
+        }));
+    }
+    if (quality?.queueDrops > 0) {
+        warnings.push(uiText('CSV queue overflow. Samples lost: {count}.', {count: quality.queueDrops}));
+    }
+    element.textContent = warnings.join(' ');
+    element.hidden = warnings.length === 0;
+}
+
 function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) {
     'use strict';
     function tyreText(tyres) {
@@ -68,6 +84,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
         title.textContent = [stage, car].filter(Boolean).join(' · ') || uiText('Session analysis');
         caption.textContent = view?.metadata ?? '';
         caption.hidden = !caption.textContent;
+        showCaptureQuality(document.getElementById('analysisQuality'), view?.entry.quality);
     }
 
     function render(list, canReview = reviewable) {

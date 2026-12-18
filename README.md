@@ -4,7 +4,7 @@ race-logger-urn records Assetto Corsa Rally and Assetto Corsa EVO telemetry on W
 
 [English](#quick-start-windows-x64) · [Русский](#быстрый-старт-windows-x64)
 
-**v0.1.4:** [изменения, совместимость и известные ограничения / release notes](docs/RELEASE-0.1.4.md).
+**v0.1.5:** [изменения, совместимость и известные ограничения / release notes](docs/RELEASE-0.1.5.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-analysis-dark.png">
@@ -59,11 +59,11 @@ Chrome может заблокировать скачивание ZIP-архив
 
 ## Phone recordings / Заезды с телефона
 
-**В сборке из этой ветки** открой «История заездов» → «Импорт ZIP с телефона» и выбери исходный ZIP, полученный через «Поделиться ZIP» в [мобильном приложении](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/tree/main/mobile). Распаковка не нужна. Файл остаётся на компьютере в подпапке `mobile` каталога записей. Релиз 0.1.4 вышел до появления этой функции.
+**В версии 0.1.5** открой «История заездов» → «Импорт ZIP с телефона» и выбери исходный ZIP, полученный через «Поделиться ZIP» в [мобильном приложении](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/tree/main/mobile). Распаковка не нужна. Файл остаётся на компьютере в подпапке `mobile` каталога записей. Релиз 0.1.4 вышел до появления этой функции.
 
 Выбери канал и перемещай курсор по графику или общей шкале времени. Траектория появляется при наличии пар координат WGS84. Каналы сохраняют собственную частоту. В местах пропусков отображается прочерк. Тестовые и прерванные записи отмечены в истории. Оси датчиков телефона могут отличаться от осей машины. В ZIP могут быть точные координаты, поэтому перед отправкой проверь получателя.
 
-**In this development build**, use **Recording history → Import phone ZIP** and select the original archive exported by the mobile app. The desktop stores the ZIP locally and lists it alongside simulator runs after restart. Select a channel and scrub the recording time. A route requires matching WGS84 coordinates. Synthetic and interrupted captures are labelled. Native device axes can differ from vehicle axes. The ZIP can include precise location data.
+**In version 0.1.5**, use **Recording history → Import phone ZIP** and select the original archive exported by the mobile app. The desktop stores the ZIP locally and lists it alongside simulator runs after restart. Select a channel and scrub the recording time. A route requires matching WGS84 coordinates. Synthetic and interrupted captures are labelled. Native device axes can differ from vehicle axes. The ZIP can include precise location data.
 
 [Mobile format, import limits and verification](docs/MOBILE.md)
 

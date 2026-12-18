@@ -23,6 +23,12 @@ final class CaptureRun {
     private boolean started, ended;
     private long captured, gaps, discontinuities, unstable;
     private TelemetryFrame latest;
+    // A warning threshold, independent of the Rally session end heuristic.
+    private static final long ZERO_WARNING_NANOS = 500_000_000L;
+    private static final long MAX_ZERO_INTERVAL_NANOS = 100_000_000L;
+    private long zeroFrames, zeroStart, longestStart, longestDuration;
+    private int sustainedRuns;
+    private boolean zeroActive, alreadyCounted, observedEvo;
 
     CaptureRun(CaptureSettings settings) {
         this(settings, false);
@@ -70,10 +76,41 @@ final class CaptureRun {
             else gaps += delta - 1;
             intervals.add(now - lastUpdate);
         }
+        observePhysics(frame, now);
         latest = frame;
         captured++;
         lastUpdate = now;
         return true;
+    }
+
+    private void observePhysics(TelemetryFrame frame, long now) {
+        var evo = frame.evoDiagnostics();
+        if (evo == null || evo.status() != 2) {
+            zeroActive = false;
+            return;
+        }
+        observedEvo = true;
+        if (!SessionEndDetector.allZero(frame)) {
+            zeroActive = false;
+            return;
+        }
+        zeroFrames++;
+        // Duplicate packets never get here. A pause, packet gap or stall breaks continuity.
+        if (!zeroActive || latest == null || frame.packetId() - latest.packetId() != 1
+                || now - lastUpdate > MAX_ZERO_INTERVAL_NANOS) {
+            zeroStart = sampleTime(now);
+            zeroActive = true;
+            alreadyCounted = false;
+        }
+        long duration = sampleTime(now) - zeroStart;
+        if (duration >= ZERO_WARNING_NANOS && !alreadyCounted) {
+            sustainedRuns++;
+            alreadyCounted = true;
+        }
+        if (zeroFrames == 1 || duration > longestDuration) {
+            longestDuration = duration;
+            longestStart = zeroStart;
+        }
     }
 
     boolean sessionEnded(TelemetryFrame frame, long now) { return sessionEnd.ended(frame, now); }
@@ -86,6 +123,8 @@ final class CaptureRun {
                 new CaptureDiagnostics(timerMode, requestedWaitNanos, captured,
                         writer == null ? 0 : writer.drops(), settings.queueCapacity(),
                         writer == null ? 0 : writer.highWater(), waits.snapshot(), reads.snapshot(),
-                        intervals.snapshot(), progress.timing()));
+                        intervals.snapshot(), progress.timing(), observedEvo
+                                ? new CaptureDiagnostics.ZeroPhysics(zeroFrames, sustainedRuns, longestStart, longestDuration)
+                                : null));
     }
 }

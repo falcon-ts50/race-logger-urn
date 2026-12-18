@@ -3,6 +3,7 @@ package io.github.falconts50.racelogger.web;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import io.github.falconts50.racelogger.domain.SessionMetadata.TyreLabels;
 import io.github.falconts50.racelogger.application.RecordingService;
+import io.github.falconts50.racelogger.application.diagnostics.CaptureDiagnostics;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData;
 import io.github.falconts50.racelogger.infrastructure.analysis.RallyAnalysisReader;
 import io.github.falconts50.racelogger.infrastructure.persistence.RecordingLibrary;
@@ -41,10 +42,24 @@ public final class AnalysisController {
 
     public record Session(UUID id, String fileName, Instant startedAt, String source, String directory,
                           String track, String car, Double durationSeconds, Boolean hasTrajectory, boolean nativeWheelSpeeds,
-                          TyreLabels tyres) {
+                          TyreLabels tyres, Quality quality) {
+        public Session(UUID id, String fileName, Instant startedAt, String source, String directory, String track,
+                       String car, Double durationSeconds, Boolean hasTrajectory, boolean nativeWheelSpeeds, TyreLabels tyres) {
+            this(id, fileName, startedAt, source, directory, track, car, durationSeconds, hasTrajectory, nativeWheelSpeeds, tyres, null);
+        }
+
         public Session(UUID id, String fileName, Instant startedAt, String source, String directory, String track,
                        String car, Double durationSeconds, Boolean hasTrajectory, boolean nativeWheelSpeeds) {
             this(id, fileName, startedAt, source, directory, track, car, durationSeconds, hasTrajectory, nativeWheelSpeeds, null);
+        }
+    }
+
+    public record Quality(long queueDrops, CaptureDiagnostics.ZeroPhysics zeroPhysics) {
+        static Quality warnings(CaptureDiagnostics diagnostics) {
+            if (diagnostics == null) return null;
+            var zero = diagnostics.zeroPhysics();
+            if (diagnostics.queueDrops() == 0 && (zero == null || zero.sustainedRuns() == 0)) return null;
+            return new Quality(diagnostics.queueDrops(), zero);
         }
     }
 
@@ -89,7 +104,8 @@ public final class AnalysisController {
                     if (Double.isFinite(elapsed) && elapsed > 0) duration = elapsed;
                 }
                 var session = new Session(id, descriptor.fileName(), startedAt, source.id(), source.directory().toString(),
-                        labels.track(), labels.car(), duration, channels.hasTrajectory(), channels.nativeWheelSpeeds(), labels.tyres());
+                        labels.track(), labels.car(), duration, channels.hasTrajectory(), channels.nativeWheelSpeeds(), labels.tyres(),
+                        completed == null ? null : Quality.warnings(completed.recording().diagnostics()));
                 boolean hasDiagnostics = completed != null || Files.isRegularFile(source.recordings().diagnosticsPath(id),
                         LinkOption.NOFOLLOW_LINKS);
                 entries.add(new HistoryEntry(session, completed != null, hasDiagnostics,

@@ -702,6 +702,34 @@ test('historical EVO segments use neutral group title and translated inference h
     assert.match(groups()[0].title, /Идентификатор игровой сессии не записан/);
 });
 
+test('EVO warnings follow the selected run and its language, including older files without metrics', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    const quality = {queueDrops: 3, zeroPhysics: {sustainedRuns: 1, longestStartNanos: 1250000000, longestDurationNanos: 750000000}};
+    await p.history([{...descriptor('a'), source: 'writer', quality}, {...descriptor('b'), source: 'writer'}]);
+    await p.respond(p.take('/api/sessions/a/analysis?source=writer'), analysisData);
+    const warning = p.el('analysisQuality');
+    assert.equal(warning.hidden, false);
+    assert.match(warning.textContent, /1[.]25 s.*0[.]75 s.*lost: 3/);
+    p.selectLanguage('ru');
+    assert.match(warning.textContent, /нули.*1,25.*0,75.*кадров: 3/);
+    choose(p, 'writer/b');
+    await p.respond(p.take('/api/sessions/b/analysis?source=writer'), analysisData);
+    assert.equal(warning.hidden, true);
+    assert.equal(warning.textContent, '');
+});
+
+test('recording warning distinguishes queue loss from short zero sequences', async () => {
+    const p = page();
+    const data = status();
+    data.recording.diagnostics.zeroPhysics = {frames: 2, sustainedRuns: 0};
+    data.recording.diagnostics.queueDrops = 7;
+    await p.ready({recording: data});
+    assert.equal(p.el('captureQuality').textContent, 'CSV queue overflow. Samples lost: 7.');
+    await p.fresh(status());
+    assert.equal(p.el('captureQuality').hidden, true);
+});
+
 test('history groups local days and keeps focus, language and the visited cursor for source-qualified rows', async () => {
     const p = page({honorAbort: false});
     await p.ready({recording: status('IDLE')});

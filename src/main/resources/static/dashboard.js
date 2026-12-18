@@ -197,6 +197,7 @@
 
     function renderMeasurements(recording) {
         const diagnostics = recording.diagnostics;
+        showCaptureQuality(el('captureQuality'), ['RECORDING', 'STOPPING'].includes(recording.state) ? diagnostics : null);
         for (const [id, value] of Object.entries({samples: recording.samples, gaps: recording.estimatedGaps,
             unstable: recording.unstableReads, resets: recording.discontinuities, drops: diagnostics.queueDrops})) {
             el(id).textContent = value;

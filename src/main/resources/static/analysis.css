@@ -10,6 +10,7 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .analysis-heading, .card-heading { justify-content: space-between; }
 .stage-heading { margin: 0; min-width: 0; font-size: clamp(21px, 2vw, 29px); line-height: 1.16; letter-spacing: -.035em; overflow-wrap: anywhere; }
 .analysis-heading { min-height: 36px; gap: 6px 16px; }
+.quality-warning { color: var(--amber); font-size: 0.9rem; line-height: 1.4; margin: 0.5rem 0; overflow-wrap: anywhere; }
 .stage-meta { color: var(--muted); font-size: 13px; text-align: right; overflow-wrap: anywhere; }
 .analysis-plots {
     display: grid;
