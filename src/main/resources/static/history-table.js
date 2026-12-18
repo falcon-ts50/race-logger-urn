@@ -152,7 +152,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
             const duration = append(length, 'span');
             const mobileData = append(length, 'span', 'history-mobile-data');
             const data = append(row, 'td', 'history-data');
-            const metadata = [entry.mobile ? null : entry.car, time === '—' ? '' : time, entry.mobile ? null : suffix].filter(Boolean).join(' · ');
+            const metadata = [entry.car, time === '—' ? '' : time, suffix].filter(Boolean).join(' · ');
             const label = [stage, metadata].filter(Boolean).join(' · ');
             button.setAttribute('aria-label', canOpen ? uiText('Open recording: {name}', {name: label}) : label);
             const files = append(row, 'td', 'history-files');
@@ -167,7 +167,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
             diagnostics.title = uiText(diagnostics.disabled ? 'Diagnostics unavailable' : 'Diagnostics JSON');
             diagnostics.setAttribute('aria-label', uiText('Download diagnostics: {name}', {name: label}));
             diagnostics.onclick = () => downloadDiagnostics(entry.id, entry.diagnosticsFileName, entry.source);
-            const view = {entry, row, button, csv, diagnostics, mark: marker, metadata, duration, mobileData, data};
+            const view = {entry, row, button, csv, diagnostics, mark: marker, metadata: entry.mobile ? time : metadata, duration, mobileData, data};
             views.set(key, view);
             facts(view);
             if (!canOpen) continue;

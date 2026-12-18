@@ -200,7 +200,9 @@ function createMobileReview(surface, seek, clock) {
         el('mobileSignal').textContent = selected.c.label;
         el('mobileReading').textContent = selected.reading.textContent;
         const source = session.manifest.sources.find(s => s.id === selected.c.sourceId);
-        el('mobileSource').textContent = [source.label || source.id, selected.c.semanticId, selected.unit && uiText(selected.unit)]
+        el('mobileSource').textContent = [source.label || source.id, selected.c.semanticId,
+            selected.c.coordinateFrame === 'DEVICE_NATIVE' ? uiText('Phone axes · accelerometer includes gravity') : '',
+            selected.unit && uiText(selected.unit)]
             .filter(Boolean).join(' · ');
         const drops = session.events.filter(e => e.state === 'DISCONNECTED');
         el('mobileEvents').textContent = (drops.length ? uiText('Signal lost') + ' · '

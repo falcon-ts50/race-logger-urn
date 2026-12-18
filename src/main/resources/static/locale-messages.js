@@ -1,5 +1,6 @@
 // Application messages use English as the fallback; API values and filenames retain their original spelling.
 const uiRussian = Object.assign(Object.create(null), {
+    "Phone axes · accelerometer includes gravity": "Оси телефона · акселерометр учитывает гравитацию",
     "Import phone ZIP": "Импорт ZIP с телефона",
     "Checking the mobile archive…": "Проверяем архив с телефона…",
     "The mobile ZIP exceeds 64 MiB.": "Размер мобильного архива превышает 64 МиБ.",
