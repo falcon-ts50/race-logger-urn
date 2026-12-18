@@ -45,7 +45,10 @@ class AnalysisControllerTest {
                 .withTyres("Gravel", "", ""))) {
             out.write("1000000,1,0.3,0,20,3,4500,0,65\n");
         }
-        recordings.saveDiagnostics(recent, sidecar(recent, earlier.plusSeconds(10), RecordingStatus.State.COMPLETED));
+        var empty = CaptureDiagnostics.empty();
+        var metrics = new CaptureDiagnostics("JAVA_PARK", 500000, 3, 2, 8, 8,
+                empty.waitTiming(), empty.readTiming(), empty.sampleIntervalTiming(), empty.writeTiming());
+        recordings.saveDiagnostics(recent, sidecar(recent, earlier.plusSeconds(10), RecordingStatus.State.COMPLETED, metrics));
         var interrupted = UUID.randomUUID();
         try (var out = recordings.create(interrupted)) { out.write("incomplete\n"); }
         var failed = UUID.randomUUID();
@@ -67,6 +70,8 @@ class AnalysisControllerTest {
 
         var history = controller.sessions();
         assertThat(history).extracting(AnalysisController.Session::id).containsExactly(recent, legacy);
+        assertThat(history.getFirst().quality().queueDrops()).isEqualTo(2);
+        assertThat(history.getLast().quality()).isNull();
         assertThat(history.getFirst().track()).isEqualTo("Hill Climb");
         assertThat(history.getFirst().car()).isEqualTo("Rally Car");
         assertThat(history.getFirst().tyres().name()).isEqualTo("Gravel");
@@ -258,7 +263,11 @@ class AnalysisControllerTest {
     }
 
     private static SessionDiagnostics sidecar(UUID id, Instant start, RecordingStatus.State state) {
-        var snapshot = new RecordingStatus(state, id.toString(), 1, 0, 0, 0, 1, "Closed", null, CaptureDiagnostics.empty());
+        return sidecar(id, start, state, CaptureDiagnostics.empty());
+    }
+
+    private static SessionDiagnostics sidecar(UUID id, Instant start, RecordingStatus.State state, CaptureDiagnostics metrics) {
+        var snapshot = new RecordingStatus(state, id.toString(), 1, 0, 0, 0, 1, "Closed", null, metrics);
         return new SessionDiagnostics(1, id.toString(), SessionDiagnostics.Trigger.MANUAL, start, start,
                 start.plusSeconds(1), SessionDiagnostics.TerminationReason.MANUAL_STOP, null, snapshot);
     }

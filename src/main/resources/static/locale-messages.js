@@ -1,5 +1,7 @@
 // Application messages use English as the fallback; API values and filenames retain their original spelling.
 const uiRussian = Object.assign(Object.create(null), {
+    "EVO reported zero values for all primary channels. Longest interval starts at {start} s and lasts {duration} s. Check this part of the recording.": "EVO передавала нули по всем основным каналам. Самый длинный участок начался на {start} с и длился {duration} с. Проверь этот отрезок записи.",
+    "CSV queue overflow. Samples lost: {count}.": "Очередь записи CSV переполнилась. Потеряно кадров: {count}.",
     "Phone axes · accelerometer includes gravity": "Оси телефона · акселерометр учитывает гравитацию",
     "Import phone ZIP": "Импорт ZIP с телефона",
     "Checking the mobile archive…": "Проверяем архив с телефона…",

@@ -71,7 +71,7 @@ final class SessionEndDetector {
                 && Float.isFinite(frame.steeringRaw()) && Float.isFinite(frame.speedKmh());
     }
 
-    private static boolean allZero(TelemetryFrame frame) {
+    static boolean allZero(TelemetryFrame frame) {
         return frame.gas() == 0 && frame.brake() == 0 && frame.fuel() == 0
                 && frame.gearRaw() == 0 && frame.rpm() == 0 && frame.steeringRaw() == 0
                 && frame.speedKmh() == 0;
