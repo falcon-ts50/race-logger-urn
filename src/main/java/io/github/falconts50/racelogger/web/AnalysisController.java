@@ -98,7 +98,8 @@ public final class AnalysisController {
             groupAdjacentEvoSegments(entries);
             library.mobile().visit(cancelled, info -> {
                 var session = new Session(info.id(), info.id() + ".zip", info.startedAt(), "mobile", "mobile",
-                        info.track(), info.car(), info.durationSeconds(), null, false);
+                        info.track(), info.car(), info.durationSeconds(), null, false,
+                        info.tyreModel() == null ? null : new TyreLabels(info.tyreModel(), null, null));
                 entries.add(new HistoryEntry(session, true, true, info.id() + ".json", false, null, 1, 1, info));
             }, warnings::add);
         } catch (CancellationException interrupted) { throw busy(); }

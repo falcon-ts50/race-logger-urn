@@ -15,7 +15,7 @@ Use **Recording history → Import phone ZIP** while capture is idle. The UI pos
 | Upload over 64 MiB | HTTP 413 |
 | Capture or shutdown overlaps import or analysis | HTTP 423. Retry while idle |
 
-Device UUIDs are retained. The non-UUID session IDs used by the interop tests receive a deterministic namespaced UUID. The original ID remains in the manifest. The mobile namespace is separate from simulator UUIDs, CSV files, diagnostic sidecars and EVO groups. History reads the manifest and diagnostics from each ZIP. Opening the recording verifies all members again. During game capture the dashboard uses the existing lightweight simulator index. Full history returns after capture.
+Device UUIDs are retained. The non-UUID session IDs used by the interop tests receive a deterministic namespaced UUID. The original ID remains in the manifest. The mobile namespace is separate from simulator UUIDs, CSV files, diagnostic sidecars and EVO groups. History reads the manifest and diagnostics from each ZIP. The optional `metadata.tyreModel` from the phone profile appears in history. Older archives without it keep their original labels. Opening the recording verifies all members again. During game capture the dashboard uses the existing lightweight simulator index. Full history returns after capture.
 
 ## Accepted input
 

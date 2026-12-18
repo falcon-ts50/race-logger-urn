@@ -112,6 +112,7 @@ class MobileArchiveControllerTest {
         assertThat(row.session().car()).isEqualTo("Машина, 1");
         assertThat(row.session().track()).isEqualTo("Трасса · Кольцо");
         assertThat(row.mobile().testFixture()).isTrue();
+        assertThat(row.session().tyres()).isNull();
         var id = result.id();
         var session = new MobileArchiveController(restarted, recorder).analysis(id);
         var motion = session.channels().getFirst().samples().getFirst();
@@ -125,6 +126,18 @@ class MobileArchiveControllerTest {
         assertThat(session.events().getFirst().detail()).isEqualTo("drop, \"quoted\"\nline");
         assertThat(api.diagnostics(id).path("sampleCount").intValue()).isEqualTo(3);
         assertThat(api.export(id).getBody().getContentAsByteArray()).isEqualTo(zip);
+    }
+
+    @Test void displaysTheOptionalTyreModelFromThePhoneProfileWithoutGuessingAxles() throws Exception {
+        var api = new MobileArchiveController(library(), recorder);
+        var file = archive(m -> m.put("manifest.json", MANIFEST.replace("\"metadata\":{",
+                "\"metadata\":{\"tyreModel\":\"Track 01\",")));
+        var id = api.upload(upload(file)).id();
+        assertThat(api.analysis(id).info().tyreModel()).isEqualTo("Track 01");
+        var tyres = new AnalysisController(recorder, library()).history().recordings().getFirst().session().tyres();
+        assertThat(tyres.name()).isEqualTo("Track 01");
+        assertThat(tyres.front()).isEmpty();
+        assertThat(tyres.rear()).isEmpty();
     }
 
     @Test void acceptsRecoveredDeviceCaptureWithoutAdapterOrScenario() throws Exception {

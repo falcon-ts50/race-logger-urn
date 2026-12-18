@@ -1475,7 +1475,7 @@ test('phone ZIP import uses the protected local API and selects the imported ses
     assert.equal(post.body, file);
     await p.respond(post, {id: 'phone', duplicate: false});
     const info = {platform: 'IOS', testFixture: true, interrupted: true, durationSeconds: 35, sampleCount: 3};
-    const row = {...descriptor('phone'), source: 'mobile', fileName: 'phone.zip', mobile: info};
+    const row = {...descriptor('phone'), source: 'mobile', fileName: 'phone.zip', mobile: info, tyres: {name: 'Track 01'}};
     await p.history([descriptor('game'), row]);
     await uploading;
     const series = {sourceId: 'adapter', id: 'b', label: 'Давление', semanticId: 'brake.pressure',
@@ -1490,6 +1490,7 @@ test('phone ZIP import uses the protected local API and selects the imported ses
             {sourceId: 'adapter', state: 'RECEIVING', timeUs: 30000000}]
     });
     assert.equal(activeKey(p), 'mobile/phone');
+    assert.match(p.el('analysisCurrent').textContent, /Шины · Track 01/);
     assert.equal(p.el('simulatorPlots').hidden, true);
     assert.equal(p.el('mobileRouteCard').hidden, true);
     assert.equal(p.el('mobileOrigin').textContent, 'iOS · Тестовые данные · Прервано');

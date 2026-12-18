@@ -67,6 +67,7 @@ public final class MobileArchiveReader {
         check(text(venue, "id").equals(text(layout, "venueId")), "Wrong venue");
         String track = text(venue, "name").strip(), name = text(layout, "name").strip();
         if (!track.equals(name)) track += " · " + name;
+        String tyreModel = metadata.hasNonNull("tyreModel") ? text(metadata, "tyreModel").strip() : null;
         String session = text(manifest, "sessionId");
         long start = number(manifest, "startedAtEpochMillis");
         long duration = number(diagnostics, "durationMillis");
@@ -75,7 +76,8 @@ public final class MobileArchiveReader {
                 && number(diagnostics, "eventCount") <= 10_000, "Session exceeds limits");
         durationUs = duration * 1000;
         info = new Summary(identity(session), session, Instant.ofEpochMilli(start), platform,
-                text(vehicle, "name").strip(), track, fixture, status.equals("INTERRUPTED"), duration / 1000d, (int) total);
+                text(vehicle, "name").strip(), track, tyreModel, fixture, status.equals("INTERRUPTED"),
+                duration / 1000d, (int) total);
     }
 
     // M0 interop fixtures also have textual IDs. No untrusted string ever becomes a path component.

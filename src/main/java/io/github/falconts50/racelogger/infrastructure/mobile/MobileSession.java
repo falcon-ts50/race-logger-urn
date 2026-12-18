@@ -10,7 +10,7 @@ import java.util.UUID;
 public record MobileSession(Summary info, JsonNode manifest, JsonNode diagnostics,
                             List<Channel> channels, List<Event> events) {
     public record Summary(UUID id, String sessionId, Instant startedAt, String platform, String car, String track,
-                          boolean testFixture, boolean interrupted, double durationSeconds, int sampleCount) { }
+                          String tyreModel, boolean testFixture, boolean interrupted, double durationSeconds, int sampleCount) { }
 
     public record Channel(String id, String sourceId, String semanticId, String label, String unit, String stream,
                           String valueKind, double nominalRateHz, String coordinateFrame, List<Sample> samples) { }

@@ -183,7 +183,8 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
             diagnostics.title = uiText(diagnostics.disabled ? 'Diagnostics unavailable' : 'Diagnostics JSON');
             diagnostics.setAttribute('aria-label', uiText('Download diagnostics: {name}', {name: label}));
             diagnostics.onclick = () => downloadDiagnostics(entry.id, entry.diagnosticsFileName, entry.source);
-            const view = {entry, row, button, csv, diagnostics, mark: marker, metadata: entry.mobile ? time : metadata, duration, mobileData, data};
+            const view = {entry, row, button, csv, diagnostics, mark: marker,
+                metadata: entry.mobile ? [tyres, time].filter(Boolean).join(' · ') : metadata, duration, mobileData, data};
             views.set(key, view);
             facts(view);
             if (!canOpen) continue;
