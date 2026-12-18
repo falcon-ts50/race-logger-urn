@@ -12,6 +12,7 @@
 <script src="/load-map.js" defer></script>
 <script src="/pedal-chart.js" defer></script>
 <script src="/history-table.js" defer></script>
+<script src="/mobile-review.js" defer></script>
 <script src="/analysis.js" defer></script>
 <script src="/dashboard.js" defer></script>
 </head>
@@ -44,7 +45,23 @@
 </div>
 <p id="analysisNotice" role="status"></p><button id="analysisRetry" type="button" hidden data-ui>Retry analysis</button>
 <div id="analysisContent" hidden>
-    <div class="analysis-plots">
+    <div id="mobilePlots" hidden>
+        <div class="mobile-status"><strong id="mobileOrigin"></strong><span id="mobileCounts"></span></div>
+        <div class="mobile-charts">
+            <section id="mobileRouteCard" class="analysis-card">
+                <h3 data-ui>Recorded route</h3>
+                <div class="plot-frame"><canvas id="mobileRoute" role="img" aria-label="Recorded route" data-ui-aria-label></canvas></div>
+            </section>
+            <section class="analysis-card">
+                <div class="card-heading"><h3 id="mobileSignal"></h3><strong id="mobileReading"></strong></div>
+                <div class="plot-frame"><canvas id="mobileChart" role="img" aria-labelledby="mobileSignal"></canvas></div>
+                <p id="mobileSource" class="analysis-note"></p>
+            </section>
+        </div>
+        <div id="mobileChannels"></div>
+        <p id="mobileEvents" class="analysis-note"></p>
+    </div>
+    <div id="simulatorPlots" class="analysis-plots">
         <section class="analysis-card path-card" aria-labelledby="trajectoryTitle">
             <div class="card-heading map-heading"><h3 id="trajectoryTitle" data-ui>Trajectory</h3>
                 <label id="evoLapControls" class="lap-picker" for="analysisLap" hidden>
@@ -181,8 +198,11 @@
     <div class="history-heading">
         <h2 id="analysisHistoryTitle" data-ui>Recording history</h2>
         <span id="analysisHistoryCount"></span>
+        <button id="importMobile" type="button" disabled data-ui>Import phone ZIP</button>
+        <input id="mobileFile" type="file" accept=".zip,application/zip" hidden>
         <button id="refreshLibrary" type="button" data-ui>Refresh history</button>
     </div>
+    <p id="mobileNotice" role="status"></p>
     <p id="historyEmpty" class="muted" hidden data-ui>No saved recordings</p>
     <table id="analysisHistoryTable" aria-labelledby="analysisHistoryTitle" hidden>
         <thead><tr>

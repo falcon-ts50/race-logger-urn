@@ -276,3 +276,24 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .evo-grip[data-severity="aid"] strong {color:var(--amber);}
 .evo-grip[hidden],.tyre-reading .tyre-pressure[hidden],.tyre-reading .tyre-temp[hidden],
 .slip-reading[hidden] {display:none!important;}
+
+/* Mobile archive review shares the time scrubber, never simulator-specific controls. */
+#mobileNotice:empty { display: none; }
+#mobileNotice { color: var(--muted); font-size: 14px; }
+.mobile-status { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 8px 0 16px; color: var(--muted); font-size: 14px; }
+#mobileOrigin { color: var(--amber); }
+.mobile-charts { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+#mobileRouteCard[hidden] + section { grid-column: 1 / -1; }
+.mobile-charts .plot-frame { min-height: 225px; flex: 1; background: var(--plot-bg); border-radius: 4px; margin-top: 12px; }
+#mobileChart { cursor: crosshair; touch-action: none; }
+#mobileSignal, #mobileSource, #mobileEvents { overflow-wrap: anywhere; }
+#mobileReading { font-size: 20px; font-variant-numeric: tabular-nums; color: var(--accent); }
+#mobileChannels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(192px, 100%), 1fr)); gap: 6px; margin: 12px 0 8px; }
+#mobileChannels button { text-align: left; padding: 8px 12px; margin: 0; font-size: 13px; font-weight: normal;
+    border: 1px solid var(--rule); border-radius: 5px; background: var(--surface); color: var(--muted); overflow-wrap: anywhere; }
+#mobileChannels button[aria-pressed=true], #mobileChannels button:hover { border-color: var(--accent); background: var(--selected-bg); }
+#mobileChannels b { display: block; color: var(--ink); margin-top: 4px; font-size: 16px; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+    .mobile-charts { grid-template-columns: minmax(0, 1fr); }
+    #mobileChannels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

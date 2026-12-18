@@ -57,6 +57,16 @@ Chrome может заблокировать скачивание ZIP-архив
 
 Чтобы показать историю заездов, race-logger-urn после запуска ищет записи в стандартной и настроенной папках записей, в папках измерительных заездов и в локальных папках, которые ты добавил вручную. Можно изучить этот код и изменить правила поиска в своём форке. [Выбор папок](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/RecordingLibrary.java) · [Поиск записей CSV](src/main/java/io/github/falconts50/racelogger/infrastructure/persistence/CsvRecordingStore.java)
 
+## Phone recordings / Заезды с телефона
+
+**В сборке из этой ветки** открой «История заездов» → «Импорт ZIP с телефона» и выбери исходный ZIP, полученный через «Поделиться ZIP» в [мобильном приложении](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/tree/main/mobile). Распаковка не нужна. Файл остаётся на компьютере в подпапке `mobile` каталога записей. Релиз 0.1.4 вышел до появления этой функции.
+
+Выбери канал и перемещай курсор по графику или общей шкале времени. Траектория появляется при наличии пар координат WGS84. Каналы сохраняют собственную частоту. В местах пропусков отображается прочерк. Тестовые и прерванные записи отмечены в истории. Оси датчиков телефона могут отличаться от осей машины. В ZIP могут быть точные координаты, поэтому перед отправкой проверь получателя.
+
+**In this development build**, use **Recording history → Import phone ZIP** and select the original archive exported by the mobile app. The desktop stores the ZIP locally and lists it alongside simulator runs after restart. Select a channel and scrub the recording time. A route requires matching WGS84 coordinates. Synthetic and interrupted captures are labelled. Native device axes can differ from vehicle axes. The ZIP can include precise location data.
+
+[Mobile format, import limits and verification](docs/MOBILE.md)
+
 ## Measurement profiles / Измерение нагрузки и новых каналов
 
 During a Rally run, **RaceLogger.exe** saves the primary CSV and a compact `*-channels.csv` for the dashboard alongside its `*-channels.json` metadata. The default interval for the extra physics and position channels is 20 ms (50 Hz target) for the duration of the recording. Keep these files with the main CSV when moving a run.
@@ -238,11 +248,15 @@ The UI and diagnostics JSON expose requested delay, actual wait/read/sample inte
 | `GET /api/sessions/details` | Readable filenames, dates, sequence, labels and origins, newest first |
 | `GET /api/sessions/{id}/export` | CSV download |
 | `GET /api/analysis/history` | Dashboard history with completed and download-only entries, per-file actions and discovery warnings |
-| `GET /api/analysis/sessions` | Completed recordings sorted by start time. The index includes source, stage, car, duration in seconds and trajectory availability when known |
+| `GET /api/analysis/sessions` | Completed simulator recordings sorted by start time. The index includes source, stage, car, duration in seconds and trajectory availability when known |
 | `GET /api/sessions/{id}/analysis?source={source}` | Time-aligned overview from a library source; omission keeps the current-output API |
 | `GET /api/sessions/{id}/analysis/trajectory?time={seconds}&source={source}` | Local trajectory and native wheel RPM/braking candidates near the recording cursor, with interval bounds and cumulative horizontal distance |
 | `GET /api/sessions/{id}/analysis/pedals?from={seconds}&to={seconds}&source={source}` | Primary pedal and speed samples for the selected recording-relative interval |
-| `GET /api/library/sessions` | Source-qualified recordings, directory origins, analysis eligibility and discovery warnings |
+| `POST /api/library/mobile` | Import one schema 1 ZIP body while idle. Requires `Content-Type: application/zip` and `X-Race-Logger: 1` |
+| `GET /api/library/mobile/sessions/{id}/analysis` | Mobile metadata, events, channel definitions and independent observations |
+| `GET /api/library/mobile/sessions/{id}/export` | Download the original mobile ZIP |
+| `GET /api/library/mobile/sessions/{id}/diagnostics` | Mobile diagnostics JSON |
+| `GET /api/library/sessions` | Source-qualified simulator recordings, directory origins, analysis eligibility and discovery warnings |
 | `POST /api/library/folders` | Register an existing local folder for read-only review (`{"path":"absolute local path"}`); requires local mutation guard |
 | `GET /api/library/{source}/sessions/{id}/export` | Download the CSV from this source, including legacy files |
 | `GET /api/library/{source}/sessions/{id}/diagnostics` | Download this source's saved diagnostics when present |

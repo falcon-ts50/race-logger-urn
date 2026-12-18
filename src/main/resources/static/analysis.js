@@ -24,6 +24,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     }
 
     const map = createLoadMap();
+    const mobile = createMobileReview(surface, seek, clock);
     const widths = [50, 100, 200];
     let mapWidth = 100;
     let detailUrl = null, detailWindow = null, detailPending = null, failedDetailBlock = null;
@@ -405,6 +406,11 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         el('analysisClock').textContent = clock(time, true);
         slider.setAttribute('aria-valuetext', clock(time, true));
 
+        if (data.info) {
+            mobile.render(time, palette);
+            return;
+        }
+
         // Physics can have wheel observations even when the graphics page has no usable positions.
         if (loadDetails) requestDetail();
         const route = updateMap();
@@ -437,12 +443,12 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
             map.setPalette(palette);
         }
         el('analysisDuration').textContent = clock(data.durationSeconds, true);
-        drawSpeed();
+        if (!data.info) drawSpeed();
         seek(time, loadDetails);
     }
 
     window.addEventListener('race-logger-languagechange', () => {
-        if (data) { refreshEvoLabels(); seek(time, false); }
+        if (data) { if (!data.info) refreshEvoLabels(); seek(time, false); }
     });
 
     window.addEventListener('race-theme-change', () => {
@@ -456,6 +462,9 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         resizeObserver?.disconnect();
         resizeObserver = null;
         data = null;
+        mobile.clear();
+        el('mobilePlots').hidden = true;
+        el('simulatorPlots').hidden = false;
         pedals.reset();
         cancelDetail();
         detailUrl = null;
@@ -493,8 +502,8 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
 
     function errorNotice(error, retry) {
         // Capture can begin and finish between two status polls. Refresh the index once on a later idle poll.
-        if (error.status === 409 && !conflictRetried) retryAfterConflict = Date.now() + 1000;
-        uiSetText(el('analysisNotice'), error.status === 409
+        if ([409, 423].includes(error.status) && !conflictRetried) retryAfterConflict = Date.now() + 1000;
+        uiSetText(el('analysisNotice'), [409, 423].includes(error.status)
             ? 'Analysis is unavailable while a recording is active.'
             : 'Could not open the saved recording data ({reason}).', () => ({reason: uiText(error.message)}));
         el('analysisRetry').hidden = false;
@@ -511,6 +520,10 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         if (id === activeKey && data) {
             history.select(activeKey, null);
             el('analysisRetry').hidden = true;
+            if (data.info) {
+                uiSetText(el('analysisNotice'), '');
+                return;
+            }
             uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
             requestDetail();
             return;
@@ -525,12 +538,31 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         uiSetText(el('analysisNotice'), data ? '' : 'Loading recording…');
         try {
             const analysisUrl = '/api/sessions/' + encodeURIComponent(selected.id) + '/analysis';
-            const result = await request(analysisUrl
-                + (selected.source ? '?source=' + encodeURIComponent(selected.source) : ''), 'GET', controller.signal);
+            const url = selected.mobile ? recordingUrl(selected.id, selected.source) + '/analysis'
+                : analysisUrl + (selected.source ? '?source=' + encodeURIComponent(selected.source) : '');
+            const result = await request(url, 'GET', controller.signal);
             if (controller.signal.aborted) return;
             clearPlots();
             data = result;
             activeKey = id;
+            if (selected.mobile) {
+                data.durationSeconds = data.info.durationSeconds;
+                startTime = 0;
+                time = savedTimes.get(id) ?? 0;
+                slider.min = '0';
+                slider.max = String(data.durationSeconds);
+                slider.disabled = data.durationSeconds <= 0;
+                uiSetText(el('analysisNotice'), '');
+                el('simulatorPlots').hidden = true;
+                el('mobilePlots').hidden = false;
+                el('analysisContent').hidden = false;
+                mobile.open(data);
+                render(false);
+                resizeObserver = new ResizeObserver(() => render(false));
+                resizeObserver.observe(el('mobileChart'));
+                resizeObserver.observe(el('mobileRoute'));
+                return;
+            }
             prepareLapSelector();
             if (availableLaps().length) {
                 map.setRows([]);
@@ -636,7 +668,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
                 uiSetText(el('analysisNotice'), 'Analysis will appear here after a recording finishes.');
                 return;
             }
-            if (data) history.verified(activeKey, data);
+            if (data && !data.info) history.verified(activeKey, data);
             openRecording(canAnalyse(previous) ? previous : history.keyOf(first));
         } catch (error) {
             if (!controller.signal.aborted) {
