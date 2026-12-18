@@ -11,6 +11,12 @@ race-logger-urn records Assetto Corsa Rally and Assetto Corsa EVO telemetry on W
   <img src="docs/images/session-analysis.png" alt="race-logger-urn analysing the Elatia–Zeli stage in Greece, with the trajectory, tyres, pedals, speed, G-force and body slip at 0:51.73">
 </picture>
 
+## Шины в истории заездов / Tyres in recording history
+
+При старте записи логгер читает обозначение шин из игры. В EVO передняя и задняя оси могут отличаться. В Rally доступно одно общее поле. Если игра передала только категорию, например Soft, история показывает её как есть. Если названия нет, логгер оставляет поле пустым. При смене шин начни новую запись. Переноси CSV вместе с JSON диагностики.
+
+The starting tyre labels are stored in `recordingFile.metadata.tyres` in the diagnostics JSON. EVO supplies `front` and `rear`, Rally supplies `name`. These optional, experimental graphics fields may report only a category. The logger does not infer a commercial model. In-session changes are not tracked. Keep the diagnostics alongside the CSV.
+
 ## Quick start (Windows x64)
 
 1. Open [GitHub Releases](https://github.com/falcon-ts50/race-logger-urn/releases). Under **Assets**, download the ZIP with `Windows-x64` in its name (not **Source code**).

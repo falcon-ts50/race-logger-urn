@@ -39,6 +39,18 @@ public final class AcrTelemetrySourceFactory implements TelemetrySourceFactory {
 
     private record AcrSource(WindowsMapping mapping) implements TelemetrySource {
         @Override public SessionMetadata metadata() {
+            var labels = staticLabels();
+            try (var graphics = WindowsMapping.open("Local\\acpmf_graphics", StaticMetadataPrefix.GRAPHICS_SIZE)) {
+                return labels.withTyres(StaticMetadataPrefix.tyreName(graphics.data()), "", "");
+            } catch (VirtualMachineError | ThreadDeath fatal) {
+                throw fatal;
+            } catch (Throwable unavailable) {
+                log.debug("Optional Rally tyre name unavailable", unavailable);
+                return labels;
+            }
+        }
+
+        private SessionMetadata staticLabels() {
             // Optional and owner-thread-only: do not retain this mapping or touch it in read().
             try (WindowsMapping metadata = WindowsMapping.open("Local\\acpmf_static", StaticMetadataPrefix.SIZE)) {
                 SessionMetadata labels = StaticMetadataPrefix.read(metadata.data());
