@@ -1,13 +1,34 @@
 package io.github.falconts50.racelogger.domain;
 
 /** Optional descriptive labels, kept separate from file-name escaping and physics samples. */
-public record SessionMetadata(String track, String car, Origin trackOrigin, Origin carOrigin) {
+public record SessionMetadata(String track, String car, Origin trackOrigin, Origin carOrigin,
+                              TyreLabels tyres) {
+    /** Verbatim simulator designations. A generic name may describe a category only. */
+    public record TyreLabels(String name, String front, String rear) {
+        public TyreLabels {
+            name = normalize(name);
+            front = normalize(front);
+            rear = normalize(rear);
+        }
+
+        public boolean empty() { return name.isEmpty() && front.isEmpty() && rear.isEmpty(); }
+    }
+
+    public SessionMetadata(String track, String car, Origin trackOrigin, Origin carOrigin) {
+        this(track, car, trackOrigin, carOrigin, null);
+    }
+
+    public SessionMetadata withTyres(String name, String front, String rear) {
+        return new SessionMetadata(track, car, trackOrigin, carOrigin, new TyreLabels(name, front, rear));
+    }
+
     private static final int MAX_NAME_LENGTH = 128;
     private static final SessionMetadata UNKNOWN = new SessionMetadata("", "", Origin.UNKNOWN, Origin.UNKNOWN);
 
     public enum Origin { SIMULATOR, USER, UNKNOWN }
 
     public SessionMetadata {
+        if (tyres != null && tyres.empty()) tyres = null;
         track = normalize(track);
         car = normalize(car);
         trackOrigin = track.isEmpty() || trackOrigin == null ? Origin.UNKNOWN : trackOrigin;
@@ -28,7 +49,7 @@ public record SessionMetadata(String track, String car, Origin trackOrigin, Orig
         return new SessionMetadata(suppliedTrack.isEmpty() ? this.track : suppliedTrack,
                 suppliedCar.isEmpty() ? this.car : suppliedCar,
                 suppliedTrack.isEmpty() ? trackOrigin : Origin.USER,
-                suppliedCar.isEmpty() ? carOrigin : Origin.USER);
+                suppliedCar.isEmpty() ? carOrigin : Origin.USER, tyres);
     }
 
     private static String normalize(String value) {

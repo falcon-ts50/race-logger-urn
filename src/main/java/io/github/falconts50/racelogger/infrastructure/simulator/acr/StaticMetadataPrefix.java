@@ -58,6 +58,25 @@ final class StaticMetadataPrefix {
         return version != null && version.codePoints().allMatch(c -> c >= 0x20 && c <= 0x7e);
     }
 
+    // AC graphics prefix: 12 bytes of header, four WCHAR[15], eleven 32-bit fields.
+    // Candidate for Rally (see AC layout above and github.com/nobonobo/ac-telemetry).
+    private static final int TYRE_OFFSET = 176;
+    static final int GRAPHICS_SIZE = TYRE_OFFSET + 2 * NAME_CHARACTERS;
+
+    static String tyreName(MemorySegment graphics) {
+        if (graphics.byteSize() < GRAPHICS_SIZE) return "";
+        var layout = ValueLayout.JAVA_INT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
+        int packet = graphics.get(layout, 0);
+        if (graphics.get(layout, 4) != 2) return "";
+        var field = graphics.asSlice(TYRE_OFFSET, 2 * NAME_CHARACTERS);
+        byte[] bytes = field.toArray(ValueLayout.JAVA_BYTE);
+        VarHandle.fullFence();
+        if (!Arrays.equals(bytes, field.toArray(ValueLayout.JAVA_BYTE))
+                || graphics.get(layout, 4) != 2 || graphics.get(layout, 0) != packet) return "";
+        String value = wideString(bytes, 0, NAME_CHARACTERS);
+        return value == null ? "" : value;
+    }
+
     private static String wideString(byte[] data, int offset, int characters) {
         int end = offset;
         while (end < offset + characters * 2) {

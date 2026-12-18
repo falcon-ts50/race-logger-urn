@@ -132,7 +132,7 @@ class RecordingServiceTest {
                             Thread.currentThread().interrupt();
                             throw new IllegalStateException(interrupted);
                         }
-                        return SessionMetadata.fromSimulator("Game track", "Game car");
+                        return SessionMetadata.fromSimulator("Game track", "Game car").withTyres("", "Front", "Rear");
                     }
                     @Override public TelemetryFrame read() {
                         return new TelemetryFrame(++id, .5f, 0, 20, 3, 5000, 0, 50);
@@ -153,6 +153,7 @@ class RecordingServiceTest {
             await(() -> !service.busy());
             assertThat(service.status().state()).isEqualTo(RecordingStatus.State.COMPLETED);
             var metadata = store.readDiagnostics(id).recordingFile().metadata();
+            assertThat(metadata.tyres()).isEqualTo(new SessionMetadata.TyreLabels("", "Front", "Rear"));
             assertThat(metadata.track()).isEqualTo("First track");
             assertThat(metadata.trackOrigin()).isEqualTo(SessionMetadata.Origin.USER);
             assertThat(metadata.car()).isEqualTo("Game car");

@@ -1,6 +1,7 @@
 package io.github.falconts50.racelogger.web;
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import io.github.falconts50.racelogger.domain.SessionMetadata.TyreLabels;
 import io.github.falconts50.racelogger.application.RecordingService;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData;
 import io.github.falconts50.racelogger.infrastructure.analysis.RallyAnalysisReader;
@@ -38,7 +39,13 @@ public final class AnalysisController {
     private final RallyAnalysisReader reader = new RallyAnalysisReader();
 
     public record Session(UUID id, String fileName, Instant startedAt, String source, String directory,
-                          String track, String car, Double durationSeconds, Boolean hasTrajectory, boolean nativeWheelSpeeds) { }
+                          String track, String car, Double durationSeconds, Boolean hasTrajectory, boolean nativeWheelSpeeds,
+                          TyreLabels tyres) {
+        public Session(UUID id, String fileName, Instant startedAt, String source, String directory, String track,
+                       String car, Double durationSeconds, Boolean hasTrajectory, boolean nativeWheelSpeeds) {
+            this(id, fileName, startedAt, source, directory, track, car, durationSeconds, hasTrajectory, nativeWheelSpeeds, null);
+        }
+    }
 
     public record HistoryEntry(@JsonUnwrapped Session session, boolean analysisAvailable, boolean diagnosticsAvailable,
                                String diagnosticsFileName, boolean legacy,
@@ -81,7 +88,7 @@ public final class AnalysisController {
                     if (Double.isFinite(elapsed) && elapsed > 0) duration = elapsed;
                 }
                 var session = new Session(id, descriptor.fileName(), startedAt, source.id(), source.directory().toString(),
-                        labels.track(), labels.car(), duration, channels.hasTrajectory(), channels.nativeWheelSpeeds());
+                        labels.track(), labels.car(), duration, channels.hasTrajectory(), channels.nativeWheelSpeeds(), labels.tyres());
                 boolean hasDiagnostics = completed != null || Files.isRegularFile(source.recordings().diagnosticsPath(id),
                         LinkOption.NOFOLLOW_LINKS);
                 entries.add(new HistoryEntry(session, completed != null, hasDiagnostics,
@@ -131,6 +138,7 @@ public final class AnalysisController {
                 // outing as newer diagnostic 32-column segments. Native wheel fields identify EVO.
                 || !a.source().equals(b.source()) || a.track() == null || a.track().isBlank()
                 || !a.track().equalsIgnoreCase(b.track())
+                || !java.util.Objects.equals(a.tyres(), b.tyres())
                 || a.car() != null && b.car() != null && !a.car().isBlank() && !b.car().isBlank()
                     && !a.car().equalsIgnoreCase(b.car())) return false;
         Double elapsed = a.durationSeconds();

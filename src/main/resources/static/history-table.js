@@ -1,6 +1,16 @@
 // The table holds only the session index. Opening a row is the sole action that requests a recording.
 function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) {
     'use strict';
+    function tyreText(tyres) {
+        if (!tyres) return '';
+        const ru = uiLocale().startsWith('ru');
+        const {name, front, rear} = tyres;
+        const value = name || (front && front === rear ? front : [
+            front && (ru ? 'передние ' : 'front ') + front,
+            rear && (ru ? 'задние ' : 'rear ') + rear
+        ].filter(Boolean).join(' / '));
+        return value ? (ru ? 'Шины · ' : 'Tyres · ') + value : '';
+    }
     const table = document.getElementById('analysisHistoryTable');
     const title = document.getElementById('analysisTitle');
     const caption = document.getElementById('analysisCurrent');
@@ -146,12 +156,18 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
                     (uiLocale().startsWith('ru') ? 'Фрагмент ' : 'Segment ')
                     + entry.segmentIndex + '/' + entry.segmentCount);
             append(track, 'span', 'history-mobile-car', car);
-            append(row, 'td', 'history-car', car);
+            const carCell = append(row, 'td', 'history-car', car);
+            const tyres = tyreText(entry.tyres);
+            if (tyres) {
+                append(carCell, 'span', 'history-secondary', tyres);
+                append(track, 'span', 'history-mobile-car', tyres);
+                row.title += ' — ' + tyres;
+            }
             const length = append(row, 'td', 'history-duration');
             const duration = append(length, 'span');
             const mobileData = append(length, 'span', 'history-mobile-data');
             const data = append(row, 'td', 'history-data');
-            const metadata = [entry.car, time === '—' ? '' : time, suffix].filter(Boolean).join(' · ');
+            const metadata = [entry.car, tyres, time === '—' ? '' : time, suffix].filter(Boolean).join(' · ');
             const label = [stage, metadata].filter(Boolean).join(' · ');
             button.setAttribute('aria-label', canOpen ? uiText('Open recording: {name}', {name: label}) : label);
             const files = append(row, 'td', 'history-files');
