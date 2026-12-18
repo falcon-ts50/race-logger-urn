@@ -18,6 +18,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
     }
 
     function dataLabel(row) {
+        if (row.mobile) return mobileOrigin(row.mobile);
         if (row.analysisAvailable === false) return 'Analysis unavailable';
         if (row.nativeWheelSpeeds && row.hasTrajectory === true)
             return 'EVO · trajectory, G, pedals & wheel RPM';
@@ -151,15 +152,15 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
             const duration = append(length, 'span');
             const mobileData = append(length, 'span', 'history-mobile-data');
             const data = append(row, 'td', 'history-data');
-            const metadata = [entry.car, time === '—' ? '' : time, suffix].filter(Boolean).join(' · ');
+            const metadata = [entry.mobile ? null : entry.car, time === '—' ? '' : time, entry.mobile ? null : suffix].filter(Boolean).join(' · ');
             const label = [stage, metadata].filter(Boolean).join(' · ');
             button.setAttribute('aria-label', canOpen ? uiText('Open recording: {name}', {name: label}) : label);
             const files = append(row, 'td', 'history-files');
             files.onclick = event => event.stopPropagation();
-            const csv = append(files, 'a', '', 'CSV');
+            const csv = append(files, 'a', '', entry.mobile ? 'ZIP' : 'CSV');
             csv.href = recordingUrl(entry.id, entry.source) + '/export';
             csv.title = row.title;
-            csv.setAttribute('aria-label', uiText('Download CSV: {name}', {name: label}));
+            csv.setAttribute('aria-label', uiText(entry.mobile ? 'Download ZIP · {name}' : 'Download CSV: {name}', {name: label}));
             const diagnostics = append(files, 'button', 'download-link', 'JSON');
             diagnostics.type = 'button';
             diagnostics.disabled = entry.diagnosticsAvailable === false;
@@ -194,7 +195,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
 
     function verified(key, analysis) {
         const view = views.get(key);
-        if (!view) return;
+        if (!view || view.entry.mobile) return;
         view.entry.durationSeconds ??= analysis.durationSeconds;
         view.entry.hasTrajectory = analysis.trajectory.length > 0;
         view.entry.nativeWheelSpeeds = analysis.nativeWheelSpeeds;

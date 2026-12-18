@@ -5,6 +5,7 @@ import io.github.falconts50.racelogger.application.RecordingService;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData;
 import io.github.falconts50.racelogger.infrastructure.analysis.RallyAnalysisReader;
 import io.github.falconts50.racelogger.infrastructure.persistence.RecordingLibrary;
+import io.github.falconts50.racelogger.infrastructure.mobile.MobileSession;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -42,22 +43,22 @@ public final class AnalysisController {
 
     public record HistoryEntry(@JsonUnwrapped Session session, boolean analysisAvailable, boolean diagnosticsAvailable,
                                String diagnosticsFileName, boolean legacy,
-                               String sessionGroupId, int segmentIndex, int segmentCount) {
+                               String sessionGroupId, int segmentIndex, int segmentCount, MobileSession.Summary mobile) {
         public HistoryEntry(Session session, boolean analysisAvailable, boolean diagnosticsAvailable,
                             String diagnosticsFileName, boolean legacy) {
-            this(session, analysisAvailable, diagnosticsAvailable, diagnosticsFileName, legacy, null, 1, 1);
+            this(session, analysisAvailable, diagnosticsAvailable, diagnosticsFileName, legacy, null, 1, 1, null);
         }
 
         HistoryEntry grouped(String groupId, int index, int count) {
             return new HistoryEntry(session, analysisAvailable, diagnosticsAvailable,
-                    diagnosticsFileName, legacy, groupId, index, count);
+                    diagnosticsFileName, legacy, groupId, index, count, mobile);
         }
     }
     public record History(List<HistoryEntry> recordings, List<String> warnings) { }
 
     @GetMapping("/analysis/sessions")
     public List<Session> sessions() {
-        return history().recordings().stream().filter(HistoryEntry::analysisAvailable).map(HistoryEntry::session).toList();
+        return history().recordings().stream().filter(e -> e.mobile() == null && e.analysisAvailable()).map(HistoryEntry::session).toList();
     }
 
     @GetMapping("/analysis/history")
@@ -65,9 +66,9 @@ public final class AnalysisController {
         var cancelled = recorder.analysisCancellation();
         requireIdle(cancelled);
         var entries = new ArrayList<HistoryEntry>();
-        List<String> warnings;
+        var warnings = new ArrayList<String>();
         try {
-            warnings = library.visitRecordings(cancelled, (source, descriptor, completed) -> {
+            warnings.addAll(library.visitRecordings(cancelled, (source, descriptor, completed) -> {
                 var id = descriptor.id();
                 var labels = descriptor.metadata();
                 var startedAt = descriptor.createdAt();
@@ -86,9 +87,14 @@ public final class AnalysisController {
                         LinkOption.NOFOLLOW_LINKS);
                 entries.add(new HistoryEntry(session, completed != null, hasDiagnostics,
                         descriptor.diagnosticsFileName(), descriptor.legacy()));
-            });
+            }));
+            groupAdjacentEvoSegments(entries);
+            library.mobile().visit(cancelled, info -> {
+                var session = new Session(info.id(), info.id() + ".zip", info.startedAt(), "mobile", "mobile",
+                        info.track(), info.car(), info.durationSeconds(), null, false);
+                entries.add(new HistoryEntry(session, true, true, info.id() + ".json", false, null, 1, 1, info));
+            }, warnings::add);
         } catch (CancellationException interrupted) { throw busy(); }
-        groupAdjacentEvoSegments(entries);
         var byStart = Comparator.comparing(Session::startedAt).reversed().thenComparing(Session::fileName)
                 .thenComparing(Session::source).thenComparing(Session::id);
         entries.sort(Comparator.comparing(HistoryEntry::session, byStart));

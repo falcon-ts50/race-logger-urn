@@ -40,6 +40,7 @@
         el('carLabel').disabled = !editLabels;
         el('applyLabels').disabled = !editLabels;
         el('retryLabels').disabled = !available || labelsPending;
+        el('importMobile').disabled = !available || active || folderPending;
         el('openFolder').disabled = !available || active || folderPending;
         el('folderPath').disabled = !available || active || folderPending;
         el('refreshLibrary').disabled = !available || active || folderPending;
@@ -487,6 +488,37 @@
         });
     };
     el('exit').onclick = exitApplication;
+    el('importMobile').onclick = () => el('mobileFile').click();
+    el('mobileFile').onchange = async event => {
+        const file = event.target.files[0];
+        event.target.value = '';
+        if (!file || el('importMobile').disabled) return;
+        const notice = el('mobileNotice');
+        if (file.size > 64 * 1024 * 1024) return uiSetText(notice, 'The mobile ZIP exceeds 64 MiB.');
+        folderPending = true;
+        buttons();
+        uiSetText(notice, 'Checking the mobile archive…');
+        try {
+            const response = await fetch('/api/library/mobile', {method: 'POST', cache: 'no-store',
+                headers: {'Content-Type': 'application/zip', 'X-Race-Logger': '1'}, body: file});
+            if (!pageAvailable || exitPhase !== 'none') return;
+            if (!response.ok) {
+                const errors = {
+                    409: 'A different archive already exists for this session. Nothing was replaced.',
+                    413: 'The mobile ZIP exceeds 64 MiB.',
+                    422: 'Invalid mobile archive. Select the original ZIP exported by Race Logger URN.',
+                    423: 'Analysis is unavailable while a recording is active.'
+                };
+                uiSetText(notice, errors[response.status] || 'Mobile import failed.');
+                return;
+            }
+            const result = await response.json();
+            uiSetText(notice, result.duplicate ? 'This phone recording is already in your history.' : 'Phone recording saved locally.');
+            await analysis.refreshHistory('mobile/' + result.id);
+        } catch {
+            if (pageAvailable && exitPhase === 'none') uiSetText(notice, 'Mobile import failed.');
+        } finally { folderPending = false; buttons(); }
+    };
     el('folderForm').onsubmit = async event => {
         event.preventDefault();
         if (el('openFolder').disabled) return;

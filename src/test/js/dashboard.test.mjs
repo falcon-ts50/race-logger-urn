@@ -1449,3 +1449,66 @@ test('refreshing an opened recording that loses its sidecar preserves CSV export
     assert.equal(historyFiles(row).csv.href, '/api/sessions/interrupted/export');
     assert.equal(historyFiles(row).json.disabled, true);
 });
+
+test('phone ZIP import uses the protected local API and selects the imported session even if older', async () => {
+    const p = page({languages: ['ru']});
+    await p.ready({recording: status('IDLE')});
+    await p.history([]);
+    const file = new Blob(['zip']);
+    const uploading = p.el('mobileFile').onchange({target: {files: [file]}});
+    const post = p.take('/api/library/mobile', 'POST');
+    assert.equal(post.headers['X-Race-Logger'], '1');
+    assert.equal(post.headers['Content-Type'], 'application/zip');
+    assert.equal(post.body, file);
+    await p.respond(post, {id: 'phone', duplicate: false});
+    const info = {platform: 'IOS', testFixture: true, interrupted: true, durationSeconds: 35, sampleCount: 3};
+    const row = {...descriptor('phone'), source: 'mobile', fileName: 'phone.zip', mobile: info};
+    await p.history([descriptor('game'), row]);
+    await uploading;
+    const series = {sourceId: 'adapter', id: 'b', label: 'Давление', semanticId: 'brake.pressure',
+        unit: 'bar', nominalRateHz: 5, valueKind: 'NUMBER', samples: [
+            {timeUs: 19900000, quality: 'VALID', value: 0},
+            {timeUs: 30000000, quality: 'VALID', value: 18},
+            {timeUs: 30200000, quality: 'STALE', value: 18}
+        ]};
+    await p.respond(p.take('/api/library/mobile/sessions/phone/analysis'), {
+        info, manifest: {sources: [{id: 'adapter'}]}, channels: [series],
+        events: [{sourceId: 'adapter', state: 'DISCONNECTED', timeUs: 20000000},
+            {sourceId: 'adapter', state: 'RECEIVING', timeUs: 30000000}]
+    });
+    assert.equal(activeKey(p), 'mobile/phone');
+    assert.equal(p.el('simulatorPlots').hidden, true);
+    assert.equal(p.el('mobileRouteCard').hidden, true);
+    assert.equal(p.el('mobileOrigin').textContent, 'iOS · Тестовые данные · Прервано');
+    assert.equal(historyFiles(historyRow(p, 'mobile/phone')).csv.textContent, 'ZIP');
+    assert.equal(historyFiles(historyRow(p, 'mobile/phone')).csv.href, '/api/library/mobile/sessions/phone/export');
+    for (const [t, reading] of [[19.9, '0,00 бар'], [20, '—'], [25, '—'], [30, '18,00 бар'], [30.2, '—']]) {
+        p.el('analysisTime').value = String(t);
+        p.el('analysisTime').oninput();
+        assert.equal(p.el('mobileReading').textContent, reading);
+    }
+    p.selectLanguage('en');
+    assert.equal(p.el('mobileOrigin').textContent, 'iOS · Test data · Interrupted');
+    choose(p, 'game');
+    await p.respond(p.take('/api/sessions/game/analysis'), analysisData);
+    assert.equal(p.el('simulatorPlots').hidden, false);
+    assert.equal(p.el('mobilePlots').hidden, true);
+    assert.equal(p.el('mobileChannels').children.length, 0);
+});
+
+test('phone import blocks active capture and handles conflict or invalid archive without replacing history', async () => {
+    const p = page();
+    await p.ready();
+    const upload = () => p.el('mobileFile').onchange({target: {files: [new Blob(['x'])]}});
+    await upload();
+    assert.equal(p.requests.some(r => r.url === '/api/library/mobile'), false);
+    await p.fresh(status('IDLE'));
+    await p.history([]);
+    for (const [code, message] of [[409, /Nothing was replaced/], [422, /Invalid mobile archive/]]) {
+        const pending = upload();
+        await p.respond(p.take('/api/library/mobile', 'POST'), {}, code);
+        await pending;
+        assert.match(p.el('mobileNotice').textContent, message);
+        assert.equal(p.el('importMobile').disabled, false);
+    }
+});
