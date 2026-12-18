@@ -479,6 +479,19 @@ test('history shows readable file names in server order and retains UUID export 
     assert.equal(p.requests.some(request => request.url === '/api/sessions'), false);
 });
 
+test('history keeps simulator tyre labels with the matching car only', async () => {
+    const p = page();
+    await p.ready({recordings: [
+        descriptor('a', {metadata: {car: 'A', tyres: {front: 'Pilot', rear: 'Sport'}}}),
+        descriptor('b', {metadata: {car: 'B', tyres: {name: 'Gravel'}}}),
+        descriptor('c')
+    ]});
+    const rows = historyRows(p);
+    assert.match(rows[0].title, /front Pilot .*rear Sport/);
+    assert.match(rows[1].title, /Tyres · Gravel/);
+    assert.doesNotMatch(rows[2].title, /Tyres/);
+});
+
 test('diagnostics prefer a Unicode RFC 5987 response name over the descriptor fallback', async () => {
     const p = page();
     await p.ready({recordings: [descriptor('named-recording')]});

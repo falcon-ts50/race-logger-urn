@@ -618,7 +618,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
             el('libraryWarnings').textContent = catalogue.warnings.map(serverMessage).join('\n');
             const rows = capturing ? catalogue.recordings.map(({source, directory, recording, startedAt, analysisAvailable, diagnosticsAvailable}) => ({
                 ...recording, source, directory, startedAt: startedAt ?? recording.createdAt, track: recording.metadata?.track,
-                car: recording.metadata?.car, analysisAvailable, diagnosticsAvailable
+                car: recording.metadata?.car, tyres: recording.metadata?.tyres, analysisAvailable, diagnosticsAvailable
             })) : catalogue.recordings;
             const previous = revision === selectionRevision && typeof preferred === 'string' ? preferred : (loadingKey ?? activeKey);
             entries = new Map(rows.map(row => [history.keyOf(row), row]));

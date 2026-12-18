@@ -41,7 +41,8 @@ class AnalysisControllerTest {
         recordings.saveDiagnostics(legacy, sidecar(legacy, earlier, RecordingStatus.State.COMPLETED));
         var recent = UUID.randomUUID();
         // Reserve earlier, but actually start later than the legacy recording.
-        try (var out = recordings.create(recent, earlier.minusSeconds(60), SessionMetadata.fromSimulator("Hill Climb", "Rally Car"))) {
+        try (var out = recordings.create(recent, earlier.minusSeconds(60), SessionMetadata.fromSimulator("Hill Climb", "Rally Car")
+                .withTyres("Gravel", "", ""))) {
             out.write("1000000,1,0.3,0,20,3,4500,0,65\n");
         }
         recordings.saveDiagnostics(recent, sidecar(recent, earlier.plusSeconds(10), RecordingStatus.State.COMPLETED));
@@ -68,6 +69,8 @@ class AnalysisControllerTest {
         assertThat(history).extracting(AnalysisController.Session::id).containsExactly(recent, legacy);
         assertThat(history.getFirst().track()).isEqualTo("Hill Climb");
         assertThat(history.getFirst().car()).isEqualTo("Rally Car");
+        assertThat(history.getFirst().tyres().name()).isEqualTo("Gravel");
+        assertThat(history.getLast().tyres()).isNull();
         assertThat(history.getFirst().durationSeconds()).isEqualTo(1);
         assertThat(history.getFirst().hasTrajectory()).isFalse();
         assertThat(history.getLast().track()).isEmpty();

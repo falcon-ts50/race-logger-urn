@@ -21,6 +21,12 @@ import java.util.Arrays;
 final class EvoPages {
     static final int PHYSICS_SIZE = 800; // AC EVO v0.6 full physics page
     static final int GRAPHICS_SIZE = 3944; // AC Evo v0.6 SPageFileGraphicEvo
+    // EVO graphics: four 256-byte tyre states immediately before npos at 1244.
+    // Candidate layout: github.com/albertowd/live-telemetry-evo (ac_evo.py, SMEvoTyreState).
+    private static final int TYRE_STATE = 220;
+    private static final int TYRE_STRIDE = 256;
+    private static final int FRONT_NAME = 36;
+    private static final int REAR_NAME = 69;
     private static final int CAR_MODEL_OFFSET = 3086; // graphics.char[33] immediately before pit flags
     private static final int CAR_MODEL_BYTES = 33;
     private static final int TRACK_OFFSET = 136;
@@ -76,9 +82,29 @@ final class EvoPages {
 
     static SessionMetadata metadata(MemorySegment staticPage, MemorySegment graphics) {
         String track = text(staticPage, TRACK_OFFSET, TRACK_BYTES);
-        String car = graphics == null || graphics.byteSize() < CAR_MODEL_OFFSET + CAR_MODEL_BYTES
-                || !live(graphics) ? "" : text(graphics, CAR_MODEL_OFFSET, CAR_MODEL_BYTES);
-        return SessionMetadata.fromSimulator(track, car);
+        var trackOnly = SessionMetadata.fromSimulator(track, "");
+        if (graphics == null || graphics.byteSize() < CAR_MODEL_OFFSET + CAR_MODEL_BYTES || !live(graphics))
+            return trackOnly;
+        int packet = graphics.get(INT, 0);
+        String car = text(graphics, CAR_MODEL_OFFSET, CAR_MODEL_BYTES);
+        // Ignore tyre information from another focused car.
+        boolean player = graphics.asSlice(8, 16).mismatch(graphics.asSlice(24, 16)) == -1;
+        String front = player ? axleName(graphics, FRONT_NAME) : "";
+        String rear = player ? axleName(graphics, REAR_NAME) : "";
+        VarHandle.fullFence();
+        if (!live(graphics) || graphics.get(INT, 0) != packet) return trackOnly;
+        return SessionMetadata.fromSimulator(track, car).withTyres("", front, rear);
+    }
+
+    private static String axleName(MemorySegment graphics, int field) {
+        String found = "";
+        for (int wheel = 0; wheel < 4; wheel++) {
+            String name = text(graphics, TYRE_STATE + wheel * TYRE_STRIDE + field, 33).strip();
+            if (name.isEmpty()) continue;
+            if (!found.isEmpty() && !name.equals(found)) return "";
+            found = name;
+        }
+        return found;
     }
 
     private static String text(MemorySegment page, int offset, int length) {

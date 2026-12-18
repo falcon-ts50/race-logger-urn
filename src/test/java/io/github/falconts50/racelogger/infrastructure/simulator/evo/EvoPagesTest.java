@@ -125,6 +125,25 @@ class EvoPagesTest {
     }
 
     @Test
+    void readsOnlyConsistentAxleLabelsForLivePlayer() {
+        try (var arena = Arena.ofConfined()) {
+            var page = arena.allocate(EvoPages.GRAPHICS_SIZE, 4);
+            page.set(INT, 4, 2);
+            page.setString(256, "Front model");
+            page.setString(801, "Rear model");
+            assertThat(EvoPages.metadata(null, page).tyres())
+                    .isEqualTo(new SessionMetadata.TyreLabels("", "Front model", "Rear model"));
+            page.setString(512, "Other");
+            assertThat(EvoPages.metadata(null, page).tyres().front()).isEmpty();
+            page.set(INT, 8, 1);
+            assertThat(EvoPages.metadata(null, page).tyres()).isNull();
+            page.set(INT, 8, 0);
+            page.set(INT, 4, 3);
+            assertThat(EvoPages.metadata(null, page).tyres()).isNull();
+        }
+    }
+
+    @Test
     void acceptsTerminatedUtf8TrackAndRejectsIncompleteAndMalformedLabels() {
         byte[] bytes = new byte[169];
         byte[] track = "Nürburgring".getBytes(StandardCharsets.UTF_8);
