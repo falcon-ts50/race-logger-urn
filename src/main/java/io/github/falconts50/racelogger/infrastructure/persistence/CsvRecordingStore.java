@@ -250,6 +250,41 @@ public final class CsvRecordingStore {
         }
     }
 
+    static byte[] shareMetadata(RecordingDescriptor descriptor) throws IOException {
+        return json(new Reservation(1, descriptor));
+    }
+
+    static boolean matchesLegacy(byte[] bytes, UUID id) {
+        try {
+            var reservation = MAPPER.readValue(bytes, Reservation.class);
+            if (reservation == null || reservation.schemaVersion() != 1) return false;
+            var file = reservation.recording();
+            return file != null && file.legacy() && id.equals(file.id())
+                    && (id + ".csv").equals(file.fileName()) && (id + "-diagnostics.json").equals(file.diagnosticsFileName());
+        } catch (JacksonException invalid) {
+            return false;
+        }
+    }
+
+    static RecordingDescriptor restoreMetadata(Path directory, byte[] bytes) throws IOException {
+        var reservation = MAPPER.readValue(bytes, Reservation.class);
+        if (reservation == null || reservation.schemaVersion() != 1 || reservation.recording() == null)
+            throw new IOException("Missing recording metadata");
+        var descriptor = reservation.recording();
+        if (descriptor.legacy()) {
+            if (descriptor.id() == null || !(descriptor.id() + ".csv").equals(descriptor.fileName())
+                    || !(descriptor.id() + "-diagnostics.json").equals(descriptor.diagnosticsFileName()))
+                throw new IOException("Invalid legacy metadata");
+        } else {
+            var target = directory.resolve(".sessions").resolve(
+                    RecordingFileNames.reservation(descriptor.recordingDate(), descriptor.sequence()));
+            if (!valid(target, descriptor)) throw new IOException("Invalid recording metadata");
+            Files.createDirectory(target.getParent());
+            Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
+        }
+        return descriptor;
+    }
+
     private static boolean valid(Path path, RecordingDescriptor descriptor) {
         return descriptor != null && descriptor.id() != null && descriptor.createdAt() != null
                 && descriptor.recordingDate() != null && descriptor.sequence() > 0 && !descriptor.legacy()
@@ -257,6 +292,27 @@ public final class CsvRecordingStore {
                 && path.getFileName().toString().equals(RecordingFileNames.reservation(descriptor.recordingDate(), descriptor.sequence()))
                 && RecordingFileNames.csv(descriptor.recordingDate(), descriptor.sequence(), descriptor.metadata()).equals(descriptor.fileName())
                 && RecordingFileNames.diagnostics(descriptor.fileName()).equals(descriptor.diagnosticsFileName());
+    }
+
+    // Never use a cached mapping alone to authorize removal from disk.
+    Path checkedReservation(RecordingDescriptor descriptor) throws IOException {
+        if (descriptor.legacy()) return null;
+        var path = reservations.resolve(RecordingFileNames.reservation(descriptor.recordingDate(), descriptor.sequence()));
+        if (!Files.isDirectory(reservations, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing reservation");
+        try (var in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            var current = MAPPER.readValue(in, Reservation.class);
+            if (current == null || current.schemaVersion() != 1 || !descriptor.equals(current.recording()))
+                throw new IOException("Recording identity changed");
+        } catch (JacksonException invalid) {
+            throw new IOException("Invalid reservation", invalid);
+        }
+        return path;
+    }
+
+    void forget(UUID id, Path reservation) {
+        descriptors.remove(id);
+        if (reservation != null) loadedReservations.remove(reservation.getFileName().toString());
     }
 
     private long nextSequence(LocalDate date) throws IOException {

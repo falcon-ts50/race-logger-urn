@@ -18,6 +18,69 @@ class RecordingLibraryControllerTest {
     @TempDir Path home;
 
     @Test
+    void deletionRequiresAnIdleRecorderAndTheExactPreviewThenPreservesDailyNumbering() throws Exception {
+        var store = new CsvRecordingStore(home.toString());
+        var library = new RecordingLibrary(store, new ProbeRecordingStore(store), home.toString(), home.toString());
+        var recorder = mock(RecordingService.class);
+        when(recorder.analysisCancellation()).thenReturn(() -> false);
+        var controller = new RecordingLibraryController(library, recorder);
+        var source = library.resolve(null).id();
+        var id = UUID.randomUUID();
+        try (var writer = store.create(id)) { writer.write("0,1,0,0,10,2,900,0,0\n"); }
+        var original = store.path(id);
+        var first = store.descriptor(id);
+        var downloads = Files.createDirectories(home.resolve("Downloads"));
+        var unrelatedZip = Files.writeString(downloads.resolve("unrelated.zip"), "unrelated");
+        assertThat(controller.deletion(source, id, "unrelated.zip").download()).isNull();
+        var stem = first.fileName().replaceFirst("[.]csv$", "");
+        var other = Files.writeString(home.resolve(stem + "-channels.csv"), "unrelated");
+        var preview = controller.deletion(source, id, null);
+        assertThat(preview.files()).contains(first.fileName()).doesNotContain(other.getFileName().toString());
+        when(recorder.active(id)).thenReturn(true);
+        assertThatThrownBy(() -> controller.delete(source, id, preview.version(), null, null))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.LOCKED));
+        when(recorder.active(id)).thenReturn(false);
+        Files.writeString(original, "1000,2,0,0,10,2,900,0,0\n", java.nio.file.StandardOpenOption.APPEND);
+        assertThatThrownBy(() -> controller.delete(source, id, preview.version(), null, null))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(original).exists();
+        controller.delete(source, id, controller.deletion(source, id, null).version(), null, null);
+        assertThat(original).doesNotExist();
+        assertThat(unrelatedZip).exists();
+        assertThat(other).exists();
+        assertThat(controller.sessions().recordings()).isEmpty();
+        var restarted = new CsvRecordingStore(home.toString());
+        var next = UUID.randomUUID();
+        try (var ignored = restarted.create(next, first.createdAt(), first.metadata())) {
+            assertThat(restarted.descriptor(next).sequence()).isGreaterThan(first.sequence());
+        }
+    }
+
+    @Test
+    void legacyDeletionIsScopedToTheSelectedSourceAndRejectsUnrelatedCsv() throws Exception {
+        var store = new CsvRecordingStore(home.toString());
+        var library = new RecordingLibrary(store, new ProbeRecordingStore(store), home.toString(), home.toString());
+        var recorder = mock(RecordingService.class);
+        when(recorder.analysisCancellation()).thenReturn(() -> false);
+        var controller = new RecordingLibraryController(library, recorder);
+        var id = UUID.randomUUID();
+        String csv = RecordingCsvFormat.RALLY.header() + "\n0,1,0,0,10,2,900,0,0\n";
+        var first = Files.writeString(home.resolve(id + ".csv"), csv);
+        var external = Files.createDirectory(home.resolve("external"));
+        var second = Files.writeString(external.resolve(id + ".csv"), csv);
+        var source = library.open(external.toString()).id();
+        var preview = controller.deletion(source, id, null);
+        assertThat(preview.files()).containsExactly(id + ".csv");
+        controller.delete(source, id, preview.version(), null, null);
+        assertThat(first).exists();
+        assertThat(second).doesNotExist();
+        Files.writeString(second, "unrelated");
+        assertThatThrownBy(() -> controller.delete(source, id, preview.version(), null, null))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(second).exists();
+    }
+
+    @Test
     void sourceQualifiedDownloadsCannotConfuseCopiedUuidsAndActiveFilesStayHidden() throws Exception {
         var store = new CsvRecordingStore(home.resolve("current").toString());
         var library = new RecordingLibrary(store, new ProbeRecordingStore(store), home.resolve("current").toString(), home.toString());

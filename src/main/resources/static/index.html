@@ -12,6 +12,7 @@
 <script src="/load-map.js" defer></script>
 <script src="/pedal-chart.js" defer></script>
 <script src="/history-table.js" defer></script>
+<script src="/mobile-review.js" defer></script>
 <script src="/analysis.js" defer></script>
 <script src="/dashboard.js" defer></script>
 </head>
@@ -42,9 +43,26 @@
     <h2 id="analysisTitle" class="stage-heading">Session analysis</h2>
     <span id="analysisCurrent" class="stage-meta" hidden></span>
 </div>
+<p id="analysisQuality" class="quality-warning" role="status" hidden></p>
 <p id="analysisNotice" role="status"></p><button id="analysisRetry" type="button" hidden data-ui>Retry analysis</button>
 <div id="analysisContent" hidden>
-    <div class="analysis-plots">
+    <div id="mobilePlots" hidden>
+        <div class="mobile-status"><strong id="mobileOrigin"></strong><span id="mobileCounts"></span></div>
+        <div class="mobile-charts">
+            <section id="mobileRouteCard" class="analysis-card">
+                <h3 data-ui>Recorded route</h3>
+                <div class="plot-frame"><canvas id="mobileRoute" role="img" aria-label="Recorded route" data-ui-aria-label></canvas></div>
+            </section>
+            <section class="analysis-card">
+                <div class="card-heading"><h3 id="mobileSignal"></h3><strong id="mobileReading"></strong></div>
+                <div class="plot-frame"><canvas id="mobileChart" role="img" aria-labelledby="mobileSignal"></canvas></div>
+                <p id="mobileSource" class="analysis-note"></p>
+            </section>
+        </div>
+        <div id="mobileChannels"></div>
+        <p id="mobileEvents" class="analysis-note"></p>
+    </div>
+    <div id="simulatorPlots" class="analysis-plots">
         <section class="analysis-card path-card" aria-labelledby="trajectoryTitle">
             <div class="card-heading map-heading"><h3 id="trajectoryTitle" data-ui>Trajectory</h3>
                 <label id="evoLapControls" class="lap-picker" for="analysisLap" hidden>
@@ -146,7 +164,10 @@
         </div>
         <aside class="instrument-rail" data-ui-aria-label aria-label="Vehicle instruments">
             <section class="analysis-card speed-card" aria-labelledby="speedTitle">
-                <h3 id="speedTitle" data-ui>Speed</h3>
+                <div class="speed-heading">
+                    <h3 id="speedTitle" data-ui>Speed</h3>
+                    <span class="gear-reading"><span data-ui>Gear</span> <strong id="analysisGear">—</strong></span>
+                </div>
                 <div class="speed-reading"><strong id="analysisSpeed">—</strong> <span data-ui>km/h</span></div>
                 <div class="plot-frame speed-frame"><canvas id="speedPlot" data-ui-aria-label aria-label="Speed over recording time"></canvas>
                     <span id="speedCursor" class="chart-marker" hidden></span></div>
@@ -181,9 +202,19 @@
     <div class="history-heading">
         <h2 id="analysisHistoryTitle" data-ui>Recording history</h2>
         <span id="analysisHistoryCount"></span>
+        <button id="importShared" type="button" disabled data-ui>Open simulator ZIP</button>
+        <input id="sharedFile" type="file" accept=".zip,application/zip" hidden>
+        <button id="importMobile" type="button" disabled data-ui>Import phone ZIP</button>
+        <input id="mobileFile" type="file" accept=".zip,application/zip" hidden>
         <button id="refreshLibrary" type="button" data-ui>Refresh history</button>
     </div>
-    <p id="historyEmpty" class="muted" hidden data-ui>No saved recordings</p>
+    <div class="history-tabs" role="group" aria-labelledby="analysisHistoryTitle">
+        <button type="button" id="historyMine" aria-pressed="true" aria-controls="analysisHistoryTable"><span data-ui>My recordings</span> <span id="mineCount">0</span></button>
+        <button type="button" id="historyImported" aria-pressed="false" aria-controls="analysisHistoryTable"><span data-ui>Imported</span> <span id="importedCount">0</span></button>
+    </div>
+    <p class="muted share-help" data-ui>Choose Share and send the downloaded ZIP. The recipient can open it here without extracting it. For a phone recording, use Import phone ZIP.</p>
+    <p id="mobileNotice" role="status"></p>
+    <p id="historyEmpty" class="muted" hidden>No saved recordings</p>
     <table id="analysisHistoryTable" aria-labelledby="analysisHistoryTitle" hidden>
         <thead><tr>
             <th scope="col" class="history-time-col" data-ui>Start time</th>
@@ -191,9 +222,26 @@
             <th scope="col" class="history-car" data-ui>Car</th>
             <th scope="col" class="history-duration" data-ui>Duration</th>
             <th scope="col" class="history-data" data-ui>Data</th>
-            <th scope="col" class="history-files" data-ui>Downloads</th>
+            <th scope="col" class="history-files" data-ui>Files</th>
         </tr></thead>
     </table>
+    <dialog id="deleteDialog" aria-labelledby="deleteTitle" aria-describedby="deleteWarning">
+        <h2 id="deleteTitle" data-ui>Delete recording?</h2>
+        <p id="deleteLabel"></p>
+        <p id="deleteWarning" data-ui>These files will be permanently deleted from this computer. This cannot be undone.</p>
+        <p id="deleteDirectory"></p>
+        <ul id="deleteFiles"></ul>
+        <label id="downloadChoice" hidden>
+            <input id="deleteDownload" type="checkbox" autocomplete="off">
+            <span><span data-ui>Also delete the ZIP from Downloads</span><small id="downloadPath"></small></span>
+        </label>
+        <p id="downloadKept" hidden data-ui>The original ZIP will stay on disk. No matching file was verified in Downloads.</p>
+        <div class="delete-actions">
+            <button type="button" id="cancelDelete" autofocus data-ui>Cancel</button>
+            <button type="button" id="confirmDelete" data-ui>Delete permanently</button>
+        </div>
+    </dialog>
+    <p id="deleteNotice" role="status"></p>
     <p id="downloadsNotice" role="status"></p>
     <details class="history-import">
         <summary data-ui>Open another recording folder</summary>
@@ -209,6 +257,7 @@
 <button id="finishRecording" type="button" disabled hidden data-ui>Finish current recording</button>
 <p id="finishHelp" class="muted" hidden data-ui>Closes this CSV without stopping Race Logger. Automatic recording will pause until you enable it for the next session.</p>
 <p class="muted" data-ui>Recording starts when a session becomes active and finishes when the session ends. Pausing automation leaves the current recording running until it finishes.</p></div>
+<p id="captureQuality" class="quality-warning" hidden></p>
 <p id="message" aria-live="polite" data-ui>Contacting the local server.</p><p id="notice" role="alert"></p>
 <div class="grid"><div class="metric"><span data-ui>CSV samples</span><strong id="samples">0</strong></div><div class="metric"><span data-ui>CSV rate (Hz)</span><strong id="rate">0</strong></div><div class="metric"><span data-ui>Capture (Hz)</span><strong id="captureRate">—</strong></div></div>
 </section>
@@ -220,7 +269,7 @@
 <section id="debugControls" class="panel" hidden><h2 data-ui>Debug controls</h2><p class="muted" data-ui>Manual controls pause automatic recording. Enable automation again to resume session detection.</p><button id="start" disabled data-ui>Start recording</button><button id="stop" disabled data-ui>Stop recording</button></section>
 <section class="panel"><h2 data-ui>Live vehicle data</h2><p class="muted" data-ui>Available during a recording. Field units remain subject to simulator validation.</p><div class="grid">
 <div class="metric"><span data-ui>Speed (km/h)</span><strong id="speed">—</strong></div><div class="metric"><span data-ui>Gas (%)</span><strong id="gas">—</strong></div><div class="metric"><span data-ui>Brake (%)</span><strong id="brake">—</strong></div><div class="metric"><span data-ui>RPM</span><strong id="rpm">—</strong></div>
-<div class="metric"><span data-ui>Gear (raw)</span><strong id="gear">—</strong></div><div class="metric"><span data-ui>Steering (raw)</span><strong id="steering">—</strong></div><div class="metric"><span data-ui>Fuel (raw)</span><strong id="fuel">—</strong></div>
+<div class="metric"><span data-ui>Gear</span><strong id="gear">—</strong></div><div class="metric"><span data-ui>Steering (raw)</span><strong id="steering">—</strong></div><div class="metric"><span data-ui>Fuel (raw)</span><strong id="fuel">—</strong></div>
 </div></section>
 <details class="panel"><summary data-ui>Capture diagnostics</summary><p id="timer" class="muted" data-ui>Timer: not started</p><div class="grid">
 <div class="metric"><span data-ui>Est. gaps</span><strong id="gaps">0</strong></div><div class="metric"><span data-ui>Unstable reads</span><strong id="unstable">0</strong></div><div class="metric"><span data-ui>ID resets</span><strong id="resets">0</strong></div><div class="metric"><span data-ui>Polling (Hz)</span><strong id="pollRate">—</strong></div><div class="metric"><span data-ui>Estimated source loss (%)</span><strong id="loss">—</strong></div>

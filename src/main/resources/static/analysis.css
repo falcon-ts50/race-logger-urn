@@ -10,6 +10,7 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .analysis-heading, .card-heading { justify-content: space-between; }
 .stage-heading { margin: 0; min-width: 0; font-size: clamp(21px, 2vw, 29px); line-height: 1.16; letter-spacing: -.035em; overflow-wrap: anywhere; }
 .analysis-heading { min-height: 36px; gap: 6px 16px; }
+.quality-warning { color: var(--amber); font-size: 0.9rem; line-height: 1.4; margin: 0.5rem 0; overflow-wrap: anywhere; }
 .stage-meta { color: var(--muted); font-size: 13px; text-align: right; overflow-wrap: anywhere; }
 .analysis-plots {
     display: grid;
@@ -120,6 +121,12 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .pedal-frame { min-height: 110px; margin-top: 10px; flex: 1; }
 #pedalNotice { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
 .chart-marker { top: 8px; bottom: 23px; width: 1px; background: var(--control-rule); }
+.speed-heading, .gear-reading { display: flex; align-items: center; gap: 4px; }
+.speed-heading { flex-wrap: wrap; justify-content: space-between; margin-bottom: 4px; }
+.speed-heading h3 { margin: 0; }
+.gear-reading { color: var(--muted); font-size: 12px; }
+.gear-reading strong { min-width: 1.5em; text-align: center; font-size: 19px; line-height: 1.4;
+    border: 1px solid var(--accent); border-radius: 6px; color: var(--ink); }
 .speed-reading, .slip-reading { display: flex; align-items: baseline; gap: 4px; color: var(--muted); }
 .speed-reading strong { font-size: clamp(30px, 3.2vw, 49px); line-height: 1.15; font-weight: 700; color: var(--ink); letter-spacing: -.04em; }
 .speed-reading span { font-size: 12px; }
@@ -232,6 +239,36 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .history-secondary { display: block; }
 #analysisHistoryTable .history-start:disabled { color: var(--muted); cursor: default; opacity: 1; }
 .history-files .download-link, .history-files a { display: inline-block; margin: 0 4px; padding: 4px 0; font: inherit; }
+.history-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.history-tabs button { margin: 0; padding: 6px 12px; font-size: 14px; color: var(--ink);
+    background: transparent; border: 1px solid var(--rule); border-radius: 7px; }
+.history-tabs button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.history-tabs button span:last-child { margin-left: 5px; font-variant-numeric: tabular-nums; }
+.history-tabs button.drop-target { outline: 2px solid var(--accent); outline-offset: 2px; }
+.share-help { margin: 0 0 10px; font-size: 13px; line-height: 1.45; }
+.history-files .history-delete { margin: 0 4px; padding: 4px 0; border: 0; background: transparent;
+    color: var(--stop); font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+#deleteDialog { box-sizing: border-box; width: min(460px, 92vw); max-height: 85vh; padding: 22px;
+    background: var(--panel); color: var(--ink); border: 1px solid var(--rule); border-radius: 12px;
+    overflow-wrap: anywhere; font-size: 14px; }
+#deleteDialog::backdrop { background: rgb(0 0 0 / 48%); }
+#deleteTitle { margin: 0; font-size: 20px; }
+#deleteLabel { font-weight: 600; }
+#deleteDirectory, #deleteFiles { font-size: 12px; color: var(--muted); }
+#deleteFiles { max-height: 24vh; overflow-y: auto; padding-left: 18px; line-height: 1.55; }
+#downloadChoice { display: flex; align-items: flex-start; gap: 9px; margin: 16px 0;
+    padding: 12px; background: var(--surface); border: 1px solid var(--rule); border-radius: 7px; cursor: pointer; }
+#deleteDownload { flex: none; margin: 3px 0; }
+#downloadPath { display: block; color: var(--muted); margin-top: 5px; overflow-wrap: anywhere; }
+#downloadKept { color: var(--muted); font-size: 13px; }
+.delete-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+.delete-actions button { margin: 0; }
+#cancelDelete { color: var(--ink); background: transparent; border: 1px solid var(--control-rule); }
+#confirmDelete { color: var(--on-accent); background: var(--stop); }
+.history-files a.history-share { font-weight: 650; }
+.history-raw { font-size: 12px; color: var(--muted); }
+.history-raw summary { cursor: pointer; font-size: inherit; font-weight: 400; }
+.history-raw[open] > summary { margin-bottom: 0; }
 .history-files .download-link:disabled { text-decoration: none; }
 
 .history-mobile-car, .history-mobile-data { display: none; }
@@ -276,3 +313,24 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .evo-grip[data-severity="aid"] strong {color:var(--amber);}
 .evo-grip[hidden],.tyre-reading .tyre-pressure[hidden],.tyre-reading .tyre-temp[hidden],
 .slip-reading[hidden] {display:none!important;}
+
+/* Mobile archive review shares the time scrubber, never simulator-specific controls. */
+#mobileNotice:empty { display: none; }
+#mobileNotice { color: var(--muted); font-size: 14px; }
+.mobile-status { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 8px 0 16px; color: var(--muted); font-size: 14px; }
+#mobileOrigin { color: var(--amber); }
+.mobile-charts { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+#mobileRouteCard[hidden] + section { grid-column: 1 / -1; }
+.mobile-charts .plot-frame { min-height: 225px; flex: 1; background: var(--plot-bg); border-radius: 4px; margin-top: 12px; }
+#mobileChart { cursor: crosshair; touch-action: none; }
+#mobileSignal, #mobileSource, #mobileEvents { overflow-wrap: anywhere; }
+#mobileReading { font-size: 20px; font-variant-numeric: tabular-nums; color: var(--accent); }
+#mobileChannels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(192px, 100%), 1fr)); gap: 6px; margin: 12px 0 8px; }
+#mobileChannels button { text-align: left; padding: 8px 12px; margin: 0; font-size: 13px; font-weight: normal;
+    border: 1px solid var(--rule); border-radius: 5px; background: var(--surface); color: var(--muted); overflow-wrap: anywhere; }
+#mobileChannels button[aria-pressed=true], #mobileChannels button:hover { border-color: var(--accent); background: var(--selected-bg); }
+#mobileChannels b { display: block; color: var(--ink); margin-top: 4px; font-size: 16px; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+    .mobile-charts { grid-template-columns: minmax(0, 1fr); }
+    #mobileChannels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

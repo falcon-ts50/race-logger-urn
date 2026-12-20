@@ -12,7 +12,8 @@
     const dirtyLabelFields = new Set();
     let folderPending = false;
     let versionLoaded = false, versionPending = false;
-    const analysis = createRecordingAnalysis(request, recordingUrl, downloadSessionDiagnostics);
+    let deletion = null;
+    const analysis = createRecordingAnalysis(request, recordingUrl, downloadSessionDiagnostics, askDelete);
 
     function currentRefresh(revision) {
         return pageAvailable && exitPhase === 'none' && pendingCommand === null && revision === commandRevision;
@@ -40,9 +41,15 @@
         el('carLabel').disabled = !editLabels;
         el('applyLabels').disabled = !editLabels;
         el('retryLabels').disabled = !available || labelsPending;
+        el('importShared').disabled = el('importMobile').disabled = !available || active || folderPending;
         el('openFolder').disabled = !available || active || folderPending;
         el('folderPath').disabled = !available || active || folderPending;
         el('refreshLibrary').disabled = !available || active || folderPending;
+        el('confirmDelete').disabled = !available || active || !deletion?.version || Boolean(deletion.saving);
+        if (deletion && !deletion.saving && (active || !available)) {
+            cancelDelete();
+            uiSetText(el('deleteNotice'), 'Deletion cancelled. Wait until recording has stopped.');
+        }
     }
 
     function automation(value) {
@@ -52,7 +59,7 @@
     }
 
     async function response(path, method = 'GET', signal, body) {
-        const headers = method === 'POST' ? {'X-Race-Logger': '1'} : {};
+        const headers = method === 'POST' || method === 'DELETE' ? {'X-Race-Logger': '1'} : {};
         if (body !== undefined) headers['Content-Type'] = 'application/json';
         const result = await fetch(path, {method, signal, cache: 'no-store',
             headers, body: body === undefined ? undefined : JSON.stringify(body)});
@@ -126,6 +133,94 @@
             + '/sessions/' + encodeURIComponent(id);
     }
 
+    const downloadKey = url => 'race-logger.imported-name.' + url;
+    function rememberZip(url, file) {
+        try {
+            if (file.name) window.localStorage.setItem(downloadKey(url), file.name);
+            else window.localStorage.removeItem(downloadKey(url));
+        } catch { /* Optional hint only. The server independently verifies the contents. */ }
+    }
+
+    function cancelDelete() {
+        if (!deletion || deletion.saving) return;
+        deletion = null;
+        if (el('deleteDialog').open) el('deleteDialog').close();
+        folderPending = false;
+        buttons();
+    }
+
+    async function deletionError(error) {
+        const messages = {
+            404: 'Recording not found. The history has been refreshed.',
+            409: 'The recording changed or could not be verified. No files were deleted.',
+            423: 'Deletion cancelled. Wait until recording has stopped.'
+        };
+        uiSetText(el('deleteNotice'), messages[error.status] || 'Could not finish deleting the recording. Check the files and folder permissions.');
+        if (pageAvailable && exitPhase === 'none') await analysis.refreshHistory();
+    }
+
+    async function askDelete(entry, label) {
+        if (deletion || el('refreshLibrary').disabled || !entry.source) return;
+        const pending = {entry, url: recordingUrl(entry.id, entry.source)};
+        deletion = pending;
+        folderPending = true;
+        buttons();
+        try { pending.name = window.localStorage.getItem(downloadKey(pending.url)); } catch { /* No hint. */ }
+        uiSetText(el('deleteNotice'), pending.name ? 'Checking the ZIP in Downloads…' : '');
+        try {
+            const hint = pending.name ? '?downloadName=' + encodeURIComponent(pending.name) : '';
+            const preview = await request(pending.url + '/deletion' + hint);
+            if (deletion !== pending) return;
+            el('deleteLabel').textContent = label;
+            el('deleteDirectory').textContent = preview.directory;
+            el('deleteFiles').replaceChildren(...preview.files.map(name => {
+                const item = document.createElement('li');
+                item.textContent = name;
+                return item;
+            }));
+            uiSetText(el('deleteNotice'), '');
+            pending.version = preview.version;
+            pending.download = preview.download;
+            el('downloadChoice').hidden = !preview.download;
+            el('deleteDownload').checked = false;
+            el('downloadPath').textContent = preview.download?.path || '';
+            el('downloadKept').hidden = Boolean(preview.download) || !(pending.name || entry.mobile ||
+                (entry.imported && (entry.directory || '').split(/[\\/]/).at(-2) === 'shared'));
+            buttons();
+            el('deleteDialog').showModal();
+        } catch (error) {
+            if (deletion !== pending) return;
+            cancelDelete();
+            await deletionError(error);
+        }
+    }
+
+    el('cancelDelete').onclick = cancelDelete;
+    el('deleteDialog').oncancel = event => { event.preventDefault(); cancelDelete(); };
+    el('confirmDelete').onclick = async () => {
+        if (!deletion?.version || deletion.saving || el('confirmDelete').disabled) return;
+        const pending = deletion;
+        pending.saving = true;
+        el('deleteDialog').close();
+        buttons();
+        try {
+            const removeZip = pending.download && el('deleteDownload').checked;
+            const params = removeZip ? '&downloadName=' + encodeURIComponent(pending.name)
+                + '&downloadVersion=' + encodeURIComponent(pending.download.version) : '';
+            await response(pending.url + '?version=' + encodeURIComponent(pending.version) + params, 'DELETE');
+            try { window.localStorage.removeItem(downloadKey(pending.url)); } catch { /* Storage disabled. */ }
+            uiSetText(el('deleteNotice'), removeZip ? 'Recording and downloaded ZIP deleted.'
+                : pending.name ? 'Recording deleted. The downloaded ZIP was kept.' : 'Recording deleted.');
+            await analysis.removed(pending.entry);
+        } catch (error) {
+            await deletionError(error);
+        } finally {
+            deletion = null;
+            folderPending = false;
+            buttons();
+        }
+    };
+
     async function loadLabels() {
         if (!pageAvailable || exitPhase !== 'none' || !el('recordingNames').open || labelsPending
                 || (labelsLoaded && dirtyLabelFields.size > 0)) return;
@@ -196,6 +291,7 @@
 
     function renderMeasurements(recording) {
         const diagnostics = recording.diagnostics;
+        showCaptureQuality(el('captureQuality'), ['RECORDING', 'STOPPING'].includes(recording.state) ? diagnostics : null);
         for (const [id, value] of Object.entries({samples: recording.samples, gaps: recording.estimatedGaps,
             unstable: recording.unstableReads, resets: recording.discontinuities, drops: diagnostics.queueDrops})) {
             el(id).textContent = value;
@@ -221,7 +317,9 @@
         el('gas').textContent = uiNumber(frame?.gas * 100, 0);
         el('brake').textContent = uiNumber(frame?.brake * 100, 0);
         el('rpm').textContent = uiNumber(frame?.rpm, 0);
-        el('gear').textContent = uiNumber(frame?.gearRaw, 0);
+        const cleared = frame?.gearRaw === 0 && !frame.rpm && !frame.speedKmh && !frame.gas &&
+            !frame.brake && !frame.steeringRaw && !frame.fuel;
+        el('gear').textContent = cleared ? '—' : gearLabel(frame?.gearRaw);
         el('steering').textContent = uiNumber(frame?.steeringRaw, 3);
         el('fuel').textContent = uiNumber(frame?.fuel);
     }
@@ -487,6 +585,69 @@
         });
     };
     el('exit').onclick = exitApplication;
+    el('importShared').onclick = () => el('sharedFile').click();
+    el('sharedFile').onchange = async event => {
+        const file = event.target.files[0];
+        event.target.value = '';
+        if (!file || el('importShared').disabled) return;
+        const notice = el('mobileNotice');
+        folderPending = true;
+        buttons();
+        uiSetText(notice, 'Opening the shared recording…');
+        try {
+            const response = await fetch('/api/library/shared', {method: 'POST', cache: 'no-store',
+                headers: {'Content-Type': 'application/zip', 'X-Race-Logger': '1'}, body: file});
+            if (!pageAvailable || exitPhase !== 'none') return;
+            if (!response.ok) {
+                const errors = {
+                    409: 'A different archive already exists for this session. Nothing was replaced.',
+                    413: 'The recording exceeds 2 GiB or the shared folder is full.',
+                    422: 'Select the original simulator ZIP from Share. For phone files use Import phone ZIP.',
+                    423: 'Analysis is unavailable while a recording is active.'
+                };
+                uiSetText(notice, errors[response.status] || 'Could not open the shared recording.');
+                return;
+            }
+            const result = await response.json();
+            rememberZip(recordingUrl(result.id, result.source), file);
+            uiSetText(notice, result.duplicate ? 'This recording is already in your history.' : 'Recording added to history.');
+            await analysis.refreshHistory(result.source + '/' + result.id);
+        } catch {
+            if (pageAvailable && exitPhase === 'none') uiSetText(notice, 'Could not open the shared recording.');
+        } finally { folderPending = false; buttons(); }
+    };
+    el('importMobile').onclick = () => el('mobileFile').click();
+    el('mobileFile').onchange = async event => {
+        const file = event.target.files[0];
+        event.target.value = '';
+        if (!file || el('importMobile').disabled) return;
+        const notice = el('mobileNotice');
+        if (file.size > 64 * 1024 * 1024) return uiSetText(notice, 'The mobile ZIP exceeds 64 MiB.');
+        folderPending = true;
+        buttons();
+        uiSetText(notice, 'Checking the mobile archive…');
+        try {
+            const response = await fetch('/api/library/mobile', {method: 'POST', cache: 'no-store',
+                headers: {'Content-Type': 'application/zip', 'X-Race-Logger': '1'}, body: file});
+            if (!pageAvailable || exitPhase !== 'none') return;
+            if (!response.ok) {
+                const errors = {
+                    409: 'A different archive already exists for this session. Nothing was replaced.',
+                    413: 'The mobile ZIP exceeds 64 MiB.',
+                    422: 'Invalid mobile archive. Select the original ZIP exported by Race Logger URN.',
+                    423: 'Analysis is unavailable while a recording is active.'
+                };
+                uiSetText(notice, errors[response.status] || 'Mobile import failed.');
+                return;
+            }
+            const result = await response.json();
+            rememberZip(recordingUrl(result.id, 'mobile'), file);
+            uiSetText(notice, result.duplicate ? 'This phone recording is already in your history.' : 'Phone recording saved locally.');
+            await analysis.refreshHistory('mobile/' + result.id);
+        } catch {
+            if (pageAvailable && exitPhase === 'none') uiSetText(notice, 'Mobile import failed.');
+        } finally { folderPending = false; buttons(); }
+    };
     el('folderForm').onsubmit = async event => {
         event.preventDefault();
         if (el('openFolder').disabled) return;
@@ -494,10 +655,10 @@
         buttons();
         uiSetText(el('libraryNotice'), 'Opening folder…');
         try {
-            await request('/api/library/folders', 'POST', undefined, {path: el('folderPath').value});
+            const folder = await request('/api/library/folders', 'POST', undefined, {path: el('folderPath').value});
             if (!pageAvailable || exitPhase !== 'none') return;
             uiSetText(el('libraryNotice'), 'Folder added for this application session. New recordings keep their existing output directory.');
-            await analysis.refreshHistory();
+            await analysis.refreshHistory(undefined, folder.source);
         } catch (error) {
             if (pageAvailable && exitPhase === 'none') uiSetText(el('libraryNotice'),
                 'Could not open folder ({reason}). Use an existing absolute local path; wait until recording has finished.',

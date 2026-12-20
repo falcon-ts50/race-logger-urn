@@ -42,6 +42,8 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
         disabled = false;
         hidden = false;
         open = false;
+        showModal() {this.open = true;}
+        close() {this.open = false;}
         value = '';
         _text = '';
         drawCommands = [];
@@ -85,7 +87,7 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
     function dispatchEvent(event) {
         for (const listener of listeners.get(event.type) || []) listener(event);
     }
-    const localStorage = {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value)};
+    const localStorage = {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key)};
     const document = {getElementById: el, createElement: () => new Element(), body: new Element(),
         documentElement: new Element(), visibilityState: 'visible', addEventListener,
         querySelectorAll: selector => [...elements.values()].filter(node => selector.slice(1, -1) in node)};
@@ -479,6 +481,19 @@ test('history shows readable file names in server order and retains UUID export 
     assert.equal(p.requests.some(request => request.url === '/api/sessions'), false);
 });
 
+test('history keeps simulator tyre labels with the matching car only', async () => {
+    const p = page();
+    await p.ready({recordings: [
+        descriptor('a', {metadata: {car: 'A', tyres: {front: 'Pilot', rear: 'Sport'}}}),
+        descriptor('b', {metadata: {car: 'B', tyres: {name: 'Gravel'}}}),
+        descriptor('c')
+    ]});
+    const rows = historyRows(p);
+    assert.match(rows[0].title, /front Pilot .*rear Sport/);
+    assert.match(rows[1].title, /Tyres · Gravel/);
+    assert.doesNotMatch(rows[2].title, /Tyres/);
+});
+
 test('diagnostics prefer a Unicode RFC 5987 response name over the descriptor fallback', async () => {
     const p = page();
     await p.ready({recordings: [descriptor('named-recording')]});
@@ -631,8 +646,9 @@ test('labels loading can be retried after failure and recovers when restored fro
 const historyRows = p => p.el('analysisHistoryTable').children.flatMap(body => body.children).filter(row => row['data-key']);
 const historyRow = (p, key) => historyRows(p).find(row => row['data-key'] === key);
 const historyFiles = row => {
-    const [csv, json] = row.children[5].children;
-    return {csv, json};
+    const files = row.children[5].children;
+    const [, csv, json] = files[files.length - 1].children;
+    return {csv, json, share: files.length === 3 ? files[0] : null, remove: files.at(-2)};
 };
 const activeKey = p => historyRows(p).find(row => row['data-current'] === 'true')?.['data-key'];
 const choose = (p, key) => historyRow(p, key).onclick();
@@ -654,6 +670,7 @@ test('library opens copied UUIDs through their own sources and shows unavailable
     await refresh;
     const rows = historyRows(p);
     assert.equal(rows.length, 2);
+    assert.equal(historyFiles(rows[1]).share.href, '/api/library/source-a/sessions/copied/share');
     assert.equal(historyFiles(rows[1]).csv.href, '/api/library/source-a/sessions/copied/export');
     assert.equal(historyFiles(rows[0]).csv.href, '/api/library/source-b/sessions/copied/export');
     assert.equal(historyFiles(rows[0]).json.disabled, true);
@@ -687,6 +704,34 @@ test('historical EVO segments use neutral group title and translated inference h
     assert.equal(groups().length, 1);
     assert.equal(groups()[0].children[0].textContent, 'Группа записей · 2 фрагмента');
     assert.match(groups()[0].title, /Идентификатор игровой сессии не записан/);
+});
+
+test('EVO warnings follow the selected run and its language, including older files without metrics', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    const quality = {queueDrops: 3, zeroPhysics: {sustainedRuns: 1, longestStartNanos: 1250000000, longestDurationNanos: 750000000}};
+    await p.history([{...descriptor('a'), source: 'writer', quality}, {...descriptor('b'), source: 'writer'}]);
+    await p.respond(p.take('/api/sessions/a/analysis?source=writer'), analysisData);
+    const warning = p.el('analysisQuality');
+    assert.equal(warning.hidden, false);
+    assert.match(warning.textContent, /1[.]25 s.*0[.]75 s.*lost: 3/);
+    p.selectLanguage('ru');
+    assert.match(warning.textContent, /нули.*1,25.*0,75.*кадров: 3/);
+    choose(p, 'writer/b');
+    await p.respond(p.take('/api/sessions/b/analysis?source=writer'), analysisData);
+    assert.equal(warning.hidden, true);
+    assert.equal(warning.textContent, '');
+});
+
+test('recording warning distinguishes queue loss from short zero sequences', async () => {
+    const p = page();
+    const data = status();
+    data.recording.diagnostics.zeroPhysics = {frames: 2, sustainedRuns: 0};
+    data.recording.diagnostics.queueDrops = 7;
+    await p.ready({recording: data});
+    assert.equal(p.el('captureQuality').textContent, 'CSV queue overflow. Samples lost: 7.');
+    await p.fresh(status());
+    assert.equal(p.el('captureQuality').hidden, true);
 });
 
 test('history groups local days and keeps focus, language and the visited cursor for source-qualified rows', async () => {
@@ -1018,6 +1063,30 @@ const straightPass = {
     samples: [[0, 10, 0, 0, 0, 0], [50, 10, 0, 0, 0, 0]],
     trajectory: Array.from({length: 51}, (_, t) => [t, 10 * t, 0, 0, 0, 0, 1, 0, 0, 0, 10, 0, 10 * t])
 };
+test('gear follows discrete shifts, backward seeks and gaps', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('latest')]);
+    await p.respond(p.take('/api/sessions/latest/analysis'), {...analysisData,
+        gearChanges: [[0, 0], [.5, 1], [1, 2], [1.5, 4], [3, -1], [4, 99]]});
+    for (const [seconds, expected] of [[0, 'R'], [.5, 'N'], [1, '1'], [1.49, '1'], [1.5, '3'],
+        [2.5, '—'], [3, '—'], [4, '—'], [.75, 'N']]) {
+        timeAt(p, seconds);
+        assert.equal(p.el('analysisGear').textContent, expected);
+    }
+});
+
+test('live gear distinguishes reverse from cleared physics', async () => {
+    const p = page();
+    const live = status();
+    live.recording.latest = {gearRaw: 0, rpm: 900};
+    await p.ready({recording: live});
+    assert.equal(p.el('gear').textContent, 'R');
+    live.recording.latest = {gearRaw: 0, rpm: 0};
+    await p.fresh(live);
+    assert.equal(p.el('gear').textContent, '—');
+});
+
 function timeAt(p, time) {
     p.el('analysisTime').value = String(time);
     p.el('analysisTime').oninput();
@@ -1446,6 +1515,242 @@ test('refreshing an opened recording that loses its sidecar preserves CSV export
     assert.equal(activeKey(p), undefined);
     assert.equal(p.el('analysisContent').hidden, true);
     assert.equal(row.onclick, undefined);
+    assert.equal(historyFiles(row).share, null);
     assert.equal(historyFiles(row).csv.href, '/api/sessions/interrupted/export');
     assert.equal(historyFiles(row).json.disabled, true);
+});
+
+test('phone ZIP import uses the protected local API and selects the imported session even if older', async () => {
+    const p = page({languages: ['ru']});
+    await p.ready({recording: status('IDLE')});
+    await p.history([]);
+    const file = new Blob(['zip']);
+    const uploading = p.el('mobileFile').onchange({target: {files: [file]}});
+    const post = p.take('/api/library/mobile', 'POST');
+    assert.equal(post.headers['X-Race-Logger'], '1');
+    assert.equal(post.headers['Content-Type'], 'application/zip');
+    assert.equal(post.body, file);
+    await p.respond(post, {id: 'phone', duplicate: false});
+    const info = {platform: 'IOS', testFixture: true, interrupted: true, durationSeconds: 35, sampleCount: 3};
+    const row = {...descriptor('phone'), source: 'mobile', fileName: 'phone.zip', mobile: info, tyres: {name: 'Track 01'}};
+    await p.history([descriptor('game'), row]);
+    await uploading;
+    const series = {sourceId: 'adapter', id: 'b', label: 'Давление', semanticId: 'brake.pressure',
+        unit: 'bar', nominalRateHz: 5, valueKind: 'NUMBER', samples: [
+            {timeUs: 19900000, quality: 'VALID', value: 0},
+            {timeUs: 30000000, quality: 'VALID', value: 18},
+            {timeUs: 30200000, quality: 'STALE', value: 18}
+        ]};
+    await p.respond(p.take('/api/library/mobile/sessions/phone/analysis'), {
+        info, manifest: {sources: [{id: 'adapter'}]}, channels: [series],
+        events: [{sourceId: 'adapter', state: 'DISCONNECTED', timeUs: 20000000},
+            {sourceId: 'adapter', state: 'RECEIVING', timeUs: 30000000}]
+    });
+    assert.equal(activeKey(p), 'mobile/phone');
+    assert.match(p.el('analysisCurrent').textContent, /Шины · Track 01/);
+    assert.equal(p.el('simulatorPlots').hidden, true);
+    assert.equal(p.el('mobileRouteCard').hidden, true);
+    assert.equal(p.el('mobileOrigin').textContent, 'iOS · Тестовые данные · Прервано');
+    assert.equal(historyFiles(historyRow(p, 'mobile/phone')).csv.textContent, 'ZIP');
+    assert.equal(historyFiles(historyRow(p, 'mobile/phone')).csv.href, '/api/library/mobile/sessions/phone/export');
+    for (const [t, reading] of [[19.9, '0,00 бар'], [20, '—'], [25, '—'], [30, '18,00 бар'], [30.2, '—']]) {
+        p.el('analysisTime').value = String(t);
+        p.el('analysisTime').oninput();
+        assert.equal(p.el('mobileReading').textContent, reading);
+    }
+    p.selectLanguage('en');
+    assert.equal(p.el('mobileOrigin').textContent, 'iOS · Test data · Interrupted');
+    p.el('historyMine').onclick();
+    await p.respond(p.take('/api/sessions/game/analysis'), analysisData);
+    assert.equal(p.el('simulatorPlots').hidden, false);
+    assert.equal(p.el('mobilePlots').hidden, true);
+    assert.equal(p.el('mobileChannels').children.length, 0);
+});
+
+test('delete preview can be cancelled and never submits a changed or active selection', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    const rows = [{...descriptor('run'), source: 'writer', analysisAvailable: false}];
+    await p.history(rows);
+    const start = () => historyFiles(historyRows(p)[0]).remove.onclick();
+    const url = '/api/library/writer/sessions/run';
+    const preview = {version: 'v1', directory: 'C:/Recordings', files: ['run.csv', 'run-diagnostics.json']};
+    const opening = start();
+    await p.respond(p.take(url + '/deletion'), preview);
+    await opening;
+    assert.equal(p.el('deleteDialog').open, true);
+    assert.equal(p.el('deleteDirectory').textContent, preview.directory);
+    assert.deepEqual([...p.el('deleteFiles').children].map(item => item.textContent), preview.files);
+    p.click('cancelDelete');
+    assert.equal(p.el('deleteDialog').open, false);
+    await p.el('confirmDelete').onclick();
+    assert.equal(p.requests.some(r => r.method === 'DELETE'), false);
+    const second = start();
+    await p.respond(p.take(url + '/deletion'), preview);
+    await second;
+    const pending = p.click('confirmDelete');
+    await p.respond(p.take(url + '?version=v1', 'DELETE'), {}, 409);
+    await p.history(rows);
+    await pending;
+    assert.match(p.el('deleteNotice').textContent, /No files were deleted/);
+    assert.equal(historyRows(p).length, 1);
+    const third = start();
+    await p.respond(p.take(url + '/deletion'), preview);
+    await third;
+    await p.fresh(status('RECORDING'));
+    assert.equal(p.el('deleteDialog').open, false);
+    assert.equal(p.el('confirmDelete').disabled, true);
+});
+
+test('confirmed deletion clears only the selected copy and its plot even with the same UUID', async () => {
+    const storage = new Map([['race-logger.history.category.archive/same', 'mine']]);
+    const p = page({storage});
+    const copy = {...descriptor('same'), source: 'archive', imported: true};
+    const mine = {...descriptor('same'), source: 'writer'};
+    await p.ready({recording: status('IDLE')});
+    await p.history([copy, mine]);
+    await p.respond(p.take('/api/sessions/same/analysis?source=archive'), analysisData);
+    assert.equal(activeKey(p), 'archive/same');
+    const opening = historyFiles(historyRow(p, 'archive/same')).remove.onclick();
+    const url = '/api/library/archive/sessions/same';
+    await p.respond(p.take(url + '/deletion'), {directory: '/shared/same', files: ['copy.csv'], version: 'v2'});
+    await opening;
+    const pending = p.click('confirmDelete');
+    await p.el('confirmDelete').onclick();
+    const deletion = p.take(url + '?version=v2', 'DELETE');
+    assert.equal(deletion.headers['X-Race-Logger'], '1');
+    assert.equal(p.requests.filter(r => r.method === 'DELETE').length, 1);
+    await p.respond(deletion, {}, 204);
+    assert.equal(p.el('analysisContent').hidden, true);
+    assert.equal(storage.has('race-logger.history.category.archive/same'), false);
+    await p.history([mine]);
+    await pending;
+    await p.respond(p.take('/api/sessions/same/analysis?source=writer'), analysisData);
+    assert.equal(activeKey(p), 'writer/same');
+    assert.equal(p.el('mineCount').textContent, '1');
+    assert.equal(p.el('importedCount').textContent, '0');
+    assert.equal(p.el('refreshLibrary').disabled, false);
+});
+
+test('history separates copies by source and remembers moving just the imported copy', async () => {
+    const storage = new Map();
+    const p = page({storage});
+    const rows = [{...descriptor('same'), source: 'archive', imported: true},
+        {...descriptor('same'), source: 'writer', imported: false}];
+    await p.ready({recording: status('IDLE')});
+    await p.history(rows);
+    await p.respond(p.take('/api/sessions/same/analysis?source=writer'), analysisData);
+    assert.equal(activeKey(p), 'writer/same');
+    assert.equal(historyRows(p).length, 1);
+    assert.equal(p.el('mineCount').textContent, '1');
+    assert.equal(p.el('importedCount').textContent, '1');
+    p.el('historyImported').onclick();
+    await p.respond(p.take('/api/sessions/same/analysis?source=archive'), analysisData);
+    assert.equal(activeKey(p), 'archive/same');
+    assert.equal(historyRows(p).length, 1);
+    const files = historyRow(p, 'archive/same').children[5].children;
+    files.at(-1).children.at(-1).onclick();
+    assert.equal(p.el('historyMine')['aria-pressed'], 'true');
+    assert.equal(historyRows(p).length, 2);
+    assert.equal(activeKey(p), 'archive/same');
+    const next = page({storage});
+    await next.ready({recording: status('IDLE')});
+    await next.history(rows);
+    await next.respond(next.take('/api/sessions/same/analysis?source=archive'), analysisData);
+    assert.equal(historyRows(next).length, 2);
+    next.el('historyImported').onclick();
+    assert.equal(historyRows(next).length, 0);
+    assert.equal(next.el('analysisContent').hidden, true);
+    assert.equal(next.el('historyEmpty').textContent, 'No imported recordings yet');
+    next.el('historyMine').onclick();
+    const row = historyRow(next, 'archive/same');
+    const target = next.el('historyImported');
+    target.classList = {remove() {}};
+    row.ondragstart({target: row, dataTransfer: {setData() {}}});
+    target.ondrop({preventDefault() {}});
+    assert.equal(next.el('mineCount').textContent, '1');
+    assert.equal(next.el('importedCount').textContent, '1');
+    assert.equal(historyRows(next)[0]['data-key'], 'archive/same');
+});
+
+test('removing a downloaded ZIP requires an explicit check for a verified match each time', async () => {
+    for (const include of [false, true]) {
+        const storage = new Map();
+        const p = page({storage});
+        await p.ready({recording: status('IDLE')});
+        await p.history([]);
+        const name = 'Заезд + 1.zip';
+        const upload = p.el('sharedFile').onchange({target: {files: [{name}]}});
+        await p.respond(p.take('/api/library/shared', 'POST'), {source: 'received', id: 'run'});
+        await p.history([{...descriptor('run'), source: 'received', imported: true}]);
+        await upload;
+        await p.respond(p.take('/api/sessions/run/analysis?source=received'), analysisData);
+        const base = '/api/library/received/sessions/run';
+        const hint = 'downloadName=' + encodeURIComponent(name);
+        const key = 'race-logger.imported-name.' + base;
+        assert.equal(storage.get(key), name);
+        const preview = {version: 'v1', directory: '/shared/run', files: ['run.csv'],
+            download: {path: 'C:/Users/Test/Downloads/' + name, version: 'v2'}};
+        const open = async data => {
+            const opening = historyFiles(historyRows(p)[0]).remove.onclick();
+            await p.respond(p.take(base + '/deletion?' + hint), data);
+            await opening;
+        };
+        await open({...preview, download: null});
+        assert.equal(p.el('downloadChoice').hidden, true);
+        assert.equal(p.el('downloadKept').hidden, false);
+        p.click('cancelDelete');
+        await open(preview);
+        assert.equal(p.el('downloadChoice').hidden, false);
+        assert.equal(p.el('downloadPath').textContent, preview.download.path);
+        p.el('deleteDownload').checked = true;
+        p.click('cancelDelete');
+        await open(preview);
+        assert.equal(p.el('deleteDownload').checked, false);
+        p.el('deleteDownload').checked = include;
+        const pending = p.click('confirmDelete');
+        const url = base + '?version=v1' + (include ? '&' + hint + '&downloadVersion=v2' : '');
+        await p.respond(p.take(url, 'DELETE'), {}, 204);
+        await p.history([]);
+        await pending;
+        assert.equal(storage.has(key), false);
+        assert.match(p.el('deleteNotice').textContent, include ? /ZIP deleted/ : /ZIP was kept/);
+    }
+});
+
+test('shared ZIP opens the imported source directly and reports invalid files', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([]);
+    const upload = () => p.el('sharedFile').onchange({target: {files: [new Blob(['x'])]}});
+    let pending = upload();
+    await p.respond(p.take('/api/library/shared', 'POST'), {}, 422);
+    await pending;
+    assert.match(p.el('mobileNotice').textContent, /original simulator ZIP/);
+    pending = upload();
+    await p.respond(p.take('/api/library/shared', 'POST'), {source: 'received', id: 'run'});
+    await p.history([descriptor('other'), {...descriptor('run'), source: 'received', imported: true, directory: '/recordings/shared/run'}]);
+    await pending;
+    await p.respond(p.take('/api/sessions/run/analysis?source=received'), analysisData);
+    assert.equal(activeKey(p), 'received/run');
+    assert.equal(p.el('historyImported')['aria-pressed'], 'true');
+    assert.equal(historyRows(p).length, 1);
+    assert.equal(historyRow(p, 'received/run').children[1].children[1].textContent, 'Received recording');
+});
+
+test('phone import blocks active capture and handles conflict or invalid archive without replacing history', async () => {
+    const p = page();
+    await p.ready();
+    const upload = () => p.el('mobileFile').onchange({target: {files: [new Blob(['x'])]}});
+    await upload();
+    assert.equal(p.requests.some(r => r.url === '/api/library/mobile'), false);
+    await p.fresh(status('IDLE'));
+    await p.history([]);
+    for (const [code, message] of [[409, /Nothing was replaced/], [422, /Invalid mobile archive/]]) {
+        const pending = upload();
+        await p.respond(p.take('/api/library/mobile', 'POST'), {}, code);
+        await pending;
+        assert.match(p.el('mobileNotice').textContent, message);
+        assert.equal(p.el('importMobile').disabled, false);
+    }
 });

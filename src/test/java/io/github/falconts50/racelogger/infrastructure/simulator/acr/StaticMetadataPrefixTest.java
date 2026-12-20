@@ -17,6 +17,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class StaticMetadataPrefixTest {
     @Test
+    void readsOnlyLiveTerminatedGraphicsTyreName() {
+        byte[] bytes = new byte[242];
+        var page = MemorySegment.ofArray(bytes);
+        putWide(bytes, 176, "Шины 01");
+        assertThat(StaticMetadataPrefix.tyreName(page)).isEmpty();
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(4, 2);
+        assertThat(StaticMetadataPrefix.tyreName(page)).isEqualTo("Шины 01");
+        assertThat(StaticMetadataPrefix.tyreName(page.asSlice(0, 241))).isEmpty();
+        Arrays.fill(bytes, 176, 242, (byte) 65);
+        assertThat(StaticMetadataPrefix.tyreName(page)).isEmpty();
+    }
+
+    @Test
     void readsTheDocumentedWindowsPrefixIncludingUnicodeNames() {
         byte[] data = prefix("Col de la Déroute", "Škoda 130 RS 🏁");
 

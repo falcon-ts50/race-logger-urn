@@ -1,5 +1,11 @@
+// Assetto Corsa shared memory gear field (labs.assettocorsa.jp/documents/reference/shared_memory).
+function gearLabel(raw) {
+    if (!Number.isInteger(raw) || raw < 0 || raw > 11) return '—';
+    return raw === 0 ? 'R' : raw === 1 ? 'N' : String(raw - 1);
+}
+
 // Post-session review. The local map follows the shared time cursor; the overview and charts are cached.
-function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
+function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, askDelete) {
     'use strict';
     const el = id => document.getElementById(id);
     const panel = el('analysisPanel'), slider = el('analysisTime');
@@ -8,11 +14,12 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     let observed = null, indexRequest = null, recordingRequest = null;
     let retryAfterConflict = 0, conflictRetried = false;
     let data = null, time = 0, resizeObserver = null, palette = null;
-    let entries = new Map();
+    let entries = new Map(), catalogueRows = [], importedTab = false;
+    const lastOpened = new Map();
     let activeKey = null, loadingKey = null;
     const savedTimes = new Map();
     let selectionRevision = 0;
-    const history = createRecordingHistory(key => { selectionRevision++; openRecording(key); }, clock, recordingUrl, downloadDiagnostics);
+    const history = createRecordingHistory(key => { selectionRevision++; openRecording(key); }, clock, recordingUrl, downloadDiagnostics, moveRecording, askDelete);
 
     function clock(seconds, precise = false) {
         const hundredths = Math.round(seconds * 100);
@@ -24,6 +31,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     }
 
     const map = createLoadMap();
+    const mobile = createMobileReview(surface, seek, clock);
     const widths = [50, 100, 200];
     let mapWidth = 100;
     let detailUrl = null, detailWindow = null, detailPending = null, failedDetailBlock = null;
@@ -109,6 +117,11 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         if (after && after[0] === seconds) return {before: after, after, weight: 0};
         if (!before || !after || before[segmentColumn] !== after[segmentColumn]) return null;
         return {before, after, weight: (seconds - before[0]) / (after[0] - before[0])};
+    }
+
+    function gearAt(rows, seconds) {
+        const i = atOrAfter(rows, seconds);
+        return gearLabel((rows[i]?.[0] === seconds ? rows[i] : rows[i - 1])?.[1]);
     }
 
     function valueAt(pair, column, wheel) {
@@ -405,6 +418,11 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         el('analysisClock').textContent = clock(time, true);
         slider.setAttribute('aria-valuetext', clock(time, true));
 
+        if (data.info) {
+            mobile.render(time, palette);
+            return;
+        }
+
         // Physics can have wheel observations even when the graphics page has no usable positions.
         if (loadDetails) requestDetail();
         const route = updateMap();
@@ -412,6 +430,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         const primary = bracket(data.samples, time, 4);
         const instruments = bracket(data.instruments || [], time, 1);
         el('analysisSpeed').textContent = uiNumber(valueAt(primary, 1), 1);
+        el('analysisGear').textContent = primary ? gearAt(data.gearChanges || [], time) : '—';
         updateTyres(instruments, valueAt(primary, 5));
         const longitudinal = route?.longitudinal ?? valueAt(instruments, 2);
         const lateral = route?.lateral ?? valueAt(instruments, 3);
@@ -437,12 +456,12 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
             map.setPalette(palette);
         }
         el('analysisDuration').textContent = clock(data.durationSeconds, true);
-        drawSpeed();
+        if (!data.info) drawSpeed();
         seek(time, loadDetails);
     }
 
     window.addEventListener('race-logger-languagechange', () => {
-        if (data) { refreshEvoLabels(); seek(time, false); }
+        if (data) { if (!data.info) refreshEvoLabels(); seek(time, false); }
     });
 
     window.addEventListener('race-theme-change', () => {
@@ -451,11 +470,15 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     });
 
     function clearPlots() {
+        el('analysisGear').textContent = '—';
         if (data && activeKey !== null) savedTimes.set(activeKey, time);
         activeKey = null;
         resizeObserver?.disconnect();
         resizeObserver = null;
         data = null;
+        mobile.clear();
+        el('mobilePlots').hidden = true;
+        el('simulatorPlots').hidden = false;
         pedals.reset();
         cancelDetail();
         detailUrl = null;
@@ -493,8 +516,8 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
 
     function errorNotice(error, retry) {
         // Capture can begin and finish between two status polls. Refresh the index once on a later idle poll.
-        if (error.status === 409 && !conflictRetried) retryAfterConflict = Date.now() + 1000;
-        uiSetText(el('analysisNotice'), error.status === 409
+        if ([409, 423].includes(error.status) && !conflictRetried) retryAfterConflict = Date.now() + 1000;
+        uiSetText(el('analysisNotice'), [409, 423].includes(error.status)
             ? 'Analysis is unavailable while a recording is active.'
             : 'Could not open the saved recording data ({reason}).', () => ({reason: uiText(error.message)}));
         el('analysisRetry').hidden = false;
@@ -511,6 +534,10 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         if (id === activeKey && data) {
             history.select(activeKey, null);
             el('analysisRetry').hidden = true;
+            if (data.info) {
+                uiSetText(el('analysisNotice'), '');
+                return;
+            }
             uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
             requestDetail();
             return;
@@ -525,12 +552,31 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         uiSetText(el('analysisNotice'), data ? '' : 'Loading recording…');
         try {
             const analysisUrl = '/api/sessions/' + encodeURIComponent(selected.id) + '/analysis';
-            const result = await request(analysisUrl
-                + (selected.source ? '?source=' + encodeURIComponent(selected.source) : ''), 'GET', controller.signal);
+            const url = selected.mobile ? recordingUrl(selected.id, selected.source) + '/analysis'
+                : analysisUrl + (selected.source ? '?source=' + encodeURIComponent(selected.source) : '');
+            const result = await request(url, 'GET', controller.signal);
             if (controller.signal.aborted) return;
             clearPlots();
             data = result;
             activeKey = id;
+            if (selected.mobile) {
+                data.durationSeconds = data.info.durationSeconds;
+                startTime = 0;
+                time = savedTimes.get(id) ?? 0;
+                slider.min = '0';
+                slider.max = String(data.durationSeconds);
+                slider.disabled = data.durationSeconds <= 0;
+                uiSetText(el('analysisNotice'), '');
+                el('simulatorPlots').hidden = true;
+                el('mobilePlots').hidden = false;
+                el('analysisContent').hidden = false;
+                mobile.open(data);
+                render(false);
+                resizeObserver = new ResizeObserver(() => render(false));
+                resizeObserver.observe(el('mobileChart'));
+                resizeObserver.observe(el('mobileRoute'));
+                return;
+            }
             prepareLapSelector();
             if (availableLaps().length) {
                 map.setRows([]);
@@ -596,7 +642,83 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         return entry && entry.analysisAvailable !== false;
     }
 
-    async function refreshHistory(preferred) {
+    const categoryKey = key => 'race-logger.history.category.' + key;
+
+    function isImported(row) {
+        try {
+            const saved = window.localStorage.getItem(categoryKey(history.keyOf(row)));
+            if (saved === 'mine' || saved === 'imported') return saved === 'imported';
+        } catch { /* Storage can be disabled. */ }
+        return Boolean(row.imported || row.mobile);
+    }
+
+    function showCategory(preferred) {
+        const mine = [], imported = [];
+        for (const row of catalogueRows) (isImported(row) ? imported : mine).push(row);
+        el('mineCount').textContent = String(mine.length);
+        el('importedCount').textContent = String(imported.length);
+        el('historyMine').setAttribute('aria-pressed', String(!importedTab));
+        el('historyImported').setAttribute('aria-pressed', String(importedTab));
+        uiSetText(el('historyEmpty'), importedTab ? 'No imported recordings yet' : 'No saved recordings');
+        const rows = importedTab ? imported : mine;
+        const capturing = observed === 'capture';
+        entries = new Map(rows.map(row => [history.keyOf(row), row]));
+        if (activeKey !== null && !canAnalyse(activeKey)) clearPlots();
+        if (loadingKey !== null && !canAnalyse(loadingKey)) {
+            recordingRequest?.abort();
+            recordingRequest = null;
+            loadingKey = null;
+        }
+        history.select(activeKey, loadingKey);
+        history.render(entries, !capturing, importedTab);
+        if (capturing) return;
+        const first = rows.find(row => row.analysisAvailable !== false);
+        if (!first) {
+            uiSetText(el('analysisNotice'), importedTab && !rows.length
+                ? 'No imported recordings yet' : 'Analysis will appear here after a recording finishes.');
+            return;
+        }
+        if (data && !data.info) history.verified(activeKey, data);
+        openRecording(canAnalyse(preferred) ? preferred : history.keyOf(first));
+    }
+
+    function switchCategory(imported, preferred) {
+        if (observed === null || (importedTab === imported && !preferred)) return;
+        selectionRevision++;
+        if (activeKey) lastOpened.set(importedTab, activeKey);
+        importedTab = imported;
+        el('analysisRetry').hidden = true;
+        showCategory(preferred || lastOpened.get(imported));
+    }
+
+    function moveRecording(key, imported) {
+        if (!entries.has(key) || importedTab === imported) return;
+        try {
+            window.localStorage.setItem(categoryKey(key), imported ? 'imported' : 'mine');
+        } catch {
+            uiSetText(el('libraryNotice'), 'Could not save this choice in the browser.');
+            return;
+        }
+        switchCategory(imported, key);
+    }
+
+    for (const imported of [false, true]) {
+        const tab = el(imported ? 'historyImported' : 'historyMine');
+        tab.onclick = () => switchCategory(imported);
+        tab.ondragover = event => {
+            if (imported === importedTab || !history.dragged()) return;
+            event.preventDefault();
+            tab.classList.add('drop-target');
+        };
+        tab.ondragleave = () => tab.classList.remove('drop-target');
+        tab.ondrop = event => {
+            event.preventDefault();
+            tab.classList.remove('drop-target');
+            moveRecording(history.dragged(), imported);
+        };
+    }
+
+    async function refreshHistory(preferred, folderSource) {
         if (observed === null) return;
         indexRequest?.abort();
         if (preferred === '') {
@@ -616,28 +738,17 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
             const catalogue = await request(capturing ? '/api/library/sessions' : '/api/analysis/history', 'GET', controller.signal);
             if (controller.signal.aborted) return;
             el('libraryWarnings').textContent = catalogue.warnings.map(serverMessage).join('\n');
-            const rows = capturing ? catalogue.recordings.map(({source, directory, recording, startedAt, analysisAvailable, diagnosticsAvailable}) => ({
-                ...recording, source, directory, startedAt: startedAt ?? recording.createdAt, track: recording.metadata?.track,
-                car: recording.metadata?.car, analysisAvailable, diagnosticsAvailable
+            const rows = capturing ? catalogue.recordings.map(({source, directory, recording, startedAt, analysisAvailable, diagnosticsAvailable, imported}) => ({
+                ...recording, source, directory, imported, startedAt: startedAt ?? recording.createdAt, track: recording.metadata?.track,
+                car: recording.metadata?.car, tyres: recording.metadata?.tyres, analysisAvailable, diagnosticsAvailable
             })) : catalogue.recordings;
-            const previous = revision === selectionRevision && typeof preferred === 'string' ? preferred : (loadingKey ?? activeKey);
-            entries = new Map(rows.map(row => [history.keyOf(row), row]));
-            if (activeKey !== null && !canAnalyse(activeKey)) clearPlots();
-            if (loadingKey !== null && !canAnalyse(loadingKey)) {
-                recordingRequest?.abort();
-                recordingRequest = null;
-                loadingKey = null;
-            }
-            history.select(activeKey, loadingKey);
-            history.render(entries, !capturing);
-            if (capturing) return;
-            const first = rows.find(row => row.analysisAvailable !== false);
-            if (!first) {
-                uiSetText(el('analysisNotice'), 'Analysis will appear here after a recording finishes.');
-                return;
-            }
-            if (data) history.verified(activeKey, data);
-            openRecording(canAnalyse(previous) ? previous : history.keyOf(first));
+            catalogueRows = rows;
+            const requested = revision === selectionRevision && (preferred || folderSource)
+                ? rows.find(row => folderSource ? row.source === folderSource : history.keyOf(row) === preferred) : null;
+            if (requested) importedTab = isImported(requested);
+            else if (preferred === '' && revision === selectionRevision) importedTab = false;
+            showCategory(requested ? history.keyOf(requested) : preferred === '' && revision === selectionRevision
+                ? null : loadingKey ?? activeKey);
         } catch (error) {
             if (!controller.signal.aborted) {
                 if (capturing) uiSetText(el('libraryNotice'), 'Could not refresh the recording library.');
@@ -716,5 +827,19 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     overview.onpointermove = event => {
         if (overview.hasPointerCapture(event.pointerId)) pickMap(event, true);
     };
-    return {recordingChanged, hide, render, refreshHistory};
+    function removed(row) {
+        const key = history.keyOf(row);
+        try { window.localStorage.removeItem(categoryKey(key)); } catch { /* Optional browser storage. */ }
+        if (observed === null) return;
+        selectionRevision++;
+        indexRequest?.abort();
+        catalogueRows = catalogueRows.filter(item => history.keyOf(item) !== key);
+        for (const [tab, saved] of lastOpened) if (saved === key) lastOpened.delete(tab);
+        el('analysisRetry').hidden = true;
+        showCategory(loadingKey ?? activeKey);
+        savedTimes.delete(key);
+        return refreshHistory();
+    }
+
+    return {recordingChanged, hide, render, refreshHistory, removed};
 }

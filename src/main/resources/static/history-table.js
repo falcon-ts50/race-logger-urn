@@ -1,13 +1,39 @@
 // The table holds only the session index. Opening a row is the sole action that requests a recording.
-function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) {
+function showCaptureQuality(element, quality) {
+    const warnings = [];
+    const zero = quality?.zeroPhysics;
+    if (zero?.sustainedRuns > 0) {
+        warnings.push(uiText('EVO reported zero values for all primary channels. Longest interval starts at {start} s and lasts {duration} s. Check this part of the recording.', {
+            start: uiNumber(zero.longestStartNanos / 1e9, 2),
+            duration: uiNumber(zero.longestDurationNanos / 1e9, 2)
+        }));
+    }
+    if (quality?.queueDrops > 0) {
+        warnings.push(uiText('CSV queue overflow. Samples lost: {count}.', {count: quality.queueDrops}));
+    }
+    element.textContent = warnings.join(' ');
+    element.hidden = warnings.length === 0;
+}
+
+function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics, moveRecording, askDelete) {
     'use strict';
+    function tyreText(tyres) {
+        if (!tyres) return '';
+        const ru = uiLocale().startsWith('ru');
+        const {name, front, rear} = tyres;
+        const value = name || (front && front === rear ? front : [
+            front && (ru ? 'передние ' : 'front ') + front,
+            rear && (ru ? 'задние ' : 'rear ') + rear
+        ].filter(Boolean).join(' / '));
+        return value ? (ru ? 'Шины · ' : 'Tyres · ') + value : '';
+    }
     const table = document.getElementById('analysisHistoryTable');
     const title = document.getElementById('analysisTitle');
     const caption = document.getElementById('analysisCurrent');
     const count = document.getElementById('analysisHistoryCount');
     const keyOf = row => row.source ? row.source + '/' + row.id : row.id;
     let entries = new Map(), views = new Map(), bodies = [];
-    let active = null, pending = null, reviewable = false;
+    let active = null, pending = null, reviewable = false, imported = false, draggedKey = null;
 
     function append(parent, tag, cls, text) {
         const node = document.createElement(tag);
@@ -18,6 +44,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
     }
 
     function dataLabel(row) {
+        if (row.mobile) return mobileOrigin(row.mobile);
         if (row.analysisAvailable === false) return 'Analysis unavailable';
         if (row.nativeWheelSpeeds && row.hasTrajectory === true)
             return 'EVO · trajectory, G, pedals & wheel RPM';
@@ -57,13 +84,16 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
         title.textContent = [stage, car].filter(Boolean).join(' · ') || uiText('Session analysis');
         caption.textContent = view?.metadata ?? '';
         caption.hidden = !caption.textContent;
+        showCaptureQuality(document.getElementById('analysisQuality'), view?.entry.quality);
     }
 
-    function render(list, canReview = reviewable) {
+    function render(list, canReview = reviewable, importedTab = imported) {
+        imported = importedTab;
+        draggedKey = null;
         // Restore focus to the same action after a metadata refresh or language change.
         let focused;
         for (const [key, view] of views) {
-            const action = ['button', 'csv', 'diagnostics'].find(name => view[name] === document.activeElement);
+            const action = ['button', 'share', 'remove', 'csv', 'diagnostics'].find(name => view[name] === document.activeElement);
             if (action) focused = {key, action};
         }
         reviewable = canReview;
@@ -114,6 +144,18 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
                 lastGroup = entry.sessionGroupId;
             } else if (!entry.sessionGroupId) lastGroup = null;
             const row = append(body, 'tr', 'history-row');
+            row.draggable = true;
+            row.ondragstart = event => {
+                if (event.target !== row) return;
+                draggedKey = key;
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', entry.fileName);
+            };
+            row.ondragend = () => {
+                draggedKey = null;
+                for (const id of ['historyImported', 'historyMine'])
+                    document.getElementById(id).classList.remove('drop-target');
+            };
             const canOpen = reviewable && entry.analysisAvailable !== false;
             row.setAttribute('data-key', key);
             row.setAttribute('data-reviewable', String(canOpen));
@@ -131,7 +173,10 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
             // Identical copies may have the same title and start time. Show just enough of the directory to tell them apart.
             const peers = groups.get(item.signature);
             let suffix = '';
-            if (peers.length > 1) {
+            if (imported && entry.imported && !entry.mobile) {
+                suffix = uiText('Received recording');
+                append(track, 'span', 'history-secondary', suffix);
+            } else if (peers.length > 1) {
                 for (let n = 1; n <= item.path.length; n++) {
                     const candidate = item.path.slice(-n).join('/');
                     if (!peers.some(other => other !== item && other.path.slice(-n).join('/') === candidate)) {
@@ -146,27 +191,53 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
                     (uiLocale().startsWith('ru') ? 'Фрагмент ' : 'Segment ')
                     + entry.segmentIndex + '/' + entry.segmentCount);
             append(track, 'span', 'history-mobile-car', car);
-            append(row, 'td', 'history-car', car);
+            const carCell = append(row, 'td', 'history-car', car);
+            const tyres = tyreText(entry.tyres);
+            if (tyres) {
+                append(carCell, 'span', 'history-secondary', tyres);
+                append(track, 'span', 'history-mobile-car', tyres);
+                row.title += ' — ' + tyres;
+            }
             const length = append(row, 'td', 'history-duration');
             const duration = append(length, 'span');
             const mobileData = append(length, 'span', 'history-mobile-data');
             const data = append(row, 'td', 'history-data');
-            const metadata = [entry.car, time === '—' ? '' : time, suffix].filter(Boolean).join(' · ');
+            const metadata = [entry.car, tyres, time === '—' ? '' : time, suffix].filter(Boolean).join(' · ');
             const label = [stage, metadata].filter(Boolean).join(' · ');
             button.setAttribute('aria-label', canOpen ? uiText('Open recording: {name}', {name: label}) : label);
             const files = append(row, 'td', 'history-files');
             files.onclick = event => event.stopPropagation();
-            const csv = append(files, 'a', '', 'CSV');
+            let share;
+            if (entry.mobile || (entry.source && entry.analysisAvailable !== false)) {
+                share = append(files, 'a', 'history-share', uiText('Share'));
+                share.href = recordingUrl(entry.id, entry.source) + (entry.mobile ? '/export' : '/share');
+                share.title = uiText(entry.mobile ? 'Download the original phone ZIP' : 'Download one ZIP to send to another driver');
+                share.setAttribute('aria-label', uiText('Share recording · {name}', {name: label}));
+            }
+            const remove = append(files, 'button', 'history-delete', uiText('Delete'));
+            remove.type = 'button';
+            remove.disabled = !reviewable || !entry.source;
+            remove.setAttribute('aria-label', uiText('Delete recording · {name}', {name: label}));
+            remove.onclick = () => {
+                if (!remove.disabled) return askDelete(entry, [day, label].join(' · '));
+            };
+            const raw = append(files, 'details', 'history-raw');
+            append(raw, 'summary', '', uiText('Source files'));
+            const csv = append(raw, 'a', '', entry.mobile ? 'ZIP' : 'CSV');
             csv.href = recordingUrl(entry.id, entry.source) + '/export';
             csv.title = row.title;
-            csv.setAttribute('aria-label', uiText('Download CSV: {name}', {name: label}));
-            const diagnostics = append(files, 'button', 'download-link', 'JSON');
+            csv.setAttribute('aria-label', uiText(entry.mobile ? 'Download ZIP · {name}' : 'Download CSV: {name}', {name: label}));
+            const diagnostics = append(raw, 'button', 'download-link', 'JSON');
             diagnostics.type = 'button';
             diagnostics.disabled = entry.diagnosticsAvailable === false;
             diagnostics.title = uiText(diagnostics.disabled ? 'Diagnostics unavailable' : 'Diagnostics JSON');
             diagnostics.setAttribute('aria-label', uiText('Download diagnostics: {name}', {name: label}));
             diagnostics.onclick = () => downloadDiagnostics(entry.id, entry.diagnosticsFileName, entry.source);
-            const view = {entry, row, button, csv, diagnostics, mark: marker, metadata, duration, mobileData, data};
+            const move = append(raw, 'button', 'download-link', uiText(imported ? 'Move to My recordings' : 'Move to Imported'));
+            move.type = 'button';
+            move.onclick = () => moveRecording(key, !imported);
+            const view = {entry, row, button, share, remove, raw, csv, diagnostics, mark: marker,
+                metadata: entry.mobile ? [tyres, time].filter(Boolean).join(' · ') : metadata, duration, mobileData, data};
             views.set(key, view);
             facts(view);
             if (!canOpen) continue;
@@ -187,14 +258,15 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
         select(active, pending);
         const oldView = focused && views.get(focused.key);
         if (oldView) {
-            const target = oldView[focused.action];
+            const target = oldView[focused.action] || oldView.button;
+            if (target === oldView.csv || target === oldView.diagnostics) oldView.raw.open = true;
             (target.disabled ? oldView.csv : target).focus({preventScroll: true});
         }
     }
 
     function verified(key, analysis) {
         const view = views.get(key);
-        if (!view) return;
+        if (!view || view.entry.mobile) return;
         view.entry.durationSeconds ??= analysis.durationSeconds;
         view.entry.hasTrajectory = analysis.trajectory.length > 0;
         view.entry.nativeWheelSpeeds = analysis.nativeWheelSpeeds;
@@ -203,5 +275,5 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
 
     select(null, null);
     window.addEventListener('race-logger-languagechange', () => render(entries));
-    return {keyOf, render, select, verified};
+    return {keyOf, render, select, verified, dragged: () => draggedKey};
 }

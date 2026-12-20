@@ -28,6 +28,26 @@ class RallyAnalysisReaderTest {
     @TempDir Path temp;
 
     @Test
+    void keepsSingleFrameNeutralAndIgnoresMissingGearAndClearedPhysics() throws Exception {
+        var csv = Files.writeString(temp.resolve("shifts.csv"), HEADER
+                + "0,1,0,0,10,0,900,0,0\n"
+                + "3000000,2,0,0,10,1,900,0,0\n"
+                + "6000000,3,0,0,10,2,900,0,0\n"
+                + "9000000,4,0,0,10,2,900,0,0\n"
+                + "12000000,5,0,0,10,,900,0,0\n"
+                + "15000000,6,0,0,10,3,900,0,0\n"
+                + "18000000,7,0,0,0,0,0,0,0\n");
+        var changes = RallyAnalysisReader.read(csv, null, () -> false).gearChanges();
+        assertThat(changes).hasSize(6);
+        assertThat(changes.get(0)).containsExactly(0, 0);
+        assertThat(changes.get(1)).containsExactly(.003, 1);
+        assertThat(changes.get(2)).containsExactly(.006, 2);
+        assertThat(changes.get(3)).containsExactly(.012, -1);
+        assertThat(changes.get(4)).containsExactly(.015, 3);
+        assertThat(changes.get(5)).containsExactly(.018, -1);
+    }
+
+    @Test
     void historyRecognizesPositionsInABoundedPrefixWithoutReadingTheFullChannelCapture() throws Exception {
         var probe = temp.resolve("probe.csv");
         var main = primary();

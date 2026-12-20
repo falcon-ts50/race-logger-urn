@@ -73,7 +73,7 @@ public final class EvoTelemetrySourceFactory implements TelemetrySourceFactory {
                 throw fatal;
             } catch (Throwable unavailable) {
                 log.debug("Optional Assetto Corsa EVO track name is unavailable", unavailable);
-                return SessionMetadata.unknown();
+                return EvoPages.metadata(null, graphics.data());
             }
         }
 
