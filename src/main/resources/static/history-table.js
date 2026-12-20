@@ -15,7 +15,7 @@ function showCaptureQuality(element, quality) {
     element.hidden = warnings.length === 0;
 }
 
-function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) {
+function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics, moveRecording) {
     'use strict';
     function tyreText(tyres) {
         if (!tyres) return '';
@@ -33,7 +33,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
     const count = document.getElementById('analysisHistoryCount');
     const keyOf = row => row.source ? row.source + '/' + row.id : row.id;
     let entries = new Map(), views = new Map(), bodies = [];
-    let active = null, pending = null, reviewable = false;
+    let active = null, pending = null, reviewable = false, imported = false, draggedKey = null;
 
     function append(parent, tag, cls, text) {
         const node = document.createElement(tag);
@@ -87,7 +87,9 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
         showCaptureQuality(document.getElementById('analysisQuality'), view?.entry.quality);
     }
 
-    function render(list, canReview = reviewable) {
+    function render(list, canReview = reviewable, importedTab = imported) {
+        imported = importedTab;
+        draggedKey = null;
         // Restore focus to the same action after a metadata refresh or language change.
         let focused;
         for (const [key, view] of views) {
@@ -142,6 +144,18 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
                 lastGroup = entry.sessionGroupId;
             } else if (!entry.sessionGroupId) lastGroup = null;
             const row = append(body, 'tr', 'history-row');
+            row.draggable = true;
+            row.ondragstart = event => {
+                if (event.target !== row) return;
+                draggedKey = key;
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', entry.fileName);
+            };
+            row.ondragend = () => {
+                draggedKey = null;
+                for (const id of ['historyImported', 'historyMine'])
+                    document.getElementById(id).classList.remove('drop-target');
+            };
             const canOpen = reviewable && entry.analysisAvailable !== false;
             row.setAttribute('data-key', key);
             row.setAttribute('data-reviewable', String(canOpen));
@@ -159,7 +173,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
             // Identical copies may have the same title and start time. Show just enough of the directory to tell them apart.
             const peers = groups.get(item.signature);
             let suffix = '';
-            if (item.path.at(-2) === 'shared' && item.path.at(-1) === entry.id) {
+            if (imported && entry.imported && !entry.mobile) {
                 suffix = uiText('Received recording');
                 append(track, 'span', 'history-secondary', suffix);
             } else if (peers.length > 1) {
@@ -212,6 +226,9 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
             diagnostics.title = uiText(diagnostics.disabled ? 'Diagnostics unavailable' : 'Diagnostics JSON');
             diagnostics.setAttribute('aria-label', uiText('Download diagnostics: {name}', {name: label}));
             diagnostics.onclick = () => downloadDiagnostics(entry.id, entry.diagnosticsFileName, entry.source);
+            const move = append(raw, 'button', 'download-link', uiText(imported ? 'Move to My recordings' : 'Move to Imported'));
+            move.type = 'button';
+            move.onclick = () => moveRecording(key, !imported);
             const view = {entry, row, button, share, raw, csv, diagnostics, mark: marker,
                 metadata: entry.mobile ? [tyres, time].filter(Boolean).join(' · ') : metadata, duration, mobileData, data};
             views.set(key, view);
@@ -251,5 +268,5 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
 
     select(null, null);
     window.addEventListener('race-logger-languagechange', () => render(entries));
-    return {keyOf, render, select, verified};
+    return {keyOf, render, select, verified, dragged: () => draggedKey};
 }

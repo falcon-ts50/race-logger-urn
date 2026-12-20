@@ -559,10 +559,10 @@
         buttons();
         uiSetText(el('libraryNotice'), 'Opening folder…');
         try {
-            await request('/api/library/folders', 'POST', undefined, {path: el('folderPath').value});
+            const folder = await request('/api/library/folders', 'POST', undefined, {path: el('folderPath').value});
             if (!pageAvailable || exitPhase !== 'none') return;
             uiSetText(el('libraryNotice'), 'Folder added for this application session. New recordings keep their existing output directory.');
-            await analysis.refreshHistory();
+            await analysis.refreshHistory(undefined, folder.source);
         } catch (error) {
             if (pageAvailable && exitPhase === 'none') uiSetText(el('libraryNotice'),
                 'Could not open folder ({reason}). Use an existing absolute local path; wait until recording has finished.',

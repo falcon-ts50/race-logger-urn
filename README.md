@@ -40,6 +40,10 @@ Chrome may block the Windows ZIP containing `RaceLogger.exe`. Press **Ctrl+J** t
 
 <a name="phone-recordings--заезды-с-телефона"></a>
 
+### My recordings and Imported
+
+**My recordings** opens first. ZIPs from simulators and phones and recordings from manually opened folders appear in **Imported**. Drag a row onto the other tab or use the move action in **Source files**. This choice is saved in this browser. The original files stay in place.
+
 ### Share a recording
 
 In **Recording history**, click **Share** next to a completed run and send the downloaded ZIP. On the other PC, stop recording and choose **Open simulator ZIP** for EVO or Rally, or **Import phone ZIP** for a phone recording. Leave the ZIP intact. Both PCs need a build with these controls.
@@ -269,6 +273,10 @@ Real-game tests have exercised automatic start and capture near 333 Hz. Rally 0.
 #### Если Chrome блокирует скачивание
 
 Chrome может заблокировать скачивание ZIP-архива с `RaceLogger.exe`. Нажми **Ctrl+J**, чтобы увидеть предупреждение для своей загрузки. По данным Google, одна из возможных причин — редкий или незнакомый файл. Точная причина для этой сборки неизвестна. [Справка Chrome о блокировке загрузок](https://support.google.com/chrome/answer/6261569?hl=ru)
+
+### Мои и загруженные заезды
+
+История открывается на вкладке **«Мои»**. Архивы из симуляторов и с телефона, а также записи из вручную открытых папок попадают в **«Загруженные»**. Перетащи строку на соседнюю вкладку или выбери «Данные» → «Перенести в „Мои“». Браузер запомнит выбор. Сами файлы останутся на месте.
 
 ### Как поделиться заездом
 
