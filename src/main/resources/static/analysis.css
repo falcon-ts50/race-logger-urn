@@ -256,6 +256,11 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 #deleteLabel { font-weight: 600; }
 #deleteDirectory, #deleteFiles { font-size: 12px; color: var(--muted); }
 #deleteFiles { max-height: 24vh; overflow-y: auto; padding-left: 18px; line-height: 1.55; }
+#downloadChoice { display: flex; align-items: flex-start; gap: 9px; margin: 16px 0;
+    padding: 12px; background: var(--surface); border: 1px solid var(--rule); border-radius: 7px; cursor: pointer; }
+#deleteDownload { flex: none; margin: 3px 0; }
+#downloadPath { display: block; color: var(--muted); margin-top: 5px; overflow-wrap: anywhere; }
+#downloadKept { color: var(--muted); font-size: 13px; }
 .delete-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
 .delete-actions button { margin: 0; }
 #cancelDelete { color: var(--ink); background: transparent; border: 1px solid var(--control-rule); }

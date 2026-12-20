@@ -26,6 +26,9 @@ public final class RecordingLibrary {
     private static final int MAX_RUNS = 256;
     private static final int MAX_MANUAL = 32;
     private final Path configured, standard, evo, measurements;
+    private final Path downloads;
+
+    Path downloads() { return downloads; }
     private final Source current;
     private final RecordingArchive archives;
 
@@ -57,6 +60,7 @@ public final class RecordingLibrary {
                             @Value("${race-logger.recording-directory}") String configured,
                             @Value("${user.home}") String home) {
         this.configured = Path.of(configured).toAbsolutePath().normalize();
+        downloads = Path.of(home, "Downloads").toAbsolutePath().normalize();
         mobile = new MobileArchiveStore(this.configured);
         archives = new RecordingArchive(this.configured.resolve("shared"));
         standard = Path.of(home, "RaceLogger", "recordings").toAbsolutePath().normalize();

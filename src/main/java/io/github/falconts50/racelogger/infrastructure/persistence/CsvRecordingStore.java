@@ -254,6 +254,18 @@ public final class CsvRecordingStore {
         return json(new Reservation(1, descriptor));
     }
 
+    static boolean matchesLegacy(byte[] bytes, UUID id) {
+        try {
+            var reservation = MAPPER.readValue(bytes, Reservation.class);
+            if (reservation == null || reservation.schemaVersion() != 1) return false;
+            var file = reservation.recording();
+            return file != null && file.legacy() && id.equals(file.id())
+                    && (id + ".csv").equals(file.fileName()) && (id + "-diagnostics.json").equals(file.diagnosticsFileName());
+        } catch (JacksonException invalid) {
+            return false;
+        }
+    }
+
     static RecordingDescriptor restoreMetadata(Path directory, byte[] bytes) throws IOException {
         var reservation = MAPPER.readValue(bytes, Reservation.class);
         if (reservation == null || reservation.schemaVersion() != 1 || reservation.recording() == null)

@@ -231,6 +231,11 @@
         <p id="deleteWarning" data-ui>These files will be permanently deleted from this computer. This cannot be undone.</p>
         <p id="deleteDirectory"></p>
         <ul id="deleteFiles"></ul>
+        <label id="downloadChoice" hidden>
+            <input id="deleteDownload" type="checkbox" autocomplete="off">
+            <span><span data-ui>Also delete the ZIP from Downloads</span><small id="downloadPath"></small></span>
+        </label>
+        <p id="downloadKept" hidden data-ui>The original ZIP will stay on disk. No matching file was verified in Downloads.</p>
         <div class="delete-actions">
             <button type="button" id="cancelDelete" autofocus data-ui>Cancel</button>
             <button type="button" id="confirmDelete" data-ui>Delete permanently</button>
