@@ -75,6 +75,7 @@ class RecordingArchiveTest {
         assertThat(entries).hasSize(1);
         var entry = entries.getFirst();
         assertThat(entry.analysisAvailable()).isTrue();
+        assertThat(entry.imported()).isTrue();
         assertThat(entry.recording()).isEqualTo(store.descriptor(id));
         var copy = restarted.resolve(entry.source());
         assertThat(Files.mismatch(copy.recordings().path(id), store.path(id))).isEqualTo(-1L);

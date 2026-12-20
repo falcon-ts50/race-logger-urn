@@ -32,6 +32,7 @@ class RecordingLibraryTest {
         var library = library(run);
         var entries = library.history().recordings();
         assertThat(entries).hasSize(3);
+        assertThat(entries).noneMatch(RecordingLibrary.Entry::imported);
         assertThat(entries).extracting(RecordingLibrary.Entry::source).doesNotHaveDuplicates();
         assertThat(entries).allMatch(e -> !e.analysisAvailable() && !e.diagnosticsAvailable());
         for (var entry : entries) {
@@ -56,6 +57,7 @@ class RecordingLibraryTest {
         assertThat(source.directory()).isEqualTo(run.toRealPath());
         assertThat(library.open(run.toString()).id()).isEqualTo(source.id());
         assertThat(library.history().recordings()).hasSize(1);
+        assertThat(library.history().recordings().getFirst().imported()).isTrue();
         assertThat(library.resolve(null).directory()).isEqualTo(configured);
         assertThat(Files.exists(configured)).isFalse();
         assertThat(library(configured).history().recordings()).isEmpty();

@@ -65,15 +65,16 @@ public final class AnalysisController {
 
     public record HistoryEntry(@JsonUnwrapped Session session, boolean analysisAvailable, boolean diagnosticsAvailable,
                                String diagnosticsFileName, boolean legacy,
-                               String sessionGroupId, int segmentIndex, int segmentCount, MobileSession.Summary mobile) {
+                               String sessionGroupId, int segmentIndex, int segmentCount, MobileSession.Summary mobile,
+                               boolean imported) {
         public HistoryEntry(Session session, boolean analysisAvailable, boolean diagnosticsAvailable,
                             String diagnosticsFileName, boolean legacy) {
-            this(session, analysisAvailable, diagnosticsAvailable, diagnosticsFileName, legacy, null, 1, 1, null);
+            this(session, analysisAvailable, diagnosticsAvailable, diagnosticsFileName, legacy, null, 1, 1, null, false);
         }
 
         HistoryEntry grouped(String groupId, int index, int count) {
             return new HistoryEntry(session, analysisAvailable, diagnosticsAvailable,
-                    diagnosticsFileName, legacy, groupId, index, count, mobile);
+                    diagnosticsFileName, legacy, groupId, index, count, mobile, imported);
         }
     }
     public record History(List<HistoryEntry> recordings, List<String> warnings) { }
@@ -109,14 +110,14 @@ public final class AnalysisController {
                 boolean hasDiagnostics = completed != null || Files.isRegularFile(source.recordings().diagnosticsPath(id),
                         LinkOption.NOFOLLOW_LINKS);
                 entries.add(new HistoryEntry(session, completed != null, hasDiagnostics,
-                        descriptor.diagnosticsFileName(), descriptor.legacy()));
+                        descriptor.diagnosticsFileName(), descriptor.legacy(), null, 1, 1, null, source.imported()));
             }));
             groupAdjacentEvoSegments(entries);
             library.mobile().visit(cancelled, info -> {
                 var session = new Session(info.id(), info.id() + ".zip", info.startedAt(), "mobile", "mobile",
                         info.track(), info.car(), info.durationSeconds(), null, false,
                         info.tyreModel() == null ? null : new TyreLabels(info.tyreModel(), null, null));
-                entries.add(new HistoryEntry(session, true, true, info.id() + ".json", false, null, 1, 1, info));
+                entries.add(new HistoryEntry(session, true, true, info.id() + ".json", false, null, 1, 1, info, true));
             }, warnings::add);
         } catch (CancellationException interrupted) { throw busy(); }
         var byStart = Comparator.comparing(Session::startedAt).reversed().thenComparing(Session::fileName)

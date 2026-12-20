@@ -14,11 +14,12 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     let observed = null, indexRequest = null, recordingRequest = null;
     let retryAfterConflict = 0, conflictRetried = false;
     let data = null, time = 0, resizeObserver = null, palette = null;
-    let entries = new Map();
+    let entries = new Map(), catalogueRows = [], importedTab = false;
+    const lastOpened = new Map();
     let activeKey = null, loadingKey = null;
     const savedTimes = new Map();
     let selectionRevision = 0;
-    const history = createRecordingHistory(key => { selectionRevision++; openRecording(key); }, clock, recordingUrl, downloadDiagnostics);
+    const history = createRecordingHistory(key => { selectionRevision++; openRecording(key); }, clock, recordingUrl, downloadDiagnostics, moveRecording);
 
     function clock(seconds, precise = false) {
         const hundredths = Math.round(seconds * 100);
@@ -641,7 +642,83 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         return entry && entry.analysisAvailable !== false;
     }
 
-    async function refreshHistory(preferred) {
+    const categoryKey = key => 'race-logger.history.category.' + key;
+
+    function isImported(row) {
+        try {
+            const saved = window.localStorage.getItem(categoryKey(history.keyOf(row)));
+            if (saved === 'mine' || saved === 'imported') return saved === 'imported';
+        } catch { /* Storage can be disabled. */ }
+        return Boolean(row.imported || row.mobile);
+    }
+
+    function showCategory(preferred) {
+        const mine = [], imported = [];
+        for (const row of catalogueRows) (isImported(row) ? imported : mine).push(row);
+        el('mineCount').textContent = String(mine.length);
+        el('importedCount').textContent = String(imported.length);
+        el('historyMine').setAttribute('aria-pressed', String(!importedTab));
+        el('historyImported').setAttribute('aria-pressed', String(importedTab));
+        uiSetText(el('historyEmpty'), importedTab ? 'No imported recordings yet' : 'No saved recordings');
+        const rows = importedTab ? imported : mine;
+        const capturing = observed === 'capture';
+        entries = new Map(rows.map(row => [history.keyOf(row), row]));
+        if (activeKey !== null && !canAnalyse(activeKey)) clearPlots();
+        if (loadingKey !== null && !canAnalyse(loadingKey)) {
+            recordingRequest?.abort();
+            recordingRequest = null;
+            loadingKey = null;
+        }
+        history.select(activeKey, loadingKey);
+        history.render(entries, !capturing, importedTab);
+        if (capturing) return;
+        const first = rows.find(row => row.analysisAvailable !== false);
+        if (!first) {
+            uiSetText(el('analysisNotice'), importedTab && !rows.length
+                ? 'No imported recordings yet' : 'Analysis will appear here after a recording finishes.');
+            return;
+        }
+        if (data && !data.info) history.verified(activeKey, data);
+        openRecording(canAnalyse(preferred) ? preferred : history.keyOf(first));
+    }
+
+    function switchCategory(imported, preferred) {
+        if (observed === null || (importedTab === imported && !preferred)) return;
+        selectionRevision++;
+        if (activeKey) lastOpened.set(importedTab, activeKey);
+        importedTab = imported;
+        el('analysisRetry').hidden = true;
+        showCategory(preferred || lastOpened.get(imported));
+    }
+
+    function moveRecording(key, imported) {
+        if (!entries.has(key) || importedTab === imported) return;
+        try {
+            window.localStorage.setItem(categoryKey(key), imported ? 'imported' : 'mine');
+        } catch {
+            uiSetText(el('libraryNotice'), 'Could not save this choice in the browser.');
+            return;
+        }
+        switchCategory(imported, key);
+    }
+
+    for (const imported of [false, true]) {
+        const tab = el(imported ? 'historyImported' : 'historyMine');
+        tab.onclick = () => switchCategory(imported);
+        tab.ondragover = event => {
+            if (imported === importedTab || !history.dragged()) return;
+            event.preventDefault();
+            tab.classList.add('drop-target');
+        };
+        tab.ondragleave = () => tab.classList.remove('drop-target');
+        tab.ondrop = event => {
+            event.preventDefault();
+            tab.classList.remove('drop-target');
+            moveRecording(history.dragged(), imported);
+        };
+    }
+
+    async function refreshHistory(preferred, folderSource) {
         if (observed === null) return;
         indexRequest?.abort();
         if (preferred === '') {
@@ -661,28 +738,17 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
             const catalogue = await request(capturing ? '/api/library/sessions' : '/api/analysis/history', 'GET', controller.signal);
             if (controller.signal.aborted) return;
             el('libraryWarnings').textContent = catalogue.warnings.map(serverMessage).join('\n');
-            const rows = capturing ? catalogue.recordings.map(({source, directory, recording, startedAt, analysisAvailable, diagnosticsAvailable}) => ({
-                ...recording, source, directory, startedAt: startedAt ?? recording.createdAt, track: recording.metadata?.track,
+            const rows = capturing ? catalogue.recordings.map(({source, directory, recording, startedAt, analysisAvailable, diagnosticsAvailable, imported}) => ({
+                ...recording, source, directory, imported, startedAt: startedAt ?? recording.createdAt, track: recording.metadata?.track,
                 car: recording.metadata?.car, tyres: recording.metadata?.tyres, analysisAvailable, diagnosticsAvailable
             })) : catalogue.recordings;
-            const previous = revision === selectionRevision && typeof preferred === 'string' ? preferred : (loadingKey ?? activeKey);
-            entries = new Map(rows.map(row => [history.keyOf(row), row]));
-            if (activeKey !== null && !canAnalyse(activeKey)) clearPlots();
-            if (loadingKey !== null && !canAnalyse(loadingKey)) {
-                recordingRequest?.abort();
-                recordingRequest = null;
-                loadingKey = null;
-            }
-            history.select(activeKey, loadingKey);
-            history.render(entries, !capturing);
-            if (capturing) return;
-            const first = rows.find(row => row.analysisAvailable !== false);
-            if (!first) {
-                uiSetText(el('analysisNotice'), 'Analysis will appear here after a recording finishes.');
-                return;
-            }
-            if (data && !data.info) history.verified(activeKey, data);
-            openRecording(canAnalyse(previous) ? previous : history.keyOf(first));
+            catalogueRows = rows;
+            const requested = revision === selectionRevision && (preferred || folderSource)
+                ? rows.find(row => folderSource ? row.source === folderSource : history.keyOf(row) === preferred) : null;
+            if (requested) importedTab = isImported(requested);
+            else if (preferred === '' && revision === selectionRevision) importedTab = false;
+            showCategory(requested ? history.keyOf(requested) : preferred === '' && revision === selectionRevision
+                ? null : loadingKey ?? activeKey);
         } catch (error) {
             if (!controller.signal.aborted) {
                 if (capturing) uiSetText(el('libraryNotice'), 'Could not refresh the recording library.');

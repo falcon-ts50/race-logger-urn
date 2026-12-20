@@ -1558,11 +1558,52 @@ test('phone ZIP import uses the protected local API and selects the imported ses
     }
     p.selectLanguage('en');
     assert.equal(p.el('mobileOrigin').textContent, 'iOS · Test data · Interrupted');
-    choose(p, 'game');
+    p.el('historyMine').onclick();
     await p.respond(p.take('/api/sessions/game/analysis'), analysisData);
     assert.equal(p.el('simulatorPlots').hidden, false);
     assert.equal(p.el('mobilePlots').hidden, true);
     assert.equal(p.el('mobileChannels').children.length, 0);
+});
+
+test('history separates copies by source and remembers moving just the imported copy', async () => {
+    const storage = new Map();
+    const p = page({storage});
+    const rows = [{...descriptor('same'), source: 'archive', imported: true},
+        {...descriptor('same'), source: 'writer', imported: false}];
+    await p.ready({recording: status('IDLE')});
+    await p.history(rows);
+    await p.respond(p.take('/api/sessions/same/analysis?source=writer'), analysisData);
+    assert.equal(activeKey(p), 'writer/same');
+    assert.equal(historyRows(p).length, 1);
+    assert.equal(p.el('mineCount').textContent, '1');
+    assert.equal(p.el('importedCount').textContent, '1');
+    p.el('historyImported').onclick();
+    await p.respond(p.take('/api/sessions/same/analysis?source=archive'), analysisData);
+    assert.equal(activeKey(p), 'archive/same');
+    assert.equal(historyRows(p).length, 1);
+    const files = historyRow(p, 'archive/same').children[5].children;
+    files.at(-1).children.at(-1).onclick();
+    assert.equal(p.el('historyMine')['aria-pressed'], 'true');
+    assert.equal(historyRows(p).length, 2);
+    assert.equal(activeKey(p), 'archive/same');
+    const next = page({storage});
+    await next.ready({recording: status('IDLE')});
+    await next.history(rows);
+    await next.respond(next.take('/api/sessions/same/analysis?source=archive'), analysisData);
+    assert.equal(historyRows(next).length, 2);
+    next.el('historyImported').onclick();
+    assert.equal(historyRows(next).length, 0);
+    assert.equal(next.el('analysisContent').hidden, true);
+    assert.equal(next.el('historyEmpty').textContent, 'No imported recordings yet');
+    next.el('historyMine').onclick();
+    const row = historyRow(next, 'archive/same');
+    const target = next.el('historyImported');
+    target.classList = {remove() {}};
+    row.ondragstart({target: row, dataTransfer: {setData() {}}});
+    target.ondrop({preventDefault() {}});
+    assert.equal(next.el('mineCount').textContent, '1');
+    assert.equal(next.el('importedCount').textContent, '1');
+    assert.equal(historyRows(next)[0]['data-key'], 'archive/same');
 });
 
 test('shared ZIP opens the imported source directly and reports invalid files', async () => {
@@ -1576,10 +1617,12 @@ test('shared ZIP opens the imported source directly and reports invalid files', 
     assert.match(p.el('mobileNotice').textContent, /original simulator ZIP/);
     pending = upload();
     await p.respond(p.take('/api/library/shared', 'POST'), {source: 'received', id: 'run'});
-    await p.history([descriptor('other'), {...descriptor('run'), source: 'received', directory: '/recordings/shared/run'}]);
+    await p.history([descriptor('other'), {...descriptor('run'), source: 'received', imported: true, directory: '/recordings/shared/run'}]);
     await pending;
     await p.respond(p.take('/api/sessions/run/analysis?source=received'), analysisData);
     assert.equal(activeKey(p), 'received/run');
+    assert.equal(p.el('historyImported')['aria-pressed'], 'true');
+    assert.equal(historyRows(p).length, 1);
     assert.equal(historyRow(p, 'received/run').children[1].children[1].textContent, 'Received recording');
 });
 

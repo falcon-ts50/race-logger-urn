@@ -239,6 +239,12 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .history-secondary { display: block; }
 #analysisHistoryTable .history-start:disabled { color: var(--muted); cursor: default; opacity: 1; }
 .history-files .download-link, .history-files a { display: inline-block; margin: 0 4px; padding: 4px 0; font: inherit; }
+.history-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.history-tabs button { margin: 0; padding: 6px 12px; font-size: 14px; color: var(--ink);
+    background: transparent; border: 1px solid var(--rule); border-radius: 7px; }
+.history-tabs button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.history-tabs button span:last-child { margin-left: 5px; font-variant-numeric: tabular-nums; }
+.history-tabs button.drop-target { outline: 2px solid var(--accent); outline-offset: 2px; }
 .share-help { margin: 0 0 10px; font-size: 13px; line-height: 1.45; }
 .history-files a.history-share { font-weight: 650; }
 .history-raw { font-size: 12px; color: var(--muted); }
