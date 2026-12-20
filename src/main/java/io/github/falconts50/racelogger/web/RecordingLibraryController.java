@@ -3,6 +3,8 @@ package io.github.falconts50.racelogger.web;
 import io.github.falconts50.racelogger.application.RecordingService;
 import io.github.falconts50.racelogger.infrastructure.persistence.RecordingLibrary;
 import io.github.falconts50.racelogger.infrastructure.persistence.RecordingArchive;
+import io.github.falconts50.racelogger.infrastructure.persistence.RecordingDeletion;
+import java.util.concurrent.CancellationException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -46,6 +48,36 @@ public final class RecordingLibraryController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, invalid.getMessage());
         } catch (IOException | SecurityException missing) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Folder could not be opened");
+        }
+    }
+
+    @GetMapping("/{source}/sessions/{id}/deletion")
+    public RecordingDeletion.Preview deletion(@PathVariable String source, @PathVariable UUID id) {
+        return removal(source, id, null);
+    }
+
+    @DeleteMapping("/{source}/sessions/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable String source, @PathVariable UUID id, @RequestParam UUID version) {
+        if (version == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        removal(source, id, version);
+    }
+
+    private RecordingDeletion.Preview removal(String source, UUID id, UUID version) {
+        if (recorder.active(id)) throw new ResponseStatusException(HttpStatus.LOCKED);
+        var busy = recorder.analysisCancellation();
+        try {
+            if (version == null) return RecordingDeletion.preview(library, source, id, busy);
+            RecordingDeletion.delete(library, source, id, busy, version);
+            return null;
+        } catch (CancellationException active) {
+            throw new ResponseStatusException(HttpStatus.LOCKED);
+        } catch (NoSuchFileException missing) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        } catch (RecordingDeletion.Changed changed) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
+        } catch (IOException | SecurityException failure) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Could not remove recording files");
         }
     }
 

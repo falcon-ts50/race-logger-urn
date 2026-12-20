@@ -5,7 +5,7 @@ function gearLabel(raw) {
 }
 
 // Post-session review. The local map follows the shared time cursor; the overview and charts are cached.
-function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
+function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, askDelete) {
     'use strict';
     const el = id => document.getElementById(id);
     const panel = el('analysisPanel'), slider = el('analysisTime');
@@ -19,7 +19,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     let activeKey = null, loadingKey = null;
     const savedTimes = new Map();
     let selectionRevision = 0;
-    const history = createRecordingHistory(key => { selectionRevision++; openRecording(key); }, clock, recordingUrl, downloadDiagnostics, moveRecording);
+    const history = createRecordingHistory(key => { selectionRevision++; openRecording(key); }, clock, recordingUrl, downloadDiagnostics, moveRecording, askDelete);
 
     function clock(seconds, precise = false) {
         const hundredths = Math.round(seconds * 100);
@@ -827,5 +827,19 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     overview.onpointermove = event => {
         if (overview.hasPointerCapture(event.pointerId)) pickMap(event, true);
     };
-    return {recordingChanged, hide, render, refreshHistory};
+    function removed(row) {
+        const key = history.keyOf(row);
+        try { window.localStorage.removeItem(categoryKey(key)); } catch { /* Optional browser storage. */ }
+        if (observed === null) return;
+        selectionRevision++;
+        indexRequest?.abort();
+        catalogueRows = catalogueRows.filter(item => history.keyOf(item) !== key);
+        for (const [tab, saved] of lastOpened) if (saved === key) lastOpened.delete(tab);
+        el('analysisRetry').hidden = true;
+        showCategory(loadingKey ?? activeKey);
+        savedTimes.delete(key);
+        return refreshHistory();
+    }
+
+    return {recordingChanged, hide, render, refreshHistory, removed};
 }

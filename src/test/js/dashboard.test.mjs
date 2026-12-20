@@ -42,6 +42,8 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
         disabled = false;
         hidden = false;
         open = false;
+        showModal() {this.open = true;}
+        close() {this.open = false;}
         value = '';
         _text = '';
         drawCommands = [];
@@ -85,7 +87,7 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
     function dispatchEvent(event) {
         for (const listener of listeners.get(event.type) || []) listener(event);
     }
-    const localStorage = {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value)};
+    const localStorage = {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key)};
     const document = {getElementById: el, createElement: () => new Element(), body: new Element(),
         documentElement: new Element(), visibilityState: 'visible', addEventListener,
         querySelectorAll: selector => [...elements.values()].filter(node => selector.slice(1, -1) in node)};
@@ -646,7 +648,7 @@ const historyRow = (p, key) => historyRows(p).find(row => row['data-key'] === ke
 const historyFiles = row => {
     const files = row.children[5].children;
     const [, csv, json] = files[files.length - 1].children;
-    return {csv, json, share: files.length === 2 ? files[0] : null};
+    return {csv, json, share: files.length === 3 ? files[0] : null, remove: files.at(-2)};
 };
 const activeKey = p => historyRows(p).find(row => row['data-current'] === 'true')?.['data-key'];
 const choose = (p, key) => historyRow(p, key).onclick();
@@ -1563,6 +1565,71 @@ test('phone ZIP import uses the protected local API and selects the imported ses
     assert.equal(p.el('simulatorPlots').hidden, false);
     assert.equal(p.el('mobilePlots').hidden, true);
     assert.equal(p.el('mobileChannels').children.length, 0);
+});
+
+test('delete preview can be cancelled and never submits a changed or active selection', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    const rows = [{...descriptor('run'), source: 'writer', analysisAvailable: false}];
+    await p.history(rows);
+    const start = () => historyFiles(historyRows(p)[0]).remove.onclick();
+    const url = '/api/library/writer/sessions/run';
+    const preview = {version: 'v1', directory: 'C:/Recordings', files: ['run.csv', 'run-diagnostics.json']};
+    const opening = start();
+    await p.respond(p.take(url + '/deletion'), preview);
+    await opening;
+    assert.equal(p.el('deleteDialog').open, true);
+    assert.equal(p.el('deleteDirectory').textContent, preview.directory);
+    assert.deepEqual([...p.el('deleteFiles').children].map(item => item.textContent), preview.files);
+    p.click('cancelDelete');
+    assert.equal(p.el('deleteDialog').open, false);
+    await p.el('confirmDelete').onclick();
+    assert.equal(p.requests.some(r => r.method === 'DELETE'), false);
+    const second = start();
+    await p.respond(p.take(url + '/deletion'), preview);
+    await second;
+    const pending = p.click('confirmDelete');
+    await p.respond(p.take(url + '?version=v1', 'DELETE'), {}, 409);
+    await p.history(rows);
+    await pending;
+    assert.match(p.el('deleteNotice').textContent, /No files were deleted/);
+    assert.equal(historyRows(p).length, 1);
+    const third = start();
+    await p.respond(p.take(url + '/deletion'), preview);
+    await third;
+    await p.fresh(status('RECORDING'));
+    assert.equal(p.el('deleteDialog').open, false);
+    assert.equal(p.el('confirmDelete').disabled, true);
+});
+
+test('confirmed deletion clears only the selected copy and its plot even with the same UUID', async () => {
+    const storage = new Map([['race-logger.history.category.archive/same', 'mine']]);
+    const p = page({storage});
+    const copy = {...descriptor('same'), source: 'archive', imported: true};
+    const mine = {...descriptor('same'), source: 'writer'};
+    await p.ready({recording: status('IDLE')});
+    await p.history([copy, mine]);
+    await p.respond(p.take('/api/sessions/same/analysis?source=archive'), analysisData);
+    assert.equal(activeKey(p), 'archive/same');
+    const opening = historyFiles(historyRow(p, 'archive/same')).remove.onclick();
+    const url = '/api/library/archive/sessions/same';
+    await p.respond(p.take(url + '/deletion'), {directory: '/shared/same', files: ['copy.csv'], version: 'v2'});
+    await opening;
+    const pending = p.click('confirmDelete');
+    await p.el('confirmDelete').onclick();
+    const deletion = p.take(url + '?version=v2', 'DELETE');
+    assert.equal(deletion.headers['X-Race-Logger'], '1');
+    assert.equal(p.requests.filter(r => r.method === 'DELETE').length, 1);
+    await p.respond(deletion, {}, 204);
+    assert.equal(p.el('analysisContent').hidden, true);
+    assert.equal(storage.has('race-logger.history.category.archive/same'), false);
+    await p.history([mine]);
+    await pending;
+    await p.respond(p.take('/api/sessions/same/analysis?source=writer'), analysisData);
+    assert.equal(activeKey(p), 'writer/same');
+    assert.equal(p.el('mineCount').textContent, '1');
+    assert.equal(p.el('importedCount').textContent, '0');
+    assert.equal(p.el('refreshLibrary').disabled, false);
 });
 
 test('history separates copies by source and remembers moving just the imported copy', async () => {

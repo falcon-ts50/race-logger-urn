@@ -12,7 +12,8 @@
     const dirtyLabelFields = new Set();
     let folderPending = false;
     let versionLoaded = false, versionPending = false;
-    const analysis = createRecordingAnalysis(request, recordingUrl, downloadSessionDiagnostics);
+    let deletion = null;
+    const analysis = createRecordingAnalysis(request, recordingUrl, downloadSessionDiagnostics, askDelete);
 
     function currentRefresh(revision) {
         return pageAvailable && exitPhase === 'none' && pendingCommand === null && revision === commandRevision;
@@ -44,6 +45,11 @@
         el('openFolder').disabled = !available || active || folderPending;
         el('folderPath').disabled = !available || active || folderPending;
         el('refreshLibrary').disabled = !available || active || folderPending;
+        el('confirmDelete').disabled = !available || active || !deletion?.version || Boolean(deletion.saving);
+        if (deletion && !deletion.saving && (active || !available)) {
+            cancelDelete();
+            uiSetText(el('deleteNotice'), 'Deletion cancelled. Wait until recording has stopped.');
+        }
     }
 
     function automation(value) {
@@ -53,7 +59,7 @@
     }
 
     async function response(path, method = 'GET', signal, body) {
-        const headers = method === 'POST' ? {'X-Race-Logger': '1'} : {};
+        const headers = method === 'POST' || method === 'DELETE' ? {'X-Race-Logger': '1'} : {};
         if (body !== undefined) headers['Content-Type'] = 'application/json';
         const result = await fetch(path, {method, signal, cache: 'no-store',
             headers, body: body === undefined ? undefined : JSON.stringify(body)});
@@ -126,6 +132,72 @@
         return (source ? '/api/library/' + encodeURIComponent(source) : '/api')
             + '/sessions/' + encodeURIComponent(id);
     }
+
+    function cancelDelete() {
+        if (!deletion || deletion.saving) return;
+        deletion = null;
+        if (el('deleteDialog').open) el('deleteDialog').close();
+        folderPending = false;
+        buttons();
+    }
+
+    async function deletionError(error) {
+        const messages = {
+            404: 'Recording not found. The history has been refreshed.',
+            409: 'The recording changed or could not be verified. No files were deleted.',
+            423: 'Deletion cancelled. Wait until recording has stopped.'
+        };
+        uiSetText(el('deleteNotice'), messages[error.status] || 'Could not finish deleting the recording. Check the files and folder permissions.');
+        if (pageAvailable && exitPhase === 'none') await analysis.refreshHistory();
+    }
+
+    async function askDelete(entry, label) {
+        if (deletion || el('refreshLibrary').disabled || !entry.source) return;
+        const pending = {entry, url: recordingUrl(entry.id, entry.source)};
+        deletion = pending;
+        folderPending = true;
+        buttons();
+        uiSetText(el('deleteNotice'), '');
+        try {
+            const preview = await request(pending.url + '/deletion');
+            if (deletion !== pending) return;
+            el('deleteLabel').textContent = label;
+            el('deleteDirectory').textContent = preview.directory;
+            el('deleteFiles').replaceChildren(...preview.files.map(name => {
+                const item = document.createElement('li');
+                item.textContent = name;
+                return item;
+            }));
+            pending.version = preview.version;
+            buttons();
+            el('deleteDialog').showModal();
+        } catch (error) {
+            if (deletion !== pending) return;
+            cancelDelete();
+            await deletionError(error);
+        }
+    }
+
+    el('cancelDelete').onclick = cancelDelete;
+    el('deleteDialog').oncancel = event => { event.preventDefault(); cancelDelete(); };
+    el('confirmDelete').onclick = async () => {
+        if (!deletion?.version || deletion.saving || el('confirmDelete').disabled) return;
+        const pending = deletion;
+        pending.saving = true;
+        el('deleteDialog').close();
+        buttons();
+        try {
+            await response(pending.url + '?version=' + encodeURIComponent(pending.version), 'DELETE');
+            uiSetText(el('deleteNotice'), 'Recording deleted.');
+            await analysis.removed(pending.entry);
+        } catch (error) {
+            await deletionError(error);
+        } finally {
+            deletion = null;
+            folderPending = false;
+            buttons();
+        }
+    };
 
     async function loadLabels() {
         if (!pageAvailable || exitPhase !== 'none' || !el('recordingNames').open || labelsPending

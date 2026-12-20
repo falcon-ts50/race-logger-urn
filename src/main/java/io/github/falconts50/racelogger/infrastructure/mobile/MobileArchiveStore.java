@@ -71,6 +71,12 @@ public final class MobileArchiveStore {
         return path;
     }
 
+    public Path checkedFile(UUID id, BooleanSupplier cancelled) throws IOException {
+        var path = file(id);
+        check(MobileArchiveReader.summary(path, cancelled).id().equals(id), "Archive identity changed");
+        return path;
+    }
+
     public synchronized MobileSession load(UUID id, BooleanSupplier cancelled) throws IOException {
         MobileSession result = validated(file(id), cancelled);
         check(result.info().id().equals(id), "Archive identity changed");

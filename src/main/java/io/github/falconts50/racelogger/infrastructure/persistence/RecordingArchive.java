@@ -21,6 +21,12 @@ public final class RecordingArchive {
     public static final class Busy extends IOException {}
     public record Imported(UUID id, Path directory, boolean duplicate) {}
 
+    boolean owns(Path directory, UUID id) throws IOException {
+        Path expected = root.resolve(id.toString());
+        return Files.isDirectory(root, NOFOLLOW_LINKS) && Files.isDirectory(expected, NOFOLLOW_LINKS)
+                && Files.isSameFile(directory, expected);
+    }
+
     List<Path> directories() throws IOException {
         if (!Files.isDirectory(root, NOFOLLOW_LINKS)) return List.of();
         try (var stream = Files.list(root)) {
