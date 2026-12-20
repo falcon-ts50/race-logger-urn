@@ -159,7 +159,10 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
             // Identical copies may have the same title and start time. Show just enough of the directory to tell them apart.
             const peers = groups.get(item.signature);
             let suffix = '';
-            if (peers.length > 1) {
+            if (item.path.at(-2) === 'shared' && item.path.at(-1) === entry.id) {
+                suffix = uiText('Received recording');
+                append(track, 'span', 'history-secondary', suffix);
+            } else if (peers.length > 1) {
                 for (let n = 1; n <= item.path.length; n++) {
                     const candidate = item.path.slice(-n).join('/');
                     if (!peers.some(other => other !== item && other.path.slice(-n).join('/') === candidate)) {

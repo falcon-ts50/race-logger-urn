@@ -65,13 +65,32 @@ class RecordingArchiveTest {
         assertThat(entry.analysisAvailable()).isTrue();
         assertThat(entry.recording()).isEqualTo(store.descriptor(id));
         var copy = restarted.resolve(entry.source());
-        assertThat(Files.mismatch(copy.recordings().path(id), store.path(id))).isZero();
-        assertThat(Files.mismatch(copy.probes().finalizedCsv(id, now), probe)).isZero();
+        assertThat(Files.mismatch(copy.recordings().path(id), store.path(id))).isEqualTo(-1L);
+        assertThat(Files.mismatch(copy.probes().finalizedCsv(id, now), probe)).isEqualTo(-1L);
         Files.writeString(probe, "changed");
         var different = share(source, id);
         assertThatThrownBy(() -> receiver.save(new ByteArrayInputStream(different), () -> false))
                 .isInstanceOf(RecordingArchive.Conflict.class);
         assertThat(Files.readString(copy.probes().finalizedCsv(id, now))).isEqualTo("channel data");
+    }
+
+    @Test
+    void legacyUuidCsvKeepsItsIdentityWithoutAReservation() throws Exception {
+        var source = library("legacy").resolve(null);
+        var id = UUID.randomUUID();
+        var store = source.recordings();
+        Files.createDirectories(source.directory());
+        Files.writeString(store.path(id), RecordingCsvFormat.RALLY.header() + "\n0,1,0,0,10,2,900,0,0\n");
+        var now = Instant.now();
+        var status = new RecordingStatus(RecordingStatus.State.COMPLETED, id.toString(), 1, 0, 0, 0,
+                1, "Done", null, null);
+        store.saveDiagnostics(id, new SessionDiagnostics(1, id.toString(), null, now, now, now, null, null, status));
+        var target = library("recipient");
+        target.archives().save(new ByteArrayInputStream(share(source, id)), () -> false);
+        var entry = target.history().recordings().getFirst();
+        assertThat(entry.recording().legacy()).isTrue();
+        assertThat(entry.recording().id()).isEqualTo(id);
+        assertThat(entry.analysisAvailable()).isTrue();
     }
 
     @Test

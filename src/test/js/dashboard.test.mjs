@@ -1576,10 +1576,11 @@ test('shared ZIP opens the imported source directly and reports invalid files', 
     assert.match(p.el('mobileNotice').textContent, /original simulator ZIP/);
     pending = upload();
     await p.respond(p.take('/api/library/shared', 'POST'), {source: 'received', id: 'run'});
-    await p.history([descriptor('other'), {...descriptor('run'), source: 'received'}]);
+    await p.history([descriptor('other'), {...descriptor('run'), source: 'received', directory: '/recordings/shared/run'}]);
     await pending;
     await p.respond(p.take('/api/sessions/run/analysis?source=received'), analysisData);
     assert.equal(activeKey(p), 'received/run');
+    assert.equal(historyRow(p, 'received/run').children[1].children[1].textContent, 'Received recording');
 });
 
 test('phone import blocks active capture and handles conflict or invalid archive without replacing history', async () => {

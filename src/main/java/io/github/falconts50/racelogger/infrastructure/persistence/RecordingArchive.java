@@ -103,8 +103,11 @@ public final class RecordingArchive {
             var target = root.resolve(id.toString());
             if (Files.exists(target, NOFOLLOW_LINKS)) {
                 if (!Files.isDirectory(target, NOFOLLOW_LINKS)) throw new Conflict();
-                try (var paths = Files.walk(run)) {
-                    for (var path : paths.toList()) {
+                try (var paths = Files.walk(run); var existingPaths = Files.walk(target, 2)) {
+                    var incoming = paths.toList();
+                    if (existingPaths.limit(incoming.size() + 1L).count() != incoming.size()) throw new Conflict();
+                    for (var path : incoming) {
+                        if (busy.getAsBoolean()) throw new Busy();
                         var existing = target.resolve(run.relativize(path));
                         if (Files.isDirectory(path) ? !Files.isDirectory(existing, NOFOLLOW_LINKS)
                                 : !Files.isRegularFile(existing, NOFOLLOW_LINKS) || Files.mismatch(existing, path) != -1)
