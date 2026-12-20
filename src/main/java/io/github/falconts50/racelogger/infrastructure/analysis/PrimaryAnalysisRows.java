@@ -28,7 +28,8 @@ final class PrimaryAnalysisRows {
     // The preceding sample restores the global segment ID and brackets the left edge even at a seek boundary.
     private record Checkpoint(long offset, double[] previous) {}
 
-    record Index(double duration, long count, List<double[]> overview, List<Checkpoint> checkpoints, RecordingCsvFormat format) {
+    record Index(double duration, long count, List<double[]> overview, List<Checkpoint> checkpoints,
+                 RecordingCsvFormat format, List<double[]> gearChanges) {
         private Checkpoint checkpointBefore(double time) {
             var start = checkpoints.getFirst();
             for (var candidate : checkpoints) {
@@ -164,6 +165,7 @@ final class PrimaryAnalysisRows {
     static Index index(Path path, long size, BooleanSupplier cancelled) throws IOException {
         double duration = lastTimestamp(path);
         var buckets = new Buckets(0, duration);
+        var gears = new ArrayList<double[]>();
         var checkpoints = new ArrayList<Checkpoint>();
         long stride = Math.max(64 * 1024L, 1 + size / MAX_CHECKPOINTS);
         long count = 0;
@@ -180,12 +182,12 @@ final class PrimaryAnalysisRows {
                 String line = csv.readLine();
                 if (line == null) break;
                 if ((count++ & 127) == 0) checkCancelled(cancelled);
-                previous = parse(line, previous, duration, format);
+                previous = parse(line, previous, duration, format, gears);
                 buckets.add(previous);
             }
         }
         checkCancelled(cancelled);
-        return new Index(duration, count, buckets.finish(), List.copyOf(checkpoints), format);
+        return new Index(duration, count, buckets.finish(), List.copyOf(checkpoints), format, List.copyOf(gears));
     }
 
     private static RecordingCsvFormat format(String header) throws IOException {
@@ -196,6 +198,11 @@ final class PrimaryAnalysisRows {
     }
 
     private static double[] parse(String line, double[] previous, double duration, RecordingCsvFormat format) throws IOException {
+        return parse(line, previous, duration, format, null);
+    }
+
+    private static double[] parse(String line, double[] previous, double duration, RecordingCsvFormat format,
+                                  List<double[]> gears) throws IOException {
         String[] fields = line.split(",", -1);
         if (fields.length != (format == RecordingCsvFormat.EVO_EXTENDED ? 45 : format == RecordingCsvFormat.EVO_DIAGNOSTIC ? 32 : format == RecordingCsvFormat.EVO ? 13 : 9)) throw new IOException("Invalid main recording CSV row.");
         double time = elapsed(fields[0]);
@@ -209,10 +216,42 @@ final class PrimaryAnalysisRows {
                 throw new IOException("Non-finite main recording sample.");
             // Normalized steering input is available in both Rally and EVO recordings.
             double steer = steeringCommand(fields[7]);
+            if (gears != null) recordGear(gears, time, fields, speed, gas, brake);
             return Double.isFinite(steer) ? new double[]{time, speed, gas, brake, segment, steer}
                     : new double[]{time, speed, gas, brake, segment};
         } catch (NumberFormatException e) {
             throw new IOException("Invalid number in main recording CSV.", e);
+        }
+    }
+
+    // Capture discrete transitions before envelope sampling can discard short shifts.
+    private static final int MAX_GEAR_CHANGES = 32_768;
+
+    private static void recordGear(List<double[]> changes, double time, String[] fields,
+                                   double speed, double gas, double brake) {
+        if (changes.size() > MAX_GEAR_CHANGES) return;
+        int raw = rawGear(fields, speed, gas, brake);
+        if (!changes.isEmpty()) {
+            double[] last = changes.getLast();
+            if (last[1] == raw) return;
+            if (last[0] == time) {
+                last[1] = raw;
+                return;
+            }
+        }
+        // End a noisy stream with unknown rather than holding the last gear indefinitely.
+        changes.add(new double[]{time, changes.size() == MAX_GEAR_CHANGES ? -1 : raw});
+    }
+
+    private static int rawGear(String[] fields, double speed, double gas, double brake) {
+        try {
+            int raw = Integer.parseInt(fields[5]);
+            // Menu frames with cleared physics also have the reverse code.
+            if (raw == 0 && speed == 0 && gas == 0 && brake == 0 && Double.parseDouble(fields[6]) == 0
+                    && Double.parseDouble(fields[4]) == 0 && Double.parseDouble(fields[7]) == 0) return -1;
+            return raw;
+        } catch (NumberFormatException ignored) {
+            return -1;
         }
     }
 

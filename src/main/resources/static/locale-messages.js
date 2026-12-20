@@ -196,7 +196,7 @@ const uiRussian = Object.assign(Object.create(null), {
     "Gas (%)": "Газ (%)",
     "Brake (%)": "Тормоз (%)",
     "RPM": "Обороты (об/мин)",
-    "Gear (raw)": "Код передачи",
+    "Gear": "Передача",
     "Steering (raw)": "Руль (исходное значение)",
     "Fuel (raw)": "Топливо (исходное значение)",
     "Capture diagnostics": "Диагностика записи",

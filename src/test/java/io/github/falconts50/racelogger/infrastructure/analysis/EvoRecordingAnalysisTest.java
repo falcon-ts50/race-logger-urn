@@ -38,6 +38,8 @@ class EvoRecordingAnalysisTest {
         Files.writeString(sidecar, "not an EVO source");
         var analysis = reader.overview(store.path(id), sidecar, () -> false);
         assertThat(analysis.nativeWheelSpeeds()).isTrue();
+        assertThat(analysis.gearChanges()).hasSize(1);
+        assertThat(analysis.gearChanges().getFirst()).containsExactly(0, 2);
         assertThat(analysis.trajectoryNotice()).isNull();
         assertThat(analysis.trajectory()).isEmpty();
         assertThat(analysis.instruments()).isEmpty();
