@@ -91,7 +91,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
         // Restore focus to the same action after a metadata refresh or language change.
         let focused;
         for (const [key, view] of views) {
-            const action = ['button', 'csv', 'diagnostics'].find(name => view[name] === document.activeElement);
+            const action = ['button', 'share', 'csv', 'diagnostics'].find(name => view[name] === document.activeElement);
             if (action) focused = {key, action};
         }
         reviewable = canReview;
@@ -159,7 +159,10 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
             // Identical copies may have the same title and start time. Show just enough of the directory to tell them apart.
             const peers = groups.get(item.signature);
             let suffix = '';
-            if (peers.length > 1) {
+            if (item.path.at(-2) === 'shared' && item.path.at(-1) === entry.id) {
+                suffix = uiText('Received recording');
+                append(track, 'span', 'history-secondary', suffix);
+            } else if (peers.length > 1) {
                 for (let n = 1; n <= item.path.length; n++) {
                     const candidate = item.path.slice(-n).join('/');
                     if (!peers.some(other => other !== item && other.path.slice(-n).join('/') === candidate)) {
@@ -190,17 +193,26 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
             button.setAttribute('aria-label', canOpen ? uiText('Open recording: {name}', {name: label}) : label);
             const files = append(row, 'td', 'history-files');
             files.onclick = event => event.stopPropagation();
-            const csv = append(files, 'a', '', entry.mobile ? 'ZIP' : 'CSV');
+            let share;
+            if (entry.mobile || (entry.source && entry.analysisAvailable !== false)) {
+                share = append(files, 'a', 'history-share', uiText('Share'));
+                share.href = recordingUrl(entry.id, entry.source) + (entry.mobile ? '/export' : '/share');
+                share.title = uiText(entry.mobile ? 'Download the original phone ZIP' : 'Download one ZIP to send to another driver');
+                share.setAttribute('aria-label', uiText('Share recording · {name}', {name: label}));
+            }
+            const raw = append(files, 'details', 'history-raw');
+            append(raw, 'summary', '', uiText('Source files'));
+            const csv = append(raw, 'a', '', entry.mobile ? 'ZIP' : 'CSV');
             csv.href = recordingUrl(entry.id, entry.source) + '/export';
             csv.title = row.title;
             csv.setAttribute('aria-label', uiText(entry.mobile ? 'Download ZIP · {name}' : 'Download CSV: {name}', {name: label}));
-            const diagnostics = append(files, 'button', 'download-link', 'JSON');
+            const diagnostics = append(raw, 'button', 'download-link', 'JSON');
             diagnostics.type = 'button';
             diagnostics.disabled = entry.diagnosticsAvailable === false;
             diagnostics.title = uiText(diagnostics.disabled ? 'Diagnostics unavailable' : 'Diagnostics JSON');
             diagnostics.setAttribute('aria-label', uiText('Download diagnostics: {name}', {name: label}));
             diagnostics.onclick = () => downloadDiagnostics(entry.id, entry.diagnosticsFileName, entry.source);
-            const view = {entry, row, button, csv, diagnostics, mark: marker,
+            const view = {entry, row, button, share, raw, csv, diagnostics, mark: marker,
                 metadata: entry.mobile ? [tyres, time].filter(Boolean).join(' · ') : metadata, duration, mobileData, data};
             views.set(key, view);
             facts(view);
@@ -222,7 +234,8 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics) 
         select(active, pending);
         const oldView = focused && views.get(focused.key);
         if (oldView) {
-            const target = oldView[focused.action];
+            const target = oldView[focused.action] || oldView.button;
+            if (target === oldView.csv || target === oldView.diagnostics) oldView.raw.open = true;
             (target.disabled ? oldView.csv : target).focus({preventScroll: true});
         }
     }

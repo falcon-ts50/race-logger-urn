@@ -40,6 +40,12 @@ Chrome may block the Windows ZIP containing `RaceLogger.exe`. Press **Ctrl+J** t
 
 <a name="phone-recordings--заезды-с-телефона"></a>
 
+### Share a recording
+
+In **Recording history**, click **Share** next to a completed run and send the downloaded ZIP. On the other PC, stop recording and choose **Open simulator ZIP** for EVO or Rally, or **Import phone ZIP** for a phone recording. Leave the ZIP intact. Both PCs need a build with these controls.
+
+The simulator ZIP includes telemetry, recording details, diagnostics and any finalized channel files for that run. **Source files** offers individual CSV and JSON downloads for spreadsheets and troubleshooting. Received simulator runs stay in the recording directory under `shared` (256 runs, 2 GiB uncompressed per run). A phone ZIP may include GPS coordinates.
+
 ### Phone recordings
 
 1. In the [mobile app](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/blob/main/mobile/README.md#first-phone-test), open **Заезды** (recordings), tap **Поделиться ZIP** (share ZIP) and transfer the archive to the computer. The archive can contain precise coordinates. Check the recipient before sharing.
@@ -263,6 +269,12 @@ Real-game tests have exercised automatic start and capture near 333 Hz. Rally 0.
 #### Если Chrome блокирует скачивание
 
 Chrome может заблокировать скачивание ZIP-архива с `RaceLogger.exe`. Нажми **Ctrl+J**, чтобы увидеть предупреждение для своей загрузки. По данным Google, одна из возможных причин — редкий или незнакомый файл. Точная причина для этой сборки неизвестна. [Справка Chrome о блокировке загрузок](https://support.google.com/chrome/answer/6261569?hl=ru)
+
+### Как поделиться заездом
+
+В **«Истории заездов»** нажми **«Поделиться»** у завершённого заезда и отправь скачанный ZIP. На другом ПК останови запись и выбери **«Открыть заезд из ZIP»** для EVO или Rally либо **«Импорт ZIP с телефона»** для мобильной записи. Распаковывать архив не нужно. На обоих ПК нужна сборка с этими кнопками.
+
+Архив из симулятора содержит телеметрию, сведения о заезде, диагностику и дополнительные каналы, если они записаны. В разделе **«Данные»** можно отдельно скачать CSV для таблиц и JSON для диагностики. Полученные заезды из симулятора хранятся в подпапке `shared` каталога записей (до 256 заездов, до 2 ГиБ на заезд без сжатия). В архиве с телефона могут быть GPS-координаты.
 
 ### Заезды с телефона
 

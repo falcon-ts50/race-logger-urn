@@ -644,8 +644,9 @@ test('labels loading can be retried after failure and recovers when restored fro
 const historyRows = p => p.el('analysisHistoryTable').children.flatMap(body => body.children).filter(row => row['data-key']);
 const historyRow = (p, key) => historyRows(p).find(row => row['data-key'] === key);
 const historyFiles = row => {
-    const [csv, json] = row.children[5].children;
-    return {csv, json};
+    const files = row.children[5].children;
+    const [, csv, json] = files[files.length - 1].children;
+    return {csv, json, share: files.length === 2 ? files[0] : null};
 };
 const activeKey = p => historyRows(p).find(row => row['data-current'] === 'true')?.['data-key'];
 const choose = (p, key) => historyRow(p, key).onclick();
@@ -667,6 +668,7 @@ test('library opens copied UUIDs through their own sources and shows unavailable
     await refresh;
     const rows = historyRows(p);
     assert.equal(rows.length, 2);
+    assert.equal(historyFiles(rows[1]).share.href, '/api/library/source-a/sessions/copied/share');
     assert.equal(historyFiles(rows[1]).csv.href, '/api/library/source-a/sessions/copied/export');
     assert.equal(historyFiles(rows[0]).csv.href, '/api/library/source-b/sessions/copied/export');
     assert.equal(historyFiles(rows[0]).json.disabled, true);
@@ -1511,6 +1513,7 @@ test('refreshing an opened recording that loses its sidecar preserves CSV export
     assert.equal(activeKey(p), undefined);
     assert.equal(p.el('analysisContent').hidden, true);
     assert.equal(row.onclick, undefined);
+    assert.equal(historyFiles(row).share, null);
     assert.equal(historyFiles(row).csv.href, '/api/sessions/interrupted/export');
     assert.equal(historyFiles(row).json.disabled, true);
 });
@@ -1560,6 +1563,24 @@ test('phone ZIP import uses the protected local API and selects the imported ses
     assert.equal(p.el('simulatorPlots').hidden, false);
     assert.equal(p.el('mobilePlots').hidden, true);
     assert.equal(p.el('mobileChannels').children.length, 0);
+});
+
+test('shared ZIP opens the imported source directly and reports invalid files', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([]);
+    const upload = () => p.el('sharedFile').onchange({target: {files: [new Blob(['x'])]}});
+    let pending = upload();
+    await p.respond(p.take('/api/library/shared', 'POST'), {}, 422);
+    await pending;
+    assert.match(p.el('mobileNotice').textContent, /original simulator ZIP/);
+    pending = upload();
+    await p.respond(p.take('/api/library/shared', 'POST'), {source: 'received', id: 'run'});
+    await p.history([descriptor('other'), {...descriptor('run'), source: 'received', directory: '/recordings/shared/run'}]);
+    await pending;
+    await p.respond(p.take('/api/sessions/run/analysis?source=received'), analysisData);
+    assert.equal(activeKey(p), 'received/run');
+    assert.equal(historyRow(p, 'received/run').children[1].children[1].textContent, 'Received recording');
 });
 
 test('phone import blocks active capture and handles conflict or invalid archive without replacing history', async () => {

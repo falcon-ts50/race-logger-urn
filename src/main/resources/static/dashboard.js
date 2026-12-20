@@ -40,7 +40,7 @@
         el('carLabel').disabled = !editLabels;
         el('applyLabels').disabled = !editLabels;
         el('retryLabels').disabled = !available || labelsPending;
-        el('importMobile').disabled = !available || active || folderPending;
+        el('importShared').disabled = el('importMobile').disabled = !available || active || folderPending;
         el('openFolder').disabled = !available || active || folderPending;
         el('folderPath').disabled = !available || active || folderPending;
         el('refreshLibrary').disabled = !available || active || folderPending;
@@ -491,6 +491,36 @@
         });
     };
     el('exit').onclick = exitApplication;
+    el('importShared').onclick = () => el('sharedFile').click();
+    el('sharedFile').onchange = async event => {
+        const file = event.target.files[0];
+        event.target.value = '';
+        if (!file || el('importShared').disabled) return;
+        const notice = el('mobileNotice');
+        folderPending = true;
+        buttons();
+        uiSetText(notice, 'Opening the shared recording…');
+        try {
+            const response = await fetch('/api/library/shared', {method: 'POST', cache: 'no-store',
+                headers: {'Content-Type': 'application/zip', 'X-Race-Logger': '1'}, body: file});
+            if (!pageAvailable || exitPhase !== 'none') return;
+            if (!response.ok) {
+                const errors = {
+                    409: 'A different archive already exists for this session. Nothing was replaced.',
+                    413: 'The recording exceeds 2 GiB or the shared folder is full.',
+                    422: 'Select the original simulator ZIP from Share. For phone files use Import phone ZIP.',
+                    423: 'Analysis is unavailable while a recording is active.'
+                };
+                uiSetText(notice, errors[response.status] || 'Could not open the shared recording.');
+                return;
+            }
+            const result = await response.json();
+            uiSetText(notice, result.duplicate ? 'This recording is already in your history.' : 'Recording added to history.');
+            await analysis.refreshHistory(result.source + '/' + result.id);
+        } catch {
+            if (pageAvailable && exitPhase === 'none') uiSetText(notice, 'Could not open the shared recording.');
+        } finally { folderPending = false; buttons(); }
+    };
     el('importMobile').onclick = () => el('mobileFile').click();
     el('mobileFile').onchange = async event => {
         const file = event.target.files[0];

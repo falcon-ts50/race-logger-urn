@@ -27,6 +27,9 @@ public final class RecordingLibrary {
     private static final int MAX_MANUAL = 32;
     private final Path configured, standard, evo, measurements;
     private final Source current;
+    private final RecordingArchive archives;
+
+    public RecordingArchive archives() { return archives; }
     private final MobileArchiveStore mobile;
 
     public MobileArchiveStore mobile() { return mobile; }
@@ -45,6 +48,7 @@ public final class RecordingLibrary {
                             @Value("${user.home}") String home) {
         this.configured = Path.of(configured).toAbsolutePath().normalize();
         mobile = new MobileArchiveStore(this.configured);
+        archives = new RecordingArchive(this.configured.resolve("shared"));
         standard = Path.of(home, "RaceLogger", "recordings").toAbsolutePath().normalize();
         evo = Path.of(home, "RaceLogger", "evo", "recordings").toAbsolutePath().normalize();
         measurements = Path.of(home, "RaceLogger", "measurements").toAbsolutePath().normalize();
@@ -90,6 +94,11 @@ public final class RecordingLibrary {
             } catch (IOException | SecurityException failure) {
                 warnings.add("Cannot read directory: " + measurements);
             }
+        }
+        try {
+            for (var directory : archives.directories()) discover(directory, sources, warnings);
+        } catch (IOException failure) {
+            warnings.add("Cannot read shared recordings");
         }
         manual.forEach(sources::putIfAbsent);
         cache.keySet().retainAll(sources.keySet());
