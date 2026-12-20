@@ -225,6 +225,18 @@
             <th scope="col" class="history-files" data-ui>Files</th>
         </tr></thead>
     </table>
+    <dialog id="deleteDialog" aria-labelledby="deleteTitle" aria-describedby="deleteWarning">
+        <h2 id="deleteTitle" data-ui>Delete recording?</h2>
+        <p id="deleteLabel"></p>
+        <p id="deleteWarning" data-ui>These files will be permanently deleted from this computer. This cannot be undone.</p>
+        <p id="deleteDirectory"></p>
+        <ul id="deleteFiles"></ul>
+        <div class="delete-actions">
+            <button type="button" id="cancelDelete" autofocus data-ui>Cancel</button>
+            <button type="button" id="confirmDelete" data-ui>Delete permanently</button>
+        </div>
+    </dialog>
+    <p id="deleteNotice" role="status"></p>
     <p id="downloadsNotice" role="status"></p>
     <details class="history-import">
         <summary data-ui>Open another recording folder</summary>

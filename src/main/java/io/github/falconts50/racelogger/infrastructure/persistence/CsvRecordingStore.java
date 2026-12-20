@@ -282,6 +282,27 @@ public final class CsvRecordingStore {
                 && RecordingFileNames.diagnostics(descriptor.fileName()).equals(descriptor.diagnosticsFileName());
     }
 
+    // Never use a cached mapping alone to authorize removal from disk.
+    Path checkedReservation(RecordingDescriptor descriptor) throws IOException {
+        if (descriptor.legacy()) return null;
+        var path = reservations.resolve(RecordingFileNames.reservation(descriptor.recordingDate(), descriptor.sequence()));
+        if (!Files.isDirectory(reservations, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing reservation");
+        try (var in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            var current = MAPPER.readValue(in, Reservation.class);
+            if (current == null || current.schemaVersion() != 1 || !descriptor.equals(current.recording()))
+                throw new IOException("Recording identity changed");
+        } catch (JacksonException invalid) {
+            throw new IOException("Invalid reservation", invalid);
+        }
+        return path;
+    }
+
+    void forget(UUID id, Path reservation) {
+        descriptors.remove(id);
+        if (reservation != null) loadedReservations.remove(reservation.getFileName().toString());
+    }
+
     private long nextSequence(LocalDate date) throws IOException {
         Pattern pattern = Pattern.compile(Pattern.quote(date + "_") + "(\\d+)(?:\\.json|_.*\\.(?:csv|json))", Pattern.CASE_INSENSITIVE);
         long maximum = 0;

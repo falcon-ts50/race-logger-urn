@@ -128,6 +128,21 @@ class MobileArchiveControllerTest {
         assertThat(api.export(id).getBody().getContentAsByteArray()).isEqualTo(zip);
     }
 
+    @Test void deletionRemovesTheLocalMobileZipAndAllowsAnotherImport() throws Exception {
+        var library = library();
+        var api = new MobileArchiveController(library, recorder);
+        var zip = archive(m -> {});
+        var id = api.upload(upload(zip)).id();
+        var local = library.mobile().file(id);
+        var controller = new RecordingLibraryController(library, recorder);
+        var preview = controller.deletion("mobile", id);
+        assertThat(preview.files()).containsExactly(id + ".zip");
+        controller.delete("mobile", id, preview.version());
+        assertThat(local).doesNotExist();
+        assertThat(new AnalysisController(recorder, library()).history().recordings()).isEmpty();
+        assertThat(api.upload(upload(zip)).duplicate()).isFalse();
+    }
+
     @Test void displaysTheOptionalTyreModelFromThePhoneProfileWithoutGuessingAxles() throws Exception {
         var api = new MobileArchiveController(library(), recorder);
         var file = archive(m -> m.put("manifest.json", MANIFEST.replace("\"metadata\":{",

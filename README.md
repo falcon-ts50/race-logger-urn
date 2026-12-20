@@ -44,6 +44,10 @@ Chrome may block the Windows ZIP containing `RaceLogger.exe`. Press **Ctrl+J** t
 
 **My recordings** opens first. ZIPs from simulators and phones and recordings from manually opened folders appear in **Imported**. Drag a row onto the other tab or use the move action in **Source files**. This choice is saved in this browser. The original files stay in place.
 
+### Delete a recording
+
+When recording is idle, click **Delete** in either tab. Check the folder and file list before choosing **Delete permanently**. This removes the selected copy from disk without using the Recycle Bin, including files in a manually opened folder. A phone import removes only the local ZIP. Moving a row between tabs never moves its files. The logger keeps the daily number reserved.
+
 ### Share a recording
 
 In **Recording history**, click **Share** next to a completed run and send the downloaded ZIP. On the other PC, stop recording and choose **Open simulator ZIP** for EVO or Rally, or **Import phone ZIP** for a phone recording. Leave the ZIP intact. Both PCs need a build with these controls.
@@ -277,6 +281,10 @@ Chrome может заблокировать скачивание ZIP-архив
 ### Мои и загруженные заезды
 
 История открывается на вкладке **«Мои»**. Архивы из симуляторов и с телефона, а также записи из вручную открытых папок попадают в **«Загруженные»**. Перетащи строку на соседнюю вкладку или выбери «Данные» → «Перенести в „Мои“». Браузер запомнит выбор. Сами файлы останутся на месте.
+
+### Как удалить заезд
+
+Когда запись остановлена, нажми **«Удалить»** в любой вкладке. Проверь папку и список файлов, затем нажми **«Удалить навсегда»**. Логгер удалит выбранную копию с диска в обход корзины. Это касается и файлов в папке, открытой вручную. Для заезда с телефона удаляется только локальный ZIP. Перенос между вкладками не меняет расположение файлов. Номер заезда остаётся занятым.
 
 ### Как поделиться заездом
 

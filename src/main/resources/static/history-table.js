@@ -15,7 +15,7 @@ function showCaptureQuality(element, quality) {
     element.hidden = warnings.length === 0;
 }
 
-function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics, moveRecording) {
+function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics, moveRecording, askDelete) {
     'use strict';
     function tyreText(tyres) {
         if (!tyres) return '';
@@ -93,7 +93,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics, 
         // Restore focus to the same action after a metadata refresh or language change.
         let focused;
         for (const [key, view] of views) {
-            const action = ['button', 'share', 'csv', 'diagnostics'].find(name => view[name] === document.activeElement);
+            const action = ['button', 'share', 'remove', 'csv', 'diagnostics'].find(name => view[name] === document.activeElement);
             if (action) focused = {key, action};
         }
         reviewable = canReview;
@@ -214,6 +214,13 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics, 
                 share.title = uiText(entry.mobile ? 'Download the original phone ZIP' : 'Download one ZIP to send to another driver');
                 share.setAttribute('aria-label', uiText('Share recording · {name}', {name: label}));
             }
+            const remove = append(files, 'button', 'history-delete', uiText('Delete'));
+            remove.type = 'button';
+            remove.disabled = !reviewable || !entry.source;
+            remove.setAttribute('aria-label', uiText('Delete recording · {name}', {name: label}));
+            remove.onclick = () => {
+                if (!remove.disabled) return askDelete(entry, [day, label].join(' · '));
+            };
             const raw = append(files, 'details', 'history-raw');
             append(raw, 'summary', '', uiText('Source files'));
             const csv = append(raw, 'a', '', entry.mobile ? 'ZIP' : 'CSV');
@@ -229,7 +236,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics, 
             const move = append(raw, 'button', 'download-link', uiText(imported ? 'Move to My recordings' : 'Move to Imported'));
             move.type = 'button';
             move.onclick = () => moveRecording(key, !imported);
-            const view = {entry, row, button, share, raw, csv, diagnostics, mark: marker,
+            const view = {entry, row, button, share, remove, raw, csv, diagnostics, mark: marker,
                 metadata: entry.mobile ? [tyres, time].filter(Boolean).join(' · ') : metadata, duration, mobileData, data};
             views.set(key, view);
             facts(view);

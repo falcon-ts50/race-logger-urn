@@ -85,6 +85,16 @@ class RecordingArchiveTest {
         assertThatThrownBy(() -> receiver.save(new ByteArrayInputStream(different), () -> false))
                 .isInstanceOf(RecordingArchive.Conflict.class);
         assertThat(Files.readString(copy.probes().finalizedCsv(id, now))).isEqualTo("channel data");
+
+        var preview = RecordingDeletion.preview(restarted, copy.id(), id, () -> false);
+        assertThat(preview.files()).contains(primary, stem + "-diagnostics.json", stem + suffix + ".csv", stem + suffix + ".json");
+        RecordingDeletion.delete(restarted, copy.id(), id, () -> false, preview.version());
+        assertThat(restarted.history().recordings()).isEmpty();
+        assertThat(imported.directory()).doesNotExist();
+        assertThat(store.path(id)).exists();
+        assertThat(probe).exists();
+        assertThat(restarted.archives().save(new ByteArrayInputStream(bytes), () -> false).duplicate()).isFalse();
+        assertThat(restarted.history().recordings()).hasSize(1);
     }
 
     @Test

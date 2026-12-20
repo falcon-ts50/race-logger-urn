@@ -104,6 +104,29 @@ public final class ProbeRecordingStore {
         return null;
     }
 
+    // An adjacent file with a similar name alone does not establish ownership.
+    List<Path> relatedFiles(UUID id) throws IOException {
+        var primary = recordings.path(id);
+        var files = new java.util.ArrayList<Path>();
+        for (String suffix : List.of("-channels", "-probe")) {
+            Path summary = sibling(primary, suffix + ".json");
+            if (!Files.isRegularFile(summary, LinkOption.NOFOLLOW_LINKS)) continue;
+            Path csv = sibling(primary, suffix + ".csv");
+            try (var in = Files.newInputStream(summary, LinkOption.NOFOLLOW_LINKS)) {
+                var report = MAPPER.readValue(in, ChannelSummary.class);
+                if (report == null || !id.toString().equals(report.recordingId())
+                        || !primary.getFileName().toString().equals(report.primaryFileName())) continue;
+                if (report.status() != null && id.toString().equals(report.status().recordingId())
+                        && csv.getFileName().toString().equals(report.status().fileName())
+                        && Files.isRegularFile(csv, LinkOption.NOFOLLOW_LINKS)) files.add(csv);
+                files.add(summary);
+            } catch (JacksonException malformed) {
+                // Leave unrecognized sidecars untouched.
+            }
+        }
+        return files;
+    }
+
     public void finish(Output output, Object report) throws IOException {
         byte[] bytes;
         try { bytes = MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(report); }
