@@ -1673,6 +1673,51 @@ test('history separates copies by source and remembers moving just the imported 
     assert.equal(historyRows(next)[0]['data-key'], 'archive/same');
 });
 
+test('removing a downloaded ZIP requires an explicit check for a verified match each time', async () => {
+    for (const include of [false, true]) {
+        const storage = new Map();
+        const p = page({storage});
+        await p.ready({recording: status('IDLE')});
+        await p.history([]);
+        const name = 'Заезд + 1.zip';
+        const upload = p.el('sharedFile').onchange({target: {files: [{name}]}});
+        await p.respond(p.take('/api/library/shared', 'POST'), {source: 'received', id: 'run'});
+        await p.history([{...descriptor('run'), source: 'received', imported: true}]);
+        await upload;
+        await p.respond(p.take('/api/sessions/run/analysis?source=received'), analysisData);
+        const base = '/api/library/received/sessions/run';
+        const hint = 'downloadName=' + encodeURIComponent(name);
+        const key = 'race-logger.imported-name.' + base;
+        assert.equal(storage.get(key), name);
+        const preview = {version: 'v1', directory: '/shared/run', files: ['run.csv'],
+            download: {path: 'C:/Users/Test/Downloads/' + name, version: 'v2'}};
+        const open = async data => {
+            const opening = historyFiles(historyRows(p)[0]).remove.onclick();
+            await p.respond(p.take(base + '/deletion?' + hint), data);
+            await opening;
+        };
+        await open({...preview, download: null});
+        assert.equal(p.el('downloadChoice').hidden, true);
+        assert.equal(p.el('downloadKept').hidden, false);
+        p.click('cancelDelete');
+        await open(preview);
+        assert.equal(p.el('downloadChoice').hidden, false);
+        assert.equal(p.el('downloadPath').textContent, preview.download.path);
+        p.el('deleteDownload').checked = true;
+        p.click('cancelDelete');
+        await open(preview);
+        assert.equal(p.el('deleteDownload').checked, false);
+        p.el('deleteDownload').checked = include;
+        const pending = p.click('confirmDelete');
+        const url = base + '?version=v1' + (include ? '&' + hint + '&downloadVersion=v2' : '');
+        await p.respond(p.take(url, 'DELETE'), {}, 204);
+        await p.history([]);
+        await pending;
+        assert.equal(storage.has(key), false);
+        assert.match(p.el('deleteNotice').textContent, include ? /ZIP deleted/ : /ZIP was kept/);
+    }
+});
+
 test('shared ZIP opens the imported source directly and reports invalid files', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});

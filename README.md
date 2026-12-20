@@ -46,7 +46,9 @@ Chrome may block the Windows ZIP containing `RaceLogger.exe`. Press **Ctrl+J** t
 
 ### Delete a recording
 
-When recording is idle, click **Delete** in either tab. Check the folder and file list before choosing **Delete permanently**. This removes the selected copy from disk without using the Recycle Bin, including files in a manually opened folder. A phone import removes only the local ZIP. Moving a row between tabs never moves its files. The logger keeps the daily number reserved.
+When recording is idle, click **Delete** in either tab. Check the folder and file list before choosing **Delete permanently**. This removes the selected copy from disk without using the Recycle Bin, including files in a manually opened folder. Moving a row between tabs never moves its files. The logger keeps the daily number reserved.
+
+For an imported recording, the downloaded ZIP stays on disk by default. To remove it too, check the full path and select **Also delete the ZIP from Downloads**. The browser remembers the last imported filename for this copy. The option appears only when the contents match a file of that name directly under `~/Downloads`. Other folders are never searched. For an older import, select the same ZIP again in this browser.
 
 ### Share a recording
 
@@ -284,7 +286,9 @@ Chrome может заблокировать скачивание ZIP-архив
 
 ### Как удалить заезд
 
-Когда запись остановлена, нажми **«Удалить»** в любой вкладке. Проверь папку и список файлов, затем нажми **«Удалить навсегда»**. Логгер удалит выбранную копию с диска в обход корзины. Это касается и файлов в папке, открытой вручную. Для заезда с телефона удаляется только локальный ZIP. Перенос между вкладками не меняет расположение файлов. Номер заезда остаётся занятым.
+Когда запись остановлена, нажми **«Удалить»** в любой вкладке. Проверь папку и список файлов, затем нажми **«Удалить навсегда»**. Логгер удалит выбранную копию с диска в обход корзины. Это касается и файлов в папке, открытой вручную. Перенос между вкладками не меняет расположение файлов. Номер заезда остаётся занятым.
+
+По умолчанию скачанный архив остаётся на диске. Чтобы удалить и его, проверь полный путь и поставь галочку **«Также удалить ZIP из „Загрузок“»**. Браузер запоминает имя последнего импортированного файла для этой копии. Галочка доступна только при совпадении имени и содержимого архива в стандартной папке `~/Downloads`. В других папках логгер архивы не ищет. Для старого импорта повторно выбери тот же ZIP в этом браузере.
 
 ### Как поделиться заездом
 

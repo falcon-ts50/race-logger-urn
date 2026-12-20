@@ -29,20 +29,24 @@ class RecordingLibraryControllerTest {
         try (var writer = store.create(id)) { writer.write("0,1,0,0,10,2,900,0,0\n"); }
         var original = store.path(id);
         var first = store.descriptor(id);
+        var downloads = Files.createDirectories(home.resolve("Downloads"));
+        var unrelatedZip = Files.writeString(downloads.resolve("unrelated.zip"), "unrelated");
+        assertThat(controller.deletion(source, id, "unrelated.zip").download()).isNull();
         var stem = first.fileName().replaceFirst("[.]csv$", "");
         var other = Files.writeString(home.resolve(stem + "-channels.csv"), "unrelated");
-        var preview = controller.deletion(source, id);
+        var preview = controller.deletion(source, id, null);
         assertThat(preview.files()).contains(first.fileName()).doesNotContain(other.getFileName().toString());
         when(recorder.active(id)).thenReturn(true);
-        assertThatThrownBy(() -> controller.delete(source, id, preview.version()))
+        assertThatThrownBy(() -> controller.delete(source, id, preview.version(), null, null))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.LOCKED));
         when(recorder.active(id)).thenReturn(false);
         Files.writeString(original, "1000,2,0,0,10,2,900,0,0\n", java.nio.file.StandardOpenOption.APPEND);
-        assertThatThrownBy(() -> controller.delete(source, id, preview.version()))
+        assertThatThrownBy(() -> controller.delete(source, id, preview.version(), null, null))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
         assertThat(original).exists();
-        controller.delete(source, id, controller.deletion(source, id).version());
+        controller.delete(source, id, controller.deletion(source, id, null).version(), null, null);
         assertThat(original).doesNotExist();
+        assertThat(unrelatedZip).exists();
         assertThat(other).exists();
         assertThat(controller.sessions().recordings()).isEmpty();
         var restarted = new CsvRecordingStore(home.toString());
@@ -65,13 +69,13 @@ class RecordingLibraryControllerTest {
         var external = Files.createDirectory(home.resolve("external"));
         var second = Files.writeString(external.resolve(id + ".csv"), csv);
         var source = library.open(external.toString()).id();
-        var preview = controller.deletion(source, id);
+        var preview = controller.deletion(source, id, null);
         assertThat(preview.files()).containsExactly(id + ".csv");
-        controller.delete(source, id, preview.version());
+        controller.delete(source, id, preview.version(), null, null);
         assertThat(first).exists();
         assertThat(second).doesNotExist();
         Files.writeString(second, "unrelated");
-        assertThatThrownBy(() -> controller.delete(source, id, preview.version()))
+        assertThatThrownBy(() -> controller.delete(source, id, preview.version(), null, null))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
         assertThat(second).exists();
     }

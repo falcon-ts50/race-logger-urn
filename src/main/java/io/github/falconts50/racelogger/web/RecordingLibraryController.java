@@ -52,23 +52,27 @@ public final class RecordingLibraryController {
     }
 
     @GetMapping("/{source}/sessions/{id}/deletion")
-    public RecordingDeletion.Preview deletion(@PathVariable String source, @PathVariable UUID id) {
-        return removal(source, id, null);
+    public RecordingDeletion.Preview deletion(@PathVariable String source, @PathVariable UUID id,
+                                              @RequestParam(required = false) String downloadName) {
+        return removal(source, id, null, downloadName, null);
     }
 
     @DeleteMapping("/{source}/sessions/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable String source, @PathVariable UUID id, @RequestParam UUID version) {
+    public void delete(@PathVariable String source, @PathVariable UUID id, @RequestParam UUID version,
+                       @RequestParam(required = false) String downloadName,
+                       @RequestParam(required = false) UUID downloadVersion) {
         if (version == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        removal(source, id, version);
+        removal(source, id, version, downloadName, downloadVersion);
     }
 
-    private RecordingDeletion.Preview removal(String source, UUID id, UUID version) {
+    private RecordingDeletion.Preview removal(String source, UUID id, UUID version, String downloadName,
+                                              UUID downloadVersion) {
         if (recorder.active(id)) throw new ResponseStatusException(HttpStatus.LOCKED);
         var busy = recorder.analysisCancellation();
         try {
-            if (version == null) return RecordingDeletion.preview(library, source, id, busy);
-            RecordingDeletion.delete(library, source, id, busy, version);
+            if (version == null) return RecordingDeletion.preview(library, source, id, busy, downloadName);
+            RecordingDeletion.delete(library, source, id, busy, version, downloadName, downloadVersion);
             return null;
         } catch (CancellationException active) {
             throw new ResponseStatusException(HttpStatus.LOCKED);

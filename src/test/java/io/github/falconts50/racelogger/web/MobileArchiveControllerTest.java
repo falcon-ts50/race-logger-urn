@@ -135,9 +135,25 @@ class MobileArchiveControllerTest {
         var id = api.upload(upload(zip)).id();
         var local = library.mobile().file(id);
         var controller = new RecordingLibraryController(library, recorder);
-        var preview = controller.deletion("mobile", id);
+        Path download = Files.write(Files.createDirectories(home.resolve("Downloads")).resolve("phone.zip"), zip);
+        var preview = controller.deletion("mobile", id, "phone.zip");
+        assertThat(preview.download().path()).isEqualTo(download.toString());
         assertThat(preview.files()).containsExactly(id + ".zip");
-        controller.delete("mobile", id, preview.version());
+        // Preserve the timestamp and length to exercise byte comparison after staging.
+        var stamp = Files.getLastModifiedTime(download);
+        var replacement = zip.clone();
+        replacement[replacement.length - 1] ^= 1;
+        Files.write(download, replacement);
+        Files.setLastModifiedTime(download, stamp);
+        assertThatThrownBy(() -> controller.delete("mobile", id, preview.version(), "phone.zip", preview.download().version()))
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,
+                        error -> assertThat(error.getStatusCode().value()).isEqualTo(409));
+        assertThat(Files.readAllBytes(download)).isEqualTo(replacement);
+        assertThat(local).exists();
+        Files.write(download, zip);
+        var verified = controller.deletion("mobile", id, "phone.zip");
+        controller.delete("mobile", id, verified.version(), "phone.zip", verified.download().version());
+        assertThat(download).doesNotExist();
         assertThat(local).doesNotExist();
         assertThat(new AnalysisController(recorder, library()).history().recordings()).isEmpty();
         assertThat(api.upload(upload(zip)).duplicate()).isFalse();

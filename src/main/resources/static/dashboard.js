@@ -133,6 +133,14 @@
             + '/sessions/' + encodeURIComponent(id);
     }
 
+    const downloadKey = url => 'race-logger.imported-name.' + url;
+    function rememberZip(url, file) {
+        try {
+            if (file.name) window.localStorage.setItem(downloadKey(url), file.name);
+            else window.localStorage.removeItem(downloadKey(url));
+        } catch { /* Optional hint only. The server independently verifies the contents. */ }
+    }
+
     function cancelDelete() {
         if (!deletion || deletion.saving) return;
         deletion = null;
@@ -157,9 +165,11 @@
         deletion = pending;
         folderPending = true;
         buttons();
-        uiSetText(el('deleteNotice'), '');
+        try { pending.name = window.localStorage.getItem(downloadKey(pending.url)); } catch { /* No hint. */ }
+        uiSetText(el('deleteNotice'), pending.name ? 'Checking the ZIP in Downloads…' : '');
         try {
-            const preview = await request(pending.url + '/deletion');
+            const hint = pending.name ? '?downloadName=' + encodeURIComponent(pending.name) : '';
+            const preview = await request(pending.url + '/deletion' + hint);
             if (deletion !== pending) return;
             el('deleteLabel').textContent = label;
             el('deleteDirectory').textContent = preview.directory;
@@ -168,7 +178,14 @@
                 item.textContent = name;
                 return item;
             }));
+            uiSetText(el('deleteNotice'), '');
             pending.version = preview.version;
+            pending.download = preview.download;
+            el('downloadChoice').hidden = !preview.download;
+            el('deleteDownload').checked = false;
+            el('downloadPath').textContent = preview.download?.path || '';
+            el('downloadKept').hidden = Boolean(preview.download) || !(pending.name || entry.mobile ||
+                (entry.imported && (entry.directory || '').split(/[\\/]/).at(-2) === 'shared'));
             buttons();
             el('deleteDialog').showModal();
         } catch (error) {
@@ -187,8 +204,13 @@
         el('deleteDialog').close();
         buttons();
         try {
-            await response(pending.url + '?version=' + encodeURIComponent(pending.version), 'DELETE');
-            uiSetText(el('deleteNotice'), 'Recording deleted.');
+            const removeZip = pending.download && el('deleteDownload').checked;
+            const params = removeZip ? '&downloadName=' + encodeURIComponent(pending.name)
+                + '&downloadVersion=' + encodeURIComponent(pending.download.version) : '';
+            await response(pending.url + '?version=' + encodeURIComponent(pending.version) + params, 'DELETE');
+            try { window.localStorage.removeItem(downloadKey(pending.url)); } catch { /* Storage disabled. */ }
+            uiSetText(el('deleteNotice'), removeZip ? 'Recording and downloaded ZIP deleted.'
+                : pending.name ? 'Recording deleted. The downloaded ZIP was kept.' : 'Recording deleted.');
             await analysis.removed(pending.entry);
         } catch (error) {
             await deletionError(error);
@@ -587,6 +609,7 @@
                 return;
             }
             const result = await response.json();
+            rememberZip(recordingUrl(result.id, result.source), file);
             uiSetText(notice, result.duplicate ? 'This recording is already in your history.' : 'Recording added to history.');
             await analysis.refreshHistory(result.source + '/' + result.id);
         } catch {
@@ -618,6 +641,7 @@
                 return;
             }
             const result = await response.json();
+            rememberZip(recordingUrl(result.id, 'mobile'), file);
             uiSetText(notice, result.duplicate ? 'This phone recording is already in your history.' : 'Phone recording saved locally.');
             await analysis.refreshHistory('mobile/' + result.id);
         } catch {

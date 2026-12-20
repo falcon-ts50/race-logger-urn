@@ -86,15 +86,41 @@ class RecordingArchiveTest {
                 .isInstanceOf(RecordingArchive.Conflict.class);
         assertThat(Files.readString(copy.probes().finalizedCsv(id, now))).isEqualTo("channel data");
 
-        var preview = RecordingDeletion.preview(restarted, copy.id(), id, () -> false);
+        var downloads = Files.createDirectories(home.resolve("Downloads"));
+        String name = "Заезд (1).zip";
+        Path zip = Files.write(downloads.resolve(name), bytes);
+        var outside = Files.write(home.resolve("other.zip"), bytes);
+        assertThat(RecordingDeletion.preview(restarted, copy.id(), id, () -> false, "../other.zip").download()).isNull();
+        assertThat(RecordingDeletion.preview(restarted, copy.id(), id, () -> false, outside.toString()).download()).isNull();
+        assertThat(RecordingDeletion.preview(restarted, copy.id(), id, () -> false, "missing.zip").download()).isNull();
+        Path alternate = Files.write(downloads.resolve("different.zip"), different);
+        assertThat(RecordingDeletion.preview(restarted, copy.id(), id, () -> false, "different.zip").download()).isNull();
+        var preview = RecordingDeletion.preview(restarted, copy.id(), id, () -> false, name);
+        assertThat(preview.download().path()).isEqualTo(zip.toString());
         assertThat(preview.files()).contains(primary, stem + "-diagnostics.json", stem + suffix + ".csv", stem + suffix + ".json");
         RecordingDeletion.delete(restarted, copy.id(), id, () -> false, preview.version());
         assertThat(restarted.history().recordings()).isEmpty();
         assertThat(imported.directory()).doesNotExist();
+        assertThat(zip).exists();
         assertThat(store.path(id)).exists();
         assertThat(probe).exists();
         assertThat(restarted.archives().save(new ByteArrayInputStream(bytes), () -> false).duplicate()).isFalse();
         assertThat(restarted.history().recordings()).hasSize(1);
+        var next = RecordingDeletion.preview(restarted, copy.id(), id, () -> false, name);
+        Files.write(zip, different);
+        assertThatThrownBy(() -> RecordingDeletion.delete(restarted, copy.id(), id, () -> false, next.version(),
+                name, next.download().version())).isInstanceOf(RecordingDeletion.Changed.class);
+        assertThat(restarted.history().recordings()).hasSize(1);
+        assertThat(Files.readAllBytes(zip)).isEqualTo(different);
+        Files.write(zip, bytes);
+        var verified = RecordingDeletion.preview(restarted, copy.id(), id, () -> false, name);
+        RecordingDeletion.delete(restarted, copy.id(), id, () -> false, verified.version(), name, verified.download().version());
+        assertThat(zip).doesNotExist();
+        assertThat(alternate).exists();
+        assertThat(outside).exists();
+        assertThat(restarted.history().recordings()).isEmpty();
+        assertThat(store.path(id)).exists();
+        assertThat(probe).exists();
     }
 
     @Test
@@ -109,10 +135,15 @@ class RecordingArchiveTest {
                 1, "Done", null, null);
         store.saveDiagnostics(id, new SessionDiagnostics(1, id.toString(), null, now, now, now, null, null, status));
         var target = library("recipient");
-        target.archives().save(new ByteArrayInputStream(share(source, id)), () -> false);
+        var bytes = share(source, id);
+        target.archives().save(new ByteArrayInputStream(bytes), () -> false);
+        var downloads = Files.createDirectories(home.resolve("Downloads"));
+        var zip = Files.write(downloads.resolve("legacy.zip"), bytes);
         var entry = target.history().recordings().getFirst();
         assertThat(entry.recording().legacy()).isTrue();
         assertThat(entry.recording().id()).isEqualTo(id);
+        var preview = RecordingDeletion.preview(target, entry.source(), id, () -> false, "legacy.zip");
+        assertThat(preview.download().path()).isEqualTo(zip.toString());
         assertThat(entry.analysisAvailable()).isTrue();
     }
 
