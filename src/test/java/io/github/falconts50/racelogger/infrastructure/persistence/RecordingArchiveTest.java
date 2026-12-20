@@ -2,13 +2,19 @@ package io.github.falconts50.racelogger.infrastructure.persistence;
 
 import io.github.falconts50.racelogger.application.RecordingStatus;
 import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
+import io.github.falconts50.racelogger.application.measurement.ProbePage;
+import io.github.falconts50.racelogger.application.measurement.ProbeRecorder;
+import io.github.falconts50.racelogger.infrastructure.simulator.acr.RallyChannelCsv;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -30,8 +36,9 @@ class RecordingArchiveTest {
         return out.toByteArray();
     }
 
-    @Test
-    void roundTripIncludesOnlySelectedRunAndFinalizedProbeAndSurvivesRestart() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void roundTripIncludesOnlySelectedRunAndFinalizedProbeAndSurvivesRestart(boolean compact) throws Exception {
         var source = library("sender").resolve(null);
         var store = source.recordings();
         var id = UUID.randomUUID();
@@ -47,12 +54,17 @@ class RecordingArchiveTest {
                 null, null, status, store.descriptor(id)));
         var primary = store.descriptor(id).fileName();
         var stem = primary.substring(0, primary.length() - 4);
-        var probe = Files.writeString(source.directory().resolve(stem + "-probe.csv"), "channel data");
-        Files.writeString(source.directory().resolve(stem + "-probe.json"), """
-                {"schemaVersion":1,"recordingId":"%s","primaryFileName":"%s",
-                 "recordingStartedAt":"%s","endedAt":"%s",
-                 "status":{"recordingId":"%s","fileName":"%s","written":1,"state":"COMPLETED"}}
-                """.formatted(id, primary, now, now, id, probe.getFileName()));
+        String suffix = compact ? "-channels" : "-probe";
+        var probe = Files.writeString(source.directory().resolve(stem + suffix + ".csv"), "channel data");
+        var output = new ProbeRecordingStore.Output(primary, probe, source.directory().resolve(stem + suffix + ".json"), null);
+        var channelStatus = new ProbeRecorder.Status(id.toString(), "COMPLETED", 1, 1, 0, 0, 1,
+                "Done", probe.getFileName().toString());
+        var pages = List.of(new ProbePage("graphics", "graphics", 128, true, null));
+        source.probes().finish(output, compact
+                ? new ProbeRecorder.CompactReport(1, RallyChannelCsv.SIMULATOR, RallyChannelCsv.LAYOUT, "test",
+                        id.toString(), primary, now, now, 10, 512, pages, channelStatus)
+                : new ProbeRecorder.Report(1, id.toString(), primary, now, now, null, 512, pages, channelStatus));
+        assertThat(source.probes().finalizedCsv(id, now)).isEqualTo(probe);
         byte[] bytes = share(source, id);
         var receiver = library("recipient").archives();
         var imported = receiver.save(new ByteArrayInputStream(bytes), () -> false);
