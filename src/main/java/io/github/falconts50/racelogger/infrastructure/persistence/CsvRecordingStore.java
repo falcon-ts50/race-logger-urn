@@ -250,6 +250,29 @@ public final class CsvRecordingStore {
         }
     }
 
+    static byte[] shareMetadata(RecordingDescriptor descriptor) throws IOException {
+        return json(new Reservation(1, descriptor));
+    }
+
+    static RecordingDescriptor restoreMetadata(Path directory, byte[] bytes) throws IOException {
+        var reservation = MAPPER.readValue(bytes, Reservation.class);
+        if (reservation == null || reservation.schemaVersion() != 1 || reservation.recording() == null)
+            throw new IOException("Missing recording metadata");
+        var descriptor = reservation.recording();
+        if (descriptor.legacy()) {
+            if (descriptor.id() == null || !(descriptor.id() + ".csv").equals(descriptor.fileName())
+                    || !(descriptor.id() + "-diagnostics.json").equals(descriptor.diagnosticsFileName()))
+                throw new IOException("Invalid legacy metadata");
+        } else {
+            var target = directory.resolve(".sessions").resolve(
+                    RecordingFileNames.reservation(descriptor.recordingDate(), descriptor.sequence()));
+            if (!valid(target, descriptor)) throw new IOException("Invalid recording metadata");
+            Files.createDirectory(target.getParent());
+            Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
+        }
+        return descriptor;
+    }
+
     private static boolean valid(Path path, RecordingDescriptor descriptor) {
         return descriptor != null && descriptor.id() != null && descriptor.createdAt() != null
                 && descriptor.recordingDate() != null && descriptor.sequence() > 0 && !descriptor.legacy()

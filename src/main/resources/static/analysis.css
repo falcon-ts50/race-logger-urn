@@ -239,6 +239,10 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .history-secondary { display: block; }
 #analysisHistoryTable .history-start:disabled { color: var(--muted); cursor: default; opacity: 1; }
 .history-files .download-link, .history-files a { display: inline-block; margin: 0 4px; padding: 4px 0; font: inherit; }
+.share-help { margin: 0 0 10px; font-size: 13px; line-height: 1.45; }
+.history-files a.history-share { font-weight: 650; }
+.history-raw { font-size: 12px; color: var(--muted); }
+.history-raw summary { cursor: pointer; }
 .history-files .download-link:disabled { text-decoration: none; }
 
 .history-mobile-car, .history-mobile-data { display: none; }

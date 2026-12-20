@@ -202,10 +202,13 @@
     <div class="history-heading">
         <h2 id="analysisHistoryTitle" data-ui>Recording history</h2>
         <span id="analysisHistoryCount"></span>
+        <button id="importShared" type="button" disabled data-ui>Open simulator ZIP</button>
+        <input id="sharedFile" type="file" accept=".zip,application/zip" hidden>
         <button id="importMobile" type="button" disabled data-ui>Import phone ZIP</button>
         <input id="mobileFile" type="file" accept=".zip,application/zip" hidden>
         <button id="refreshLibrary" type="button" data-ui>Refresh history</button>
     </div>
+    <p class="muted share-help" data-ui>Choose Share and send the downloaded ZIP. The recipient can open it here without extracting it. For a phone recording, use Import phone ZIP.</p>
     <p id="mobileNotice" role="status"></p>
     <p id="historyEmpty" class="muted" hidden data-ui>No saved recordings</p>
     <table id="analysisHistoryTable" aria-labelledby="analysisHistoryTitle" hidden>
@@ -215,7 +218,7 @@
             <th scope="col" class="history-car" data-ui>Car</th>
             <th scope="col" class="history-duration" data-ui>Duration</th>
             <th scope="col" class="history-data" data-ui>Data</th>
-            <th scope="col" class="history-files" data-ui>Downloads</th>
+            <th scope="col" class="history-files" data-ui>Files</th>
         </tr></thead>
     </table>
     <p id="downloadsNotice" role="status"></p>
