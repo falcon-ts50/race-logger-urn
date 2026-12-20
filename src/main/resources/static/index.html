@@ -164,7 +164,10 @@
         </div>
         <aside class="instrument-rail" data-ui-aria-label aria-label="Vehicle instruments">
             <section class="analysis-card speed-card" aria-labelledby="speedTitle">
-                <h3 id="speedTitle" data-ui>Speed</h3>
+                <div class="speed-heading">
+                    <h3 id="speedTitle" data-ui>Speed</h3>
+                    <span class="gear-reading"><span data-ui>Gear</span> <strong id="analysisGear">—</strong></span>
+                </div>
                 <div class="speed-reading"><strong id="analysisSpeed">—</strong> <span data-ui>km/h</span></div>
                 <div class="plot-frame speed-frame"><canvas id="speedPlot" data-ui-aria-label aria-label="Speed over recording time"></canvas>
                     <span id="speedCursor" class="chart-marker" hidden></span></div>
@@ -242,7 +245,7 @@
 <section id="debugControls" class="panel" hidden><h2 data-ui>Debug controls</h2><p class="muted" data-ui>Manual controls pause automatic recording. Enable automation again to resume session detection.</p><button id="start" disabled data-ui>Start recording</button><button id="stop" disabled data-ui>Stop recording</button></section>
 <section class="panel"><h2 data-ui>Live vehicle data</h2><p class="muted" data-ui>Available during a recording. Field units remain subject to simulator validation.</p><div class="grid">
 <div class="metric"><span data-ui>Speed (km/h)</span><strong id="speed">—</strong></div><div class="metric"><span data-ui>Gas (%)</span><strong id="gas">—</strong></div><div class="metric"><span data-ui>Brake (%)</span><strong id="brake">—</strong></div><div class="metric"><span data-ui>RPM</span><strong id="rpm">—</strong></div>
-<div class="metric"><span data-ui>Gear (raw)</span><strong id="gear">—</strong></div><div class="metric"><span data-ui>Steering (raw)</span><strong id="steering">—</strong></div><div class="metric"><span data-ui>Fuel (raw)</span><strong id="fuel">—</strong></div>
+<div class="metric"><span data-ui>Gear</span><strong id="gear">—</strong></div><div class="metric"><span data-ui>Steering (raw)</span><strong id="steering">—</strong></div><div class="metric"><span data-ui>Fuel (raw)</span><strong id="fuel">—</strong></div>
 </div></section>
 <details class="panel"><summary data-ui>Capture diagnostics</summary><p id="timer" class="muted" data-ui>Timer: not started</p><div class="grid">
 <div class="metric"><span data-ui>Est. gaps</span><strong id="gaps">0</strong></div><div class="metric"><span data-ui>Unstable reads</span><strong id="unstable">0</strong></div><div class="metric"><span data-ui>ID resets</span><strong id="resets">0</strong></div><div class="metric"><span data-ui>Polling (Hz)</span><strong id="pollRate">—</strong></div><div class="metric"><span data-ui>Estimated source loss (%)</span><strong id="loss">—</strong></div>

@@ -1,3 +1,9 @@
+// Assetto Corsa shared memory gear field (labs.assettocorsa.jp/documents/reference/shared_memory).
+function gearLabel(raw) {
+    if (!Number.isInteger(raw) || raw < 0 || raw > 11) return '—';
+    return raw === 0 ? 'R' : raw === 1 ? 'N' : String(raw - 1);
+}
+
 // Post-session review. The local map follows the shared time cursor; the overview and charts are cached.
 function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     'use strict';
@@ -110,6 +116,11 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         if (after && after[0] === seconds) return {before: after, after, weight: 0};
         if (!before || !after || before[segmentColumn] !== after[segmentColumn]) return null;
         return {before, after, weight: (seconds - before[0]) / (after[0] - before[0])};
+    }
+
+    function gearAt(rows, seconds) {
+        const i = atOrAfter(rows, seconds);
+        return gearLabel((rows[i]?.[0] === seconds ? rows[i] : rows[i - 1])?.[1]);
     }
 
     function valueAt(pair, column, wheel) {
@@ -418,6 +429,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
         const primary = bracket(data.samples, time, 4);
         const instruments = bracket(data.instruments || [], time, 1);
         el('analysisSpeed').textContent = uiNumber(valueAt(primary, 1), 1);
+        el('analysisGear').textContent = primary ? gearAt(data.gearChanges || [], time) : '—';
         updateTyres(instruments, valueAt(primary, 5));
         const longitudinal = route?.longitudinal ?? valueAt(instruments, 2);
         const lateral = route?.lateral ?? valueAt(instruments, 3);
@@ -457,6 +469,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics) {
     });
 
     function clearPlots() {
+        el('analysisGear').textContent = '—';
         if (data && activeKey !== null) savedTimes.set(activeKey, time);
         activeKey = null;
         resizeObserver?.disconnect();

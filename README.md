@@ -50,6 +50,10 @@ The desktop keeps the original ZIP in the `mobile` subfolder of the recording di
 
 [Mobile format, import limits and verification](docs/MOBILE.md)
 
+### Gear indicator
+
+Live telemetry and the speed card in simulator review show R, N or the forward gear number. Review uses the last recorded shift at the cursor, including in older CSVs with `gear_raw`. A dash indicates missing data or a gap.
+
 ### Tyres in recording history
 
 At the start of a recording, the logger saves the game's tyre labels in `recordingFile.metadata.tyres` in the diagnostics JSON. EVO can report `front` and `rear` separately. Rally has a single `name`. These experimental fields may contain a category such as Soft or be empty. The logger keeps the reported value. Start a new recording after changing tyres and keep the diagnostics alongside the CSV.
@@ -271,6 +275,10 @@ Chrome может заблокировать скачивание ZIP-архив
 [Мобильный формат, ограничения импорта и проверка](docs/MOBILE.md)
 
 <a name="шины-в-истории-заездов--tyres-in-recording-history"></a>
+
+### Индикатор передачи
+
+В живых показаниях и рядом со скоростью в разборе видны R, N или номер передачи. При перемотке отображается передача на момент курсора, в том числе в старых CSV с `gear_raw`. При отсутствии данных или в разрыве записи виден прочерк.
 
 ### Шины в истории заездов
 

@@ -223,7 +223,9 @@
         el('gas').textContent = uiNumber(frame?.gas * 100, 0);
         el('brake').textContent = uiNumber(frame?.brake * 100, 0);
         el('rpm').textContent = uiNumber(frame?.rpm, 0);
-        el('gear').textContent = uiNumber(frame?.gearRaw, 0);
+        const cleared = frame?.gearRaw === 0 && !frame.rpm && !frame.speedKmh && !frame.gas &&
+            !frame.brake && !frame.steeringRaw && !frame.fuel;
+        el('gear').textContent = cleared ? '—' : gearLabel(frame?.gearRaw);
         el('steering').textContent = uiNumber(frame?.steeringRaw, 3);
         el('fuel').textContent = uiNumber(frame?.fuel);
     }

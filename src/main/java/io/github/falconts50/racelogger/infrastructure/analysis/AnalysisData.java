@@ -8,7 +8,14 @@ import java.util.List;
 /** Times are recording-relative seconds. Primary rows end with segment and optional steering command. */
 public record AnalysisData(double durationSeconds, List<double[]> samples, List<TrackPoint> trajectory,
                            String trajectoryNotice, List<InstrumentPoint> instruments, boolean nativeWheelSpeeds, List<EvoLap> laps,
-                           List<double[]> evoProgress, List<EvoAid> evoAids) {
+                           List<double[]> evoProgress, List<EvoAid> evoAids, List<double[]> gearChanges) {
+    public AnalysisData(double durationSeconds, List<double[]> samples, List<TrackPoint> trajectory,
+                        String trajectoryNotice, List<InstrumentPoint> instruments, boolean nativeWheelSpeeds,
+                        List<EvoLap> laps, List<double[]> evoProgress, List<EvoAid> evoAids) {
+        this(durationSeconds, samples, trajectory, trajectoryNotice, instruments, nativeWheelSpeeds,
+                laps, evoProgress, evoAids, List.of());
+    }
+
     public AnalysisData(double durationSeconds, List<double[]> samples, List<TrackPoint> trajectory,
                         String trajectoryNotice, List<InstrumentPoint> instruments, boolean nativeWheelSpeeds) {
         this(durationSeconds, samples, trajectory, trajectoryNotice, instruments, nativeWheelSpeeds,

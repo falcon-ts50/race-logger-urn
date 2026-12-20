@@ -73,10 +73,11 @@ public final class RallyAnalysisReader {
             var diagnostic = evoIndex(primaryStamp, duration, cancelled);
             return new AnalysisData(duration, samples, diagnostic.trajectory(),
                     diagnostic.trajectory().isEmpty() ? "No usable EVO positions in this segment." : null,
-                    diagnostic.instruments(), true, diagnostic.laps(), diagnostic.progress(), diagnostic.aids());
+                    diagnostic.instruments(), true, diagnostic.laps(), diagnostic.progress(), diagnostic.aids(), primary.gearChanges());
         }
         if (evo || probeCsv == null || samples.isEmpty())
-            return new AnalysisData(duration, samples, List.of(), null, List.of(), evo);
+            return new AnalysisData(duration, samples, List.of(), null, List.of(), evo,
+                    List.of(), List.of(), List.of(), primary.gearChanges());
 
         try {
             var files = new FilesKey(primaryStamp, FileStamp.read(probeCsv));
@@ -88,10 +89,12 @@ public final class RallyAnalysisReader {
             double end = trajectory.isEmpty() ? duration : Math.max(duration, trajectory.getLast().seconds());
             if (!channels.instruments().isEmpty()) end = Math.max(end, channels.instruments().getLast().seconds());
             return new AnalysisData(end, samples, trajectory,
-                    trajectory.isEmpty() ? "No usable positions in the channel capture." : null, channels.instruments(), false);
+                    trajectory.isEmpty() ? "No usable positions in the channel capture." : null, channels.instruments(), false,
+                    List.of(), List.of(), List.of(), primary.gearChanges());
         } catch (IOException | IllegalArgumentException malformedProbe) {
             // Primary signals remain useful when an optional sidecar is damaged or uses a different layout.
-            return new AnalysisData(duration, samples, List.of(), "The channel capture could not be read.", List.of(), false);
+            return new AnalysisData(duration, samples, List.of(), "The channel capture could not be read.", List.of(), false,
+                    List.of(), List.of(), List.of(), primary.gearChanges());
         }
     }
 

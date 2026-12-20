@@ -1059,6 +1059,30 @@ const straightPass = {
     samples: [[0, 10, 0, 0, 0, 0], [50, 10, 0, 0, 0, 0]],
     trajectory: Array.from({length: 51}, (_, t) => [t, 10 * t, 0, 0, 0, 0, 1, 0, 0, 0, 10, 0, 10 * t])
 };
+test('gear follows discrete shifts, backward seeks and gaps', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('latest')]);
+    await p.respond(p.take('/api/sessions/latest/analysis'), {...analysisData,
+        gearChanges: [[0, 0], [.5, 1], [1, 2], [1.5, 4], [3, -1], [4, 99]]});
+    for (const [seconds, expected] of [[0, 'R'], [.5, 'N'], [1, '1'], [1.49, '1'], [1.5, '3'],
+        [2.5, '—'], [3, '—'], [4, '—'], [.75, 'N']]) {
+        timeAt(p, seconds);
+        assert.equal(p.el('analysisGear').textContent, expected);
+    }
+});
+
+test('live gear distinguishes reverse from cleared physics', async () => {
+    const p = page();
+    const live = status();
+    live.recording.latest = {gearRaw: 0, rpm: 900};
+    await p.ready({recording: live});
+    assert.equal(p.el('gear').textContent, 'R');
+    live.recording.latest = {gearRaw: 0, rpm: 0};
+    await p.fresh(live);
+    assert.equal(p.el('gear').textContent, '—');
+});
+
 function timeAt(p, time) {
     p.el('analysisTime').value = String(time);
     p.el('analysisTime').oninput();

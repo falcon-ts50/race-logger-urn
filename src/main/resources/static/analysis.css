@@ -121,6 +121,12 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .pedal-frame { min-height: 110px; margin-top: 10px; flex: 1; }
 #pedalNotice { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
 .chart-marker { top: 8px; bottom: 23px; width: 1px; background: var(--control-rule); }
+.speed-heading, .gear-reading { display: flex; align-items: center; gap: 4px; }
+.speed-heading { flex-wrap: wrap; justify-content: space-between; margin-bottom: 4px; }
+.speed-heading h3 { margin: 0; }
+.gear-reading { color: var(--muted); font-size: 12px; }
+.gear-reading strong { min-width: 1.5em; text-align: center; font-size: 19px; line-height: 1.4;
+    border: 1px solid var(--accent); border-radius: 6px; color: var(--ink); }
 .speed-reading, .slip-reading { display: flex; align-items: baseline; gap: 4px; color: var(--muted); }
 .speed-reading strong { font-size: clamp(30px, 3.2vw, 49px); line-height: 1.15; font-weight: 700; color: var(--ink); letter-spacing: -.04em; }
 .speed-reading span { font-size: 12px; }
