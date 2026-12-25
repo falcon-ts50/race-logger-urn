@@ -5,11 +5,14 @@ import io.github.falconts50.racelogger.infrastructure.persistence.CsvRecordingSt
 import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import io.github.falconts50.racelogger.domain.SessionMetadata;
 import java.time.Instant;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -226,6 +229,72 @@ class EvoRecordingAnalysisTest {
         // Counter became 2 at 0.43 s but crossing was at 0.31 s.
         assertThat(afterWrapCount.endSeconds()).isCloseTo(.31, offset(.000001));
         assertThat(result.laps().getLast().complete()).isFalse();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RecordingCsvFormat.class, names = {"EVO_DIAGNOSTIC", "EVO_EXTENDED"})
+    void lateOutlapClockResetPreservesTheFirstTimedLap(RecordingCsvFormat format) throws Exception {
+        // Join an active session. The invalid out-lap ends at 120 ms, but its clock
+        // briefly goes negative 198 ms later. The counter stays at zero until the next finish.
+        var laps = readLaps(format,
+                new LapTick(0, .95f, 60_000, false, true),
+                new LapTick(100, .999f, 60_100, false, false),
+                new LapTick(120, .001f, 60_120, false, false),
+                new LapTick(318, .003f, -23, true, false),
+                new LapTick(335, .004f, 34, true, false),
+                new LapTick(500, .50f, 52_000, true, false),
+                new LapTick(700, .75f, 80_000, true, false),
+                new LapTick(900, .999f, 111_700, true, false),
+                new LapTick(920, .001f, 111_720, true, false),
+                new LapTick(1120, .004f, 82, true, false, 1, 111_753));
+
+        assertThat(laps).containsExactly(
+                new AnalysisData.EvoLap(1, 0, .120, null, false, false, true),
+                new AnalysisData.EvoLap(2, .120, .920, 111_753, true, true, false),
+                new AnalysisData.EvoLap(3, .920, 1.120, null, false, false, false));
+    }
+
+    @Test
+    void clockAloneRequiresAnUninterruptedFirstCrossingWithinTheConfirmationWindow() throws Exception {
+        var approach = new LapTick(0, .999f, 50_000, false, false);
+        var crossing = new LapTick(20, .001f, 50_020, false, false);
+        var reset = new LapTick(150, .005f, 20, true, false);
+        var format = RecordingCsvFormat.EVO_EXTENDED;
+        assertThat(readLaps(format, approach, crossing,
+                new LapTick(100, .004f, 50_100, false, true), reset)).hasSize(1);
+        assertThat(readLaps(format, approach, crossing,
+                new LapTick(400, .004f, 20, true, false))).hasSize(1); // graphics gap
+        assertThat(readLaps(format, approach, crossing,
+                new LapTick(220, .004f, 50_220, false, false),
+                new LapTick(420, .006f, 50_420, false, false),
+                new LapTick(620, .008f, 50_620, false, false),
+                new LapTick(780, .010f, 20, true, false))).hasSize(1); // reset after 760 ms
+        assertThat(readLaps(format,
+                new LapTick(0, .999f, 50_000, true, false, 3, 90_000),
+                new LapTick(20, .001f, 50_020, true, false, 3, 90_000),
+                new LapTick(150, .005f, 20, true, false, 3, 90_000))).hasSize(1);
+    }
+
+    private record LapTick(int ms, float pos, int clock, boolean valid, boolean pit, int count, int last) {
+        LapTick(int ms, float pos, int clock, boolean valid, boolean pit) {
+            this(ms, pos, clock, valid, pit, 0, 0);
+        }
+    }
+
+    private List<AnalysisData.EvoLap> readLaps(RecordingCsvFormat format, LapTick... ticks) throws Exception {
+        var path = directory.resolve("laps.csv");
+        try (var writer = Files.newBufferedWriter(path)) {
+            writer.write(format.header());
+            writer.newLine();
+            for (var tick : ticks) {
+                var graphics = new TelemetryFrame.EvoDiagnostics(tick.ms(), 2, tick.count(),
+                        tick.clock(), tick.last(), 0, tick.pos(), 1, false, tick.pit(),
+                        false, 5, tick.valid(), 0, 0, 0, 10 + tick.ms() * .05f, 0, 20);
+                format.write(writer, tick.ms() * 1_000_000L,
+                        new TelemetryFrame(tick.ms(), .5f, 0, 30, 5, 6000, 0, 180, null, graphics));
+            }
+        }
+        return RallyAnalysisReader.read(path, null, () -> false).laps();
     }
 
     @Test
