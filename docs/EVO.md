@@ -193,6 +193,15 @@ A synthetic regression covers a count-zero out-lap, a counter increment
 boundary is anchored to the position wrap rather than the delayed counter.
 Raw user recordings are not part of this public repository.
 
+### Delayed clock reset on the out-lap
+
+EVO can keep both `completed_laps` and `last_lap_ms` at zero and reset the clock
+several frames after the first finish crossing. The reader waits up to 750 ms
+for a nonnegative near-start clock. A pit entry, teleport or graphics gap
+cancels this confirmation. The out-lap ends at the original crossing and stays
+partial. The following lap still requires a counter increment and a reported
+lap time. This also applies when reopening existing recordings.
+
 ## Finishing an EVO recording without closing Race Logger (11 Dec 2026)
 
 A real Ford Mustang GT3 / Spa-Francorchamps recording from the 11 Dec ZIP contained
