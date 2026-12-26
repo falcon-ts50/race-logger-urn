@@ -32,6 +32,7 @@
         el('finishRecording').disabled = !available || !recordingId || !active || state === 'STOPPING';
         uiSetText(el('toggleAuto'), autoEnabled ? 'Pause automatic recording' : 'Enable automatic recording');
         el('toggleAuto').setAttribute('aria-pressed', String(autoEnabled));
+        renderRecordingLimit();
         el('exit').disabled = !pageAvailable || !application || pendingCommand !== null
             || !['none', 'uncertain'].includes(exitPhase);
         uiSetText(el('exit'), exitPhase === 'uncertain' ? 'Retry exit' : 'Exit application');
@@ -50,6 +51,36 @@
             cancelDelete();
             uiSetText(el('deleteNotice'), 'Deletion cancelled. Wait until recording has stopped.');
         }
+    }
+
+    function renderRecordingLimit() {
+        const panel = el('recordingLimit');
+        const resume = el('resumeAfterLimit');
+        // The last completed recording stays in /status while detection waits for the next run.
+        const stopped = supported && state === 'COMPLETED' && lastStatus?.timeLimitReached && !autoEnabled;
+        panel.hidden = !supported || (!stopped && !['IDLE', 'STARTING', 'RECORDING'].includes(state));
+        resume.hidden = !stopped;
+        resume.disabled = !stopped || el('toggleAuto').disabled;
+        if (!stopped) uiSetText(el('limitError'), '');
+        if (panel.hidden) return;
+
+        const remaining = lastStatus.recordingLimitSeconds - lastStatus.recording.elapsedSeconds;
+        const running = state === 'RECORDING' && lastStatus.recording.recordingId === recordingId
+            && Number.isFinite(remaining);
+        const soon = running && remaining <= 5 * 60;
+        panel.setAttribute('data-warning', String(stopped || soon));
+        el('limitCountdown').hidden = !running;
+        if (running) {
+            const seconds = Math.max(0, Math.ceil(remaining));
+            const clock = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+            if (el('limitTime').textContent !== clock) el('limitTime').textContent = clock;
+        }
+        uiSetText(el('limitTitle'), stopped ? 'Recording stopped and was saved at the 1-hour limit.'
+            : soon ? 'Recording will stop in 5 minutes or less at the 1-hour limit.'
+                : 'Recording stops automatically after 1 hour, including pauses.');
+        uiSetText(el('limitHelp'), stopped
+            ? 'Enable automatic recording to continue in a new file when the game sends telemetry.'
+            : 'Once recording stops, select “Enable automatic recording” to continue in a new file.');
     }
 
     function automation(value) {
@@ -582,6 +613,12 @@
         return mutate('/api/recording/auto/' + !autoEnabled, automation, {
             errorText: error => error.status === 409
                 ? 'Wait for the recording to finish before enabling automatic recording' : '{reason}'
+        });
+    };
+    el('resumeAfterLimit').onclick = () => {
+        if (el('resumeAfterLimit').disabled) return;
+        return mutate('/api/recording/auto/true', automation, {
+            noticeId: 'limitError', errorText: () => 'Could not enable automatic recording. Try again.'
         });
     };
     el('exit').onclick = exitApplication;

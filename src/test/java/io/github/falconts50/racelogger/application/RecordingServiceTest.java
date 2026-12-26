@@ -81,6 +81,7 @@ class RecordingServiceTest {
             service.stop();
             await(() -> service.status().state() == RecordingStatus.State.COMPLETED);
             assertThat(service.active(id)).isFalse();
+            assertThat(service.liveStatus()).isEqualTo(new RecordingService.LiveStatus(service.status(), 3600, false));
             assertThat(closed).isTrue();
             assertThat(store.list()).containsExactly(id);
             var lines = Files.readAllLines(store.path(id));

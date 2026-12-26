@@ -39,8 +39,10 @@ public final class RecordingController {
 
     @GetMapping("/status")
     public Map<String, Object> status() {
+        var live = service.liveStatus();
         return Map.of("captureSupported", service.supported(), "simulator", automatic.simulatorName(),
-                "recording", service.status(), "autoRecording", automatic.status());
+                "recording", live.recording(), "autoRecording", automatic.status(),
+                "recordingLimitSeconds", live.limitSeconds(), "timeLimitReached", live.timeLimitReached());
     }
 
     @GetMapping("/telemetry/live")
