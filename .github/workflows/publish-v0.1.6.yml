@@ -54,7 +54,17 @@ jobs:
           test -s dist/RaceLogger/RaceLoggerDebug.exe
           test -s dist/RaceLogger/runtime/bin/server/jvm.dll
           test -s dist/RaceLogger/app/race-logger-0.1.6.jar
-          unzip -p dist/RaceLogger/app/race-logger-0.1.6.jar BOOT-INF/classes/META-INF/build-info.properties | tr -d '\r' | grep -Fx 'build.version=0.1.6'
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile('dist/RaceLogger/app/race-logger-0.1.6.jar') as jar:
+              candidates = [p for p in jar.namelist() if p in (
+                  'META-INF/build-info.properties', 'BOOT-INF/classes/META-INF/build-info.properties')]
+              print('Build metadata', candidates)
+              assert len(candidates) == 1
+              version = [line for line in jar.read(candidates[0]).decode('utf-8').splitlines() if line.startswith('build.version=')]
+              print(version)
+              assert version == ['build.version=0.1.6']
+          PY
           (cd dist && zip -qr "../$ASSET" RaceLogger)
           unzip -tq "$ASSET"
           sha256sum "$ASSET" | tee checksum
