@@ -30,7 +30,7 @@ public final class EvoTelemetrySourceFactory implements TelemetrySourceFactory {
     private TelemetrySource open(boolean requireLive) throws IOException {
         if (!supported()) throw new IOException("Assetto Corsa EVO shared memory requires Windows x64");
         try {
-            var graphics = WindowsMapping.open("Local\\acevo_pmf_graphics", EvoPages.GRAPHICS_SIZE);
+            var graphics = openGraphics();
             try {
                 var lifetime = EvoProcessLifetime.attach();
                 if (requireLive && !EvoPages.live(graphics.data()))
@@ -47,6 +47,23 @@ public final class EvoTelemetrySourceFactory implements TelemetrySourceFactory {
             throw failure;
         } catch (Throwable failure) {
             throw new IOException("Cannot initialize Assetto Corsa EVO telemetry mappings", failure);
+        }
+    }
+
+    private static WindowsMapping openGraphics() throws Throwable {
+        String name = "Local\\acevo_pmf_graphics";
+        try {
+            return WindowsMapping.open(name, EvoPages.GRAPHICS_SIZE);
+        } catch (TelemetryUnavailableException absent) {
+            throw absent;
+        } catch (IOException extended) {
+            // Older builds publish a shorter page. Request a bounded view of the known prefix.
+            try {
+                return WindowsMapping.open(name, EvoPages.LEGACY_GRAPHICS_SIZE);
+            } catch (IOException legacy) {
+                legacy.addSuppressed(extended);
+                throw legacy;
+            }
         }
     }
 

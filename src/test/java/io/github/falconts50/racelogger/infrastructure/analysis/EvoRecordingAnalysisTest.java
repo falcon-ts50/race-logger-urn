@@ -275,6 +275,45 @@ class EvoRecordingAnalysisTest {
                 new LapTick(150, .005f, 20, true, false, 3, 90_000))).hasSize(1);
     }
 
+    @Test
+    void aRestartInTheSameFileRearmsTheInitialCrossing() throws Exception {
+        var laps = readLaps(RecordingCsvFormat.EVO_EXTENDED,
+                new LapTick(0, .999f, 90_000, true, false, 12, 90_000),
+                new LapTick(20, .001f, 20, true, false, 13, 90_000),
+                new LapTick(100, .013f, 0, false, true),
+                new LapTick(300, .999f, 65_000, false, false),
+                new LapTick(320, .001f, 65_020, false, false),
+                new LapTick(500, .004f, 50, true, false),
+                new LapTick(700, .999f, 108_700, true, false),
+                new LapTick(720, .001f, 108_720, true, false),
+                new LapTick(900, .004f, 82, true, false, 1, 108_870));
+        assertThat(laps).hasSize(4);
+        assertThat(laps.get(1).complete()).isFalse();
+        assertThat(laps.get(2)).isEqualTo(new AnalysisData.EvoLap(3, .320, .720, 108_870, true, true, false));
+    }
+
+    @Test
+    void aSpectatorFinishInTheBoxCannotStartALapEvenWhenTheCounterAdvances() throws Exception {
+        var path = directory.resolve("garage.csv");
+        var format = RecordingCsvFormat.EVO_EXTENDED;
+        try (var writer = Files.newBufferedWriter(path)) {
+            writer.write(format.header());
+            writer.newLine();
+            for (int i = 0; i < 6; i++) {
+                var graphics = new TelemetryFrame.EvoDiagnostics(i, 2, 11 + i / 2, i % 2 == 0 ? 10 : 90_000,
+                        90_000, 0, i % 2 == 0 ? .001f : .999f, 4, true, true, false, 5, true,
+                        0, 0, 0, 100 + i, 0, 10);
+                format.write(writer, i * 100_000_000L,
+                        new TelemetryFrame(i, 0, 0, 30, 1, 800, 0, .001f, null, graphics));
+            }
+        }
+        var data = RallyAnalysisReader.read(path, null, () -> false);
+        assertThat(data.laps()).containsExactly(new AnalysisData.EvoLap(1, 0, .5, null, false, false, true));
+        assertThat(data.evoProgress()).isEmpty();
+        assertThat(data.trajectory()).isEmpty();
+        assertThat(data.instruments()).hasSize(6);
+    }
+
     private record LapTick(int ms, float pos, int clock, boolean valid, boolean pit, int count, int last) {
         LapTick(int ms, float pos, int clock, boolean valid, boolean pit) {
             this(ms, pos, clock, valid, pit, 0, 0);

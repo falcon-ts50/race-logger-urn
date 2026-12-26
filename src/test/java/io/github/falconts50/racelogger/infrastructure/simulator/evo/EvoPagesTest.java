@@ -104,6 +104,81 @@ class EvoPagesTest {
     }
 
     @Test
+    void followsBothWordsOfThePlayerIdEvenWhenSlotsMove() {
+        try (var arena = Arena.ofConfined()) {
+            var physics = arena.allocate(EvoPages.PHYSICS_SIZE, 4);
+            var page = arena.allocate(EvoPages.GRAPHICS_SIZE, 4);
+            page.set(INT, 4, 2);
+            page.set(ValueLayout.JAVA_BYTE, 3852, (byte) 2);
+            page.set(INT, 8, 41);
+            page.set(INT, 20, 42);
+            page.set(INT, 24, 41);
+            page.set(INT, 36, 42);
+            page.set(INT, 3940, 41); // Same first word, different driver.
+            page.set(FLOAT, 3124, -999);
+            page.set(INT, 3940 + 59 * 16, 41);
+            page.set(INT, 3940 + 59 * 16 + 12, 42);
+            page.set(FLOAT, 3124 + 59 * 12, 150);
+            page.set(FLOAT, 3128 + 59 * 12, 20);
+            page.set(FLOAT, 3132 + 59 * 12, -60);
+            var info = EvoPages.read(physics, page.asReadOnly()).evoDiagnostics();
+            assertThat(info.candidateCarX()).isEqualTo(150);
+            assertThat(info.candidateCarY()).isEqualTo(20);
+            assertThat(info.candidateCarZ()).isEqualTo(-60);
+            page.set(INT, 3940 + 12, 42); // Duplicate during a slot update.
+            assertThat(EvoPages.read(physics, page).evoDiagnostics().candidateCarX()).isZero();
+            page.set(INT, 3940 + 59 * 16 + 12, 0);
+            assertThat(EvoPages.read(physics, page).evoDiagnostics().candidateCarX()).isEqualTo(-999);
+            page.set(INT, 3940 + 12, 0);
+            assertThat(EvoPages.read(physics, page).evoDiagnostics().candidateCarX()).isZero();
+        }
+    }
+
+    @Test
+    void legacyCoordinatesAreUsedOnlyForAnUnambiguousSingleCar() {
+        try (var arena = Arena.ofConfined()) {
+            var physics = arena.allocate(EvoPages.PHYSICS_SIZE, 4);
+            var page = arena.allocate(3944, 4);
+            page.set(INT, 4, 2);
+            page.set(FLOAT, 3124, 120);
+            page.set(FLOAT, 1244, .45f);
+            assertThat(EvoPages.read(physics, page).evoDiagnostics().candidateCarX()).isEqualTo(120);
+            page.set(ValueLayout.JAVA_BYTE, 3852, (byte) 2);
+            var unknown = EvoPages.read(physics, page).evoDiagnostics();
+            assertThat(unknown.candidateCarX()).isZero();
+            assertThat(unknown.normalizedPosition()).isEqualTo(.45f);
+            page.set(ValueLayout.JAVA_BYTE, 3852, (byte) 0);
+            page.set(FLOAT, 3124 + 12, 72);
+            assertThat(EvoPages.read(physics, page).evoDiagnostics().candidateCarX()).isZero();
+        }
+    }
+
+    @Test
+    void observingAnotherCarDoesNotRecordItsLapsAsThePlayers() {
+        try (var arena = Arena.ofConfined()) {
+            var physics = arena.allocate(EvoPages.PHYSICS_SIZE, 4);
+            var page = arena.allocate(EvoPages.GRAPHICS_SIZE, 4);
+            physics.set(INT, 20, 2200);
+            page.set(INT, 4, 2);
+            page.set(INT, 8, 10);
+            page.set(INT, 24, 11);
+            page.set(INT, 2384, 9);
+            page.set(INT, 188, 1200);
+            page.set(INT, 2396, 92000);
+            page.set(FLOAT, 1244, .01f);
+            page.set(FLOAT, 3124, 221);
+            var frame = EvoPages.read(physics, page);
+            assertThat(frame.rpm()).isEqualTo(2200);
+            var info = frame.evoDiagnostics();
+            assertThat(info.normalizedPosition()).isEqualTo(-1);
+            assertThat(info.completedLaps()).isZero();
+            assertThat(info.currentLapTimeMs()).isZero();
+            assertThat(info.lastLapTimeMs()).isZero();
+            assertThat(info.candidateCarX()).isZero();
+        }
+    }
+
+    @Test
     void readsCarFromGraphicsAndTrackFromStaticWithoutTakingMalformedLabels() {
         try (var arena = Arena.ofConfined()) {
             var staticPage = arena.allocate(EvoPages.STATIC_SIZE);

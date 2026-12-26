@@ -36,7 +36,7 @@ Earlier EVO builds wrote to `~/RaceLogger/evo/recordings`. Those runs appear aut
 
 The experimental EVO recording profile appends 19 diagnostic columns to the original 13-column EVO CSV (32 columns total). Existing 13-column EVO files remain readable. The extra columns include graphics packet ID, graphics status, completed lap count, current and last lap times (milliseconds), track distance and normalized position, car location, pit flags, ABS activation and configured level, lap validity, three native acceleration components (in g), and three candidate slot-zero coordinates.
 
-**Important:** `evo_candidate_slot0_*` is the first entry in EVO's car coordinate array, **not yet a verified player-car position** in multiclass/multiplayer sessions. Do not treat it as the definitive trajectory until cross-checked against the driven car. Acceleration axes and signs are also uncalibrated. The extended CSV is diagnostic input for upcoming analysis and does not yet enable the map or G-G widget.
+Older builds used the first element of the coordinate array for `evo_candidate_slot0_*`. It can belong to a different driver. The current reader and the compatibility rules for those columns are described below.
 
 The capture still ends on non-LIVE graphics status, including PAUSE. Preserve the accompanying diagnostics JSON and application log, and record wall-clock timestamps when opening settings, pausing, teleporting and driving into pit lane. The status column only covers accepted LIVE frames; it is not a transition event journal. The 333 Hz physics polling does not imply graphics updates at 333 Hz.
 
@@ -75,7 +75,7 @@ New EVO captures use a new **45-column EVO_EXTENDED CSV**, while old 13-column E
 - `evo_slip_ratio_{fl,fr,rl,rr}`: raw slip ratio, candidate offsets 640–652 bytes, **raw units**, not yet a calibrated percentage/threshold.
 - `evo_tc_active`: graphics TC intervention flag at byte offset 45, separate from the configured TC level.
 
-EVO physics mapping is now 800 bytes, graphics mapping remains 3944 bytes. Layout described by the v0.6 public SharedFileOut.h interface (2026-03-31), with field positions cross-checked against the published [RaceIQ v0.24.1 EVO structures](https://github.com/SpeedHQ/RaceIQ/blob/v0.24.1/packages/capture-formats/src/ac-evo/structs.ts). The implementation independently reads the memory layout; no third-party parser logic was reused.
+The original extended profile used an 800-byte physics view and a 3944-byte graphics view. The v0.6 public SharedFileOut.h interface (2026-03-31) and [RaceIQ v0.24.1 EVO structures](https://github.com/SpeedHQ/RaceIQ/blob/v0.24.1/packages/capture-formats/src/ac-evo/structs.ts) describe the prefix. The implementation independently reads the memory layout.
 
 A tyre sensor is shown only when its float is finite and physically plausible; all-zero arrays are missing data, **not** 0 °C or 0 psi. Pressure and core units are provisional until compared to the game's HUD/setup. A full-span 45-column CSV preserves all raw numeric readings; view-level plausibility checks do not modify source data.
 
@@ -166,6 +166,35 @@ CSV. This is native Windows API/packaging coverage, not an actual EVO game test.
 User check for the test ZIP: drive, open settings for more than five seconds,
 resume (same recording), exit EVO completely (recording completes in a few
 seconds), then reopen EVO (new recording). Keep the previous ZIP and recordings.
+
+## Player coordinates and the start line
+
+The graphics view can include 60 coordinate triples at byte 3124 and a matching
+table of 16-byte car IDs at 3940. The collector requests 4900 bytes and falls back
+to the older 3944-byte view. It matches both words of the player's ID on each
+read. If the ID table is unavailable, the first slot is usable only with no
+evidence of another car. A missing or ambiguous match yields zero XYZ. A foreign
+camera focus sets `evo_npos` to -1 to exclude its timing. Physics is still saved.
+The existing CSV headers, including `evo_candidate_slot0_*`, remain unchanged.
+
+The layout is experimental. Field definitions were checked against
+[dSyncro's public layout](https://github.com/dSyncro/acevo-shared-memory/blob/9d54c2fea714e407e0bd3b8f8192a733b2df900f/src/bindings/source/wrapper.hpp)
+and [RaceIQ's offset descriptions](https://github.com/SpeedHQ/RaceIQ/blob/08024f36451b99ab138b0c697a30c7bcb453b616/packages/capture-formats/src/ac-evo/structs.ts).
+Confirm slot selection in a live multi-car session on Windows.
+
+The overview uses one observed start/finish location from a complete lap,
+preferring a valid one. Pit-box wraps and stationary crossings cannot start laps.
+Resetting the lap count to zero and clearing the previous time re-arms detection
+of the out-lap. A teleport still breaks the route.
+
+For saved recordings the reader compares each map step to distance integrated
+from player speed. A cumulative absolute error over 20% (20 m minimum tolerance)
+marks the section as unreliable. For a complete lap only, normalized progress
+can give an approximate position along a continuous valid lap from the same
+file. Progress must cover the lap and agree with the reference length and
+player speed within 10% cumulative error. The map names that reference lap.
+This estimate cannot recover the driver's racing line. Without sufficient
+evidence, the position is left blank. Original CSV files are never rewritten.
 
 ## EVO finish timing: before *or* after position wrap (11 Dec 2026)
 

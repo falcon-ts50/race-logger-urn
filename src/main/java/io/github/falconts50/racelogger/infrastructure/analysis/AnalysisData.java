@@ -37,7 +37,17 @@ public record AnalysisData(double durationSeconds, List<double[]> samples, List<
 
     /** Lap identity is local to the physical CSV segment; incomplete/out-laps are never ranked. */
     public record EvoLap(int number, double startSeconds, double endSeconds,
-                         Integer lapTimeMs, boolean complete, boolean valid, boolean pit) {}
+                         Integer lapTimeMs, boolean complete, boolean valid, boolean pit,
+                         Integer referenceLap) {
+        public EvoLap(int number, double startSeconds, double endSeconds,
+                      Integer lapTimeMs, boolean complete, boolean valid, boolean pit) {
+            this(number, startSeconds, endSeconds, lapTimeMs, complete, valid, pit, null);
+        }
+
+        EvoLap projectedOn(int reference) {
+            return new EvoLap(number, startSeconds, endSeconds, lapTimeMs, complete, valid, pit, reference);
+        }
+    }
 
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     @JsonPropertyOrder({"seconds", "rpm", "candidates"})
