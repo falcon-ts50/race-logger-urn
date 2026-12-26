@@ -14,13 +14,15 @@ class EvoRouteTest {
     void projectsOnlyMatchingProgressAndPreservesThePlayersSignals() {
         var laps = new ArrayList<>(List.of(lap(1), lap(2), lap(3)));
         var rows = new ArrayList<EvoRoute.Sample>();
-        for (int i = 0; i < 100; i++) rows.add(sample(i, i * 2, i / 100., 1));
+        // The first sample is just past the line and the last is inside the finish window.
+        for (int i = 0; i < 100; i++) rows.add(sample(i, i * 2, i / 100. + .001, 1));
         for (int i = 0; i < 100; i++) {
             // Same total distance but a different car's motion and a different start.
-            int x = 900 + (i / 2) * 4;
-            rows.add(sample(i + 100, x, i / 100. + .002, 2));
+            int x = 900 + (i == 99 ? 198 : (i / 2) * 4);
+            rows.add(sample(i + 100, x, i / 100. + .003, 2));
         }
-        for (int i = 0; i < 100; i++) rows.add(sample(i + 200, Double.NaN, .5, 3));
+        // Finish coverage alone is insufficient if progress jumps over half the lap.
+        for (int i = 0; i < 100; i++) rows.add(sample(i + 200, Double.NaN, i < 50 ? .001 : .999, 3));
         var verified = EvoRoute.verify(rows, laps);
         assertThat(verified).hasSize(200);
         assertThat(laps.getFirst().referenceLap()).isNull();
