@@ -45,7 +45,7 @@ final class EvoAnalysisReader {
 
     static Result read(Path path, double durationSeconds, BooleanSupplier cancelled) throws IOException {
         double displayInterval = Math.max(MIN_DISPLAY_INTERVAL, durationSeconds / (MAX_DISPLAY_POINTS - 512));
-        var route = new ArrayList<TrackPoint>();
+        var route = new ArrayList<EvoRoute.Sample>();
         var readings = new ArrayList<InstrumentPoint>();
         var laps = new ArrayList<EvoLap>();
         var progress = new ArrayList<double[]>();
@@ -62,6 +62,7 @@ final class EvoAnalysisReader {
             double previousX = 0, previousZ = 0, previousPos = Double.NaN;
             double originX = Double.NaN, originZ = Double.NaN, distance = 0, lastEmit = Double.NEGATIVE_INFINITY;
             boolean startedOnLine = false, lapValid = true, lapPit = false;
+            boolean previousPosition = false;
             int previousCompletedLaps = -1;
             double counterChangeAt = Double.NaN;
             PendingCrossing pending = null;
@@ -86,33 +87,52 @@ final class EvoAnalysisReader {
                 } catch (NumberFormatException malformed) {
                     continue; // Optional graphic data must not break the primary physics analysis.
                 }
-                if (!Double.isFinite(time) || !Double.isFinite(x) || !Double.isFinite(z)
-                        || !Double.isFinite(pos) || pos < 0 || pos > 1 || !Double.isFinite(speed)
-                        || (x == 0 && z == 0) || time < 0) continue;
+                if (!Double.isFinite(time) || time < 0 || !Double.isFinite(speed)) continue;
                 lastGraphicsPacket = packet;
+                if (!Double.isFinite(pos) || pos < 0 || pos > 1) {
+                    // A change of camera can expose another driver's clock and progress.
+                    pending = null;
+                    startedOnLine = false;
+                    previousPos = counterChangeAt = Double.NaN;
+                    previousCompletedLaps = -1;
+                    if (previousPosition) segment++;
+                    previousPosition = false;
+                    continue;
+                }
+                boolean inBox = "1".equals(fields[21]);
+                boolean positioned = Double.isFinite(x) && Double.isFinite(z) && (x != 0 || z != 0)
+                        && !(inBox && speed <= 1);
                 if (Double.isNaN(firstTime)) {
                     firstTime = time;
                     lapStart = time;
+                }
+                if (positioned && Double.isNaN(originX)) {
                     originX = x;
                     originZ = z;
                 }
-                boolean inPit = "1".equals(fields[21]) || "1".equals(fields[22]);
+                boolean inPit = inBox || "1".equals(fields[22]);
                 boolean valid = "1".equals(fields[25]);
                 int completedLaps = parsePositiveInt(fields[15]);
                 int lastLapMs = parsePositiveInt(fields[17]);
                 boolean clockNearStart = currentLapMs >= 0 && currentLapMs < 3500;
                 boolean onTrackAtCountZero = completedLaps == 0 && speed > 20 && !inPit;
                 // EVO can update the counter and clock on either side of the position wrap.
-                if (previousCompletedLaps >= 0 && completedLaps > previousCompletedLaps)
+                boolean restart = previousCompletedLaps > 0 && completedLaps == 0 && lastLapMs == 0;
+                if (restart) {
+                    // The same CSV can cover consecutive sessions. Wait for a new out-lap finish.
+                    startedOnLine = false;
+                    pending = null;
+                    counterChangeAt = Double.NaN;
+                } else if (!inBox && previousCompletedLaps >= 0 && completedLaps > previousCompletedLaps)
                     counterChangeAt = time;
                 double gap = Double.isNaN(lastTime) ? 0 : time - lastTime;
-                double move = Double.isNaN(lastTime) ? 0 : Math.hypot(x - previousX, z - previousZ);
-                boolean jump = Double.isFinite(lastTime) && (gap <= 0 || gap > MAX_GRAPHICS_GAP
+                double move = positioned && previousPosition ? Math.hypot(x - previousX, z - previousZ) : 0;
+                boolean jump = restart || Double.isFinite(lastTime) && (gap <= 0 || gap > MAX_GRAPHICS_GAP
                         || move > 3 + Math.max(0, speed) / 3.6 * Math.max(gap, 0) * 4);
 
                 if (pending != null) {
                     double confirmationDelay = time - pending.crossingTime();
-                    boolean counted = completedLaps > pending.completedBefore() && lastLapMs > 0;
+                    boolean counted = !inBox && completedLaps > pending.completedBefore() && lastLapMs > 0;
                     // The initial finish may reset only the clock, several graphics ticks late.
                     // Both the crossing and the reset must be on track, without a teleport.
                     boolean outlapReset = pending.awaitingOutlapReset() && onTrackAtCountZero
@@ -132,7 +152,7 @@ final class EvoAnalysisReader {
                         lapValid = valid;
                         lapPit = inPit;
                         pending = null;
-                    } else if (confirmationDelay > LAP_CONFIRMATION_WINDOW || jump
+                    } else if (confirmationDelay > LAP_CONFIRMATION_WINDOW || jump || inBox
                             || (pending.awaitingOutlapReset() && inPit)) {
                         // An unconfirmed position reset is a discontinuity, not a counted lap.
                         lapValid &= pending.valid();
@@ -142,7 +162,8 @@ final class EvoAnalysisReader {
                 }
                 // Coordinates move continuously across start/finish while the game timer may still
                 // show the *previous* lap. Reject jumps caused by teleporting to the pit box.
-                boolean crossing = pending == null
+                // In the box the spectator feed may run laps while the player's car is stationary.
+                boolean crossing = pending == null && !inBox && speed > 1
                         && Double.isFinite(previousPos) && previousPos > .9 && pos < .1
                         && gap > 0 && gap <= MAX_GRAPHICS_GAP && !jump;
                 if (crossing) {
@@ -174,7 +195,7 @@ final class EvoAnalysisReader {
                     lapValid &= valid;
                     lapPit |= inPit;
                 }
-                if (jump) segment++;
+                if (jump || (Double.isFinite(lastTime) && positioned != previousPosition)) segment++;
                 if (!crossing && !jump) distance += move;
                 boolean absActive = "1".equals(fields[23]);
                 Boolean tcActive = !extended ? null : "1".equals(fields[44]) ? Boolean.TRUE
@@ -189,10 +210,13 @@ final class EvoAnalysisReader {
                     Float feltRight = lateral == null ? null : -lateral;
                     Float forwardX = !jump && move > .1 && speed > 8 ? (float) ((x - previousX) / move) : null;
                     Float forwardZ = !jump && move > .1 && speed > 8 ? (float) ((z - previousZ) / move) : null;
-                    route.add(new TrackPoint(time, x - originX, z - originZ, longitudinal, segment,
+                    // Missing XYZ must not discard a valid lap clock, pedal or tyre sample.
+                    var point = new TrackPoint(time, positioned ? x - originX : Double.NaN,
+                            positioned ? z - originZ : Double.NaN, longitudinal, segment,
                             feltRight, forwardX, forwardZ, null, segment,
-                            null, null, distance));
-                    progress.add(new double[]{time, pos});
+                            null, null, distance);
+                    route.add(new EvoRoute.Sample(point, pos, speed / 3.6, restart));
+                    if (!inBox) progress.add(new double[]{time, pos});
                     Float[] pressures = extended ? tyreValues(fields, 32, 1, 100) : null;
                     Float[] coreTemperatures = extended ? tyreValues(fields, 36, -30, 180) : null;
                     readings.add(new InstrumentPoint(time, segment, longitudinal, feltRight,
@@ -206,6 +230,7 @@ final class EvoAnalysisReader {
                 previousTc = tcActive;
                 previousX = x;
                 previousZ = z;
+                previousPosition = positioned;
                 previousPos = pos;
                 previousCompletedLaps = completedLaps;
                 lastTime = time;
@@ -215,9 +240,8 @@ final class EvoAnalysisReader {
             }
         }
         RallyAnalysisReader.checkCancelled(cancelled);
-        // A stationary trace contains valid position samples but is not a useful trajectory.
-        if (route.size() < 2 || route.getLast().distanceMetres() < 2 && laps.size() == 1) route.clear();
-        return new Result(List.copyOf(route), List.copyOf(readings), List.copyOf(laps),
+        var verified = EvoRoute.verify(route, laps);
+        return new Result(verified, List.copyOf(readings), List.copyOf(laps),
                 List.copyOf(progress), List.copyOf(aids));
     }
 

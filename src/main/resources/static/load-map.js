@@ -106,8 +106,10 @@ function createLoadMap() {
         });
     }
 
-    function setRows(rows) {
+    function setRows(rows, startFinish = null) {
         overview = indexTrack(decode(rows));
+        overview.startFinish = startFinish;
+        if (startFinish) include(overview.extent, startFinish);
         local = overview;
         lastDetail = camera = navigator = overviewCache = pass = null;
     }
@@ -406,8 +408,12 @@ function createLoadMap() {
         ctx.strokeStyle = palette['chart-route'];
         ctx.lineWidth = 1.8;
         ctx.stroke();
-        endpoint(ctx, v, points[0], labels.start, false);
-        endpoint(ctx, v, points.at(-1), labels.end, true);
+        if (labels.startFinish) {
+            if (overview.startFinish) endpoint(ctx, v, overview.startFinish, labels.startFinish, false);
+        } else {
+            endpoint(ctx, v, points[0], labels.start, false);
+            endpoint(ctx, v, points.at(-1), labels.end, true);
+        }
     }
 
     function drawOverview(surface, p, widthMetres, aspect, labels) {
@@ -419,7 +425,7 @@ function createLoadMap() {
         navigator = view(surface, (e.minX + e.maxX) / 2, (e.minZ + e.maxZ) / 2, scale);
         const canvas = ctx.canvas;
         if (canvas?.ownerDocument) {
-            const key = [width, height, canvas.width, canvas.height, scale, labels.start, labels.end].join('|');
+            const key = [width, height, canvas.width, canvas.height, scale, labels.start, labels.end, labels.startFinish].join('|');
             if (overviewCache?.key !== key) {
                 const image = canvas.ownerDocument.createElement('canvas');
                 image.width = canvas.width;

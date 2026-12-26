@@ -936,6 +936,8 @@ test('fixed map scale and distance steps preserve handedness and share the instr
     // Convention established by the driver's first right / second left calibration.
     const trajectory = [[0, 0, 0, 0, 0], [1, 10, 0, 0, 0], [2, 10, 10, 0, 0], [3, 20, 10, 0, 0]];
     await p.respond(p.take('/api/sessions/turns/analysis'), {...analysisData, durationSeconds: 3, trajectory});
+    assert.deepEqual(p.el('trajectoryOverview').drawCommands.filter(c => c[0] === 'fillText')
+        .slice(0, 2).map(c => c[1]), ['First position', 'Last position']);
     const cursor = p.el('trajectoryCursor'), slider = p.el('analysisTime');
     const local = p.el('trajectoryPlot');
     await p.click('mapWidth50');
@@ -1426,6 +1428,52 @@ test('EVO lap distance stays usable when a later pit teleport resets the source 
     assert.match(p.el('distanceValue').textContent, /30/);
     assert.equal(p.el('distanceForward').disabled, false);
     assert.equal(p.el('trackOverviewTitle').textContent, 'Circuit overview');
+    assert.ok(!p.el('trajectoryOverview').drawCommands.some(c => c[0] === 'fillText'
+        && ['Start/finish', 'First position', 'Last position'].includes(c[1])));
+    timeAt(p, .65);
+    assert.equal(p.el('trajectoryCursor').hidden, true);
+});
+
+test('EVO keeps the observed start across laps and discloses a projected route in both languages', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('evo-line')]);
+    const row = (t, x) => [t, x, 0, 0, Math.floor(t)];
+    const trajectory = [row(0, 0), row(.8, 100), row(1, 100), row(1.8, 0),
+        row(2, 20), row(2.8, 40), row(4, 200), row(5, 210)];
+    await p.respond(p.take('/api/sessions/evo-line/analysis'), {
+        durationSeconds: 5, nativeWheelSpeeds: true, trajectory, samples: [[0, 40, 0, 0, 0], [5, 40, 0, 0, 0]],
+        evoProgress: [[0, .01], [.8, .99], [1, .001], [1.8, .99], [2, .005], [2.8, .97], [4, .005], [5, .2]],
+        laps: [1, 2, 3, 4, 5].map(number => ({number, startSeconds: number - 1, endSeconds: number,
+            complete: number <= 3, valid: number === 2, referenceLap: number === 3 ? 2 : null}))
+    });
+    const commands = p.el('trajectoryOverview').drawCommands;
+    const markers = () => commands.filter(c => c[0] === 'fillText' && !c[1].includes('×'));
+    const observed = markers();
+    assert.deepEqual(observed.map(c => c[1]), ['Start/finish']);
+    assert.ok(observed[0][2] < 200, 'the valid lap starts on the left, the invalid lap on the right');
+    assert.equal(p.el('analysisLap').value, '2');
+    await p.advance(150);
+    const detail = p.take('/api/sessions/evo-line/analysis/trajectory?time=1');
+    await p.respond(detail, {fromSeconds: 0, toSeconds: 10, wheels: [], trajectory});
+    assert.equal(p.el('analysisDistance').value, '0', 'detail from the previous lap must not shift distance');
+    commands.length = 0;
+    p.el('analysisLap').onchange({target: {value: '1'}});
+    assert.equal(p.el('analysisTime').value, '0', 'the closer zero at 1 s belongs to lap 2');
+    assert.deepEqual(markers(), observed, 'both laps have the same bounds but different first positions');
+    timeAt(p, 2);
+    assert.equal(p.el('mapEstimate').hidden, false);
+    assert.match(p.el('mapEstimate').textContent, /estimated from lap 2/);
+    p.selectLanguage('ru');
+    assert.match(p.el('mapEstimate').textContent, /приблизительно по кругу №2/);
+    assert.equal(markers().at(-1)[1], 'Старт/финиш');
+    timeAt(p, 3);
+    assert.equal(p.el('mapEstimate').hidden, true);
+    assert.equal(p.el('trajectoryCursor').hidden, true);
+    assert.equal(p.el('mapNavigation').hidden, true, 'the point at 4 s cannot fill the missing lap');
+    assert.match(p.el('trajectoryNotice').textContent, /нет надёжных координат/);
+    timeAt(p, 5);
+    assert.equal(p.el('trajectoryCursor').hidden, false, 'the last lap includes the final sample');
 });
 
 test('a new source, a failed detail or capture cannot inherit an old candidate', async () => {
