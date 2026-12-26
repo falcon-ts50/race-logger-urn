@@ -15,7 +15,8 @@ function application(overrides = {}) {
 
 function status(state = 'RECORDING', enabled = true, samples = 5) {
     const timing = {count: samples, meanNanos: 100, p50Nanos: 100, p95Nanos: 100};
-    return {captureSupported: true, autoRecording: {enabled, message: `automatic ${enabled}`},
+    return {captureSupported: true, recordingLimitSeconds: 3600, timeLimitReached: false,
+        autoRecording: {enabled, message: `automatic ${enabled}`},
         recording: {state, message: state, recordingId: 'test-recording', samples,
             elapsedSeconds: 1, estimatedGaps: 0, unstableReads: 0, discontinuities: 0, latest: null,
             diagnostics: {timerMode: 'JAVA_PARK', requestedWaitNanos: 500000, capturedSamples: samples,
@@ -199,6 +200,84 @@ test('normal UI hides and refuses manual controls until the server explicitly en
     await pause;
     assert.equal(p.el('state').textContent, 'RECORDING');
     assert.equal(p.el('toggleAuto').textContent, 'Enable automatic recording');
+});
+
+test('one-hour notice counts down from recorder time, including EVO pauses, and warns in the last five minutes', async () => {
+    const p = page({languages: ['ru']});
+    await p.ready({recording: status('IDLE')});
+    assert.equal(p.el('recordingLimit').hidden, false);
+    assert.match(p.el('limitTitle').textContent, /1 час.*пауз/);
+    assert.match(p.el('limitHelp').textContent, /«Включить автозапись».*новом файле/);
+    assert.equal(p.el('limitCountdown').hidden, true);
+    const live = status();
+    live.recording.elapsedSeconds = 3299.95;
+    await p.fresh(live);
+    assert.equal(p.el('limitCountdown').hidden, false);
+    assert.equal(p.el('limitTime').textContent, '5:01');
+    assert.equal(p.el('recordingLimit')['data-warning'], 'false');
+    live.recording.elapsedSeconds = 3300;
+    live.recording.message = 'EVO paused: same recording, waiting for LIVE';
+    await p.fresh(live);
+    assert.equal(p.el('limitTime').textContent, '5:00');
+    assert.equal(p.el('recordingLimit')['data-warning'], 'true');
+    assert.match(p.el('limitTitle').textContent, /5 минут/);
+    p.selectLanguage('en');
+    assert.match(p.el('limitTitle').textContent, /5 minutes/);
+    live.recording.elapsedSeconds = 3599.8;
+    await p.fresh(live);
+    assert.equal(p.el('limitTime').textContent, '0:01');
+    assert.equal(p.el('resumeAfterLimit').hidden, true);
+    assert.equal(p.el('resumeAfterLimit').disabled, true);
+    assert.equal(p.requests.some(request => request.method === 'POST'), false);
+});
+
+test('time limit offers one explicit retry and clears the notice while waiting with the old result', async () => {
+    const p = page();
+    const saved = status('COMPLETED', false);
+    saved.timeLimitReached = true;
+    saved.recording.elapsedSeconds = 3600.01;
+    await p.ready({recording: saved});
+    assert.equal(p.el('recordingLimit').hidden, false);
+    assert.equal(p.el('limitCountdown').hidden, true);
+    assert.match(p.el('limitTitle').textContent, /stopped and was saved/);
+    p.selectLanguage('ru');
+    assert.match(p.el('limitTitle').textContent, /остановлена и сохранена/);
+    assert.match(p.el('limitHelp').textContent, /новый файл/);
+    assert.equal(p.el('resumeAfterLimit').hidden, false);
+    assert.equal(p.requests.some(request => request.method === 'POST'), false);
+    const resume = p.click('resumeAfterLimit');
+    assert.equal(p.el('toggleAuto').disabled, true);
+    assert.equal(p.el('resumeAfterLimit').disabled, true);
+    await p.el('resumeAfterLimit').onclick();
+    assert.equal(p.requests.filter(request => request.method === 'POST').length, 1);
+    await p.respond(p.take('/api/recording/auto/true', 'POST'), {enabled: true, message: 'Waiting for simulator telemetry'});
+    await resume;
+    assert.equal(p.el('recordingLimit').hidden, true);
+    await p.fresh({...saved, autoRecording: {enabled: true, message: 'Waiting for simulator telemetry'}});
+    assert.equal(p.el('resumeAfterLimit').disabled, true);
+    assert.equal(p.el('recordingLimit').hidden, true);
+    await p.fresh(status());
+    assert.equal(p.el('limitTime').textContent, '59:59');
+    assert.equal(p.el('recordingLimit')['data-warning'], 'false');
+});
+
+test('time limit distinguishes failed retries, ordinary stops, failed saves and unsupported capture', async () => {
+    const p = page();
+    const saved = {...status('COMPLETED', false), timeLimitReached: true};
+    await p.ready({recording: saved});
+    const retry = p.click('resumeAfterLimit');
+    await p.respond(p.take('/api/recording/auto/true', 'POST'), {}, 409);
+    await retry;
+    assert.match(p.el('limitError').textContent, /Try again/);
+    assert.equal(p.el('resumeAfterLimit').disabled, false);
+    for (const data of [status('STOPPING', false), status('COMPLETED', false), status('FAILED', false),
+        {...saved, captureSupported: false}]) {
+        data.recording.elapsedSeconds = 3600;
+        await p.fresh(data);
+        assert.equal(p.el('recordingLimit').hidden, true);
+        assert.equal(p.el('resumeAfterLimit').disabled, true);
+        assert.equal(p.el('limitError').textContent, '');
+    }
 });
 
 test('normal UI finalizes a recording without stopping the server or racing auto-restart', async () => {

@@ -26,6 +26,8 @@
 
 You can switch back to the game or minimize the browser. Closing the last race-logger-urn tab finishes the recording and exits the app after a short delay.
 
+**Each recording lasts up to 1 hour, including pauses.** The dashboard shows the time remaining and highlights the last five minutes. At the limit, Race Logger stops, saves the recording and pauses automatic recording. Select **Enable automatic recording** in the notice to start a new file when the game sends telemetry. You can stay in the same session. Data from the gap between files cannot be recovered.
+
 If a recording is still open when you finish driving, select **Finish current recording** to close the file and keep the dashboard open. Choose **Enable automatic recording** when you're ready for the next run.
 
 The version in the upper-right corner comes from the packaged Maven build metadata (`pom.xml`). Developer runs without build metadata display `dev`.
@@ -267,6 +269,8 @@ Real-game tests have exercised automatic start and capture near 333 Hz. Rally 0.
 4. Начни заезд в Rally или EVO. Логгер распознает игру и включит запись. После финиша открой **«Историю заездов»** для разбора или скачивания файлов. По умолчанию новые заезды обеих игр сохраняются в `%USERPROFILE%\RaceLogger\recordings`.
 
 Можно переключаться в игру и сворачивать браузер. Если закрыть последнюю вкладку race-logger-urn, программа допишет запись и завершится после небольшой паузы.
+
+**Одна запись длится до 1 часа с учётом пауз.** Панель показывает, сколько времени осталось, и выделяет последние пять минут. Через час логгер остановит запись, сохранит файл и приостановит автозапись. Нажми **«Включить автозапись»** в предупреждении. Когда игра передаст данные, начнётся запись в новый файл. Выходить из заезда и перезапускать логгер не нужно. Данные за время перерыва восстановить нельзя.
 
 Если после финиша запись ещё идёт, нажми **«Завершить текущую запись»**. Логгер закроет файл и оставит панель открытой. Перед следующим заездом нажми **«Включить автозапись»**.
 

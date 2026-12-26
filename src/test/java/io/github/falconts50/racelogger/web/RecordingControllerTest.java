@@ -1,6 +1,7 @@
 package io.github.falconts50.racelogger.web;
 
 import io.github.falconts50.racelogger.application.AutoRecordingService;
+import io.github.falconts50.racelogger.application.AutoRecordingStatus;
 import io.github.falconts50.racelogger.application.RecordingService;
 import io.github.falconts50.racelogger.application.RecordingStatus;
 import io.github.falconts50.racelogger.application.RecordingLabelsService;
@@ -26,6 +27,22 @@ import static org.mockito.Mockito.*;
 
 class RecordingControllerTest {
     @TempDir Path directory;
+
+    @Test
+    void statusReportsTheRecordingLimitIndependentlyOfMessageText() {
+        var service = mock(RecordingService.class);
+        var automatic = mock(AutoRecordingService.class);
+        var controller = new RecordingController(service, new CsvRecordingStore(directory.toString()),
+                automatic, mock(ApplicationLifecycle.class), new RecordingLabelsService());
+        var recording = new RecordingStatus(RecordingStatus.State.COMPLETED, UUID.randomUUID().toString(),
+                100, 0, 0, 0, 3600.01, "Saved", null, RecordingStatus.idle().diagnostics());
+        when(service.liveStatus()).thenReturn(new RecordingService.LiveStatus(recording, 3600, true));
+        when(automatic.simulatorName()).thenReturn("");
+        when(automatic.status()).thenReturn(new AutoRecordingStatus(false, AutoRecordingStatus.State.PAUSED, "Paused"));
+
+        assertThat(controller.status()).containsEntry("recording", recording)
+                .containsEntry("recordingLimitSeconds", 3600L).containsEntry("timeLimitReached", true);
+    }
 
     @Test
     void manualControlsRequireServerSideDebugMode() {

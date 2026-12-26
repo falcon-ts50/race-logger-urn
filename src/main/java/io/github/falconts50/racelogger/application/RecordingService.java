@@ -59,6 +59,13 @@ public final class RecordingService {
     public boolean supported() { return factories.stream().anyMatch(TelemetrySourceFactory::supported); }
     public Simulator activeSimulator() { return activeSimulator; }
     public RecordingStatus status() { return status; }
+    public record LiveStatus(RecordingStatus recording, long limitSeconds, boolean timeLimitReached) {}
+
+    /** Read the result and its stop reason together, without changing saved diagnostics. */
+    public synchronized LiveStatus liveStatus() {
+        return new LiveStatus(status, Duration.ofNanos(MAX_NANOS).toSeconds(), completion == Completion.TIME_LIMIT);
+    }
+
     public synchronized boolean busy() { return worker != null; }
 
     /** A reader from this idle period stays cancelled even after a short intervening capture finishes. */
