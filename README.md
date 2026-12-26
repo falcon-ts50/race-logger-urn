@@ -6,7 +6,7 @@
 
 **RU** · Race Logger URN записывает телеметрию **Assetto Corsa Rally** и **Assetto Corsa EVO** на Windows x64 и сохраняет её в CSV. Импортируй архив ZIP из [Race Logger URN Mobile](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/blob/main/mobile/README.md#русский), чтобы разбирать заезды с телефона и из симуляторов в одной истории. Во время заезда локальная панель в браузере показывает статус записи. После финиша можно изучать данные на общей шкале времени.
 
-[**v0.1.5** · Release notes / Изменения, совместимость и ограничения](docs/RELEASE-0.1.5.md)
+[**v0.1.6** · Release notes and quick test / Что нового и короткий план проверки](docs/RELEASE-0.1.6.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-analysis-dark.png">
@@ -61,7 +61,7 @@ The simulator ZIP includes telemetry, recording details, diagnostics and any fin
 ### Phone recordings
 
 1. In the [mobile app](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/blob/main/mobile/README.md#first-phone-test), open **Заезды** (recordings), tap **Поделиться ZIP** (share ZIP) and transfer the archive to the computer. The archive can contain precise coordinates. Check the recipient before sharing.
-2. While the desktop recorder is idle, choose **Recording history → Import phone ZIP** and select the original ZIP without extracting it. Version 0.1.5 supports this import. Release 0.1.4 predates it.
+2. While the desktop recorder is idle, choose **Recording history → Import phone ZIP** and select the original ZIP without extracting it. Phone import is available from version 0.1.5.
 3. Select a channel and move the cursor along the chart or timeline. Each channel retains its own sample times. A dash indicates missing data. The route appears when matching WGS84 coordinates are available.
 
 The desktop keeps the original ZIP in the `mobile` subfolder of the recording directory. The run stays in the history after restart. Test and interrupted recordings are labelled. The phone's axes may differ from the car's axes.
@@ -303,7 +303,7 @@ Chrome может заблокировать скачивание ZIP-архив
 ### Заезды с телефона
 
 1. В [мобильном приложении](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/blob/main/mobile/README.md#первый-тест-на-телефоне) открой **«Заезды»**, нажми **«Поделиться ZIP»** и передай архив на компьютер. Внутри могут быть точные координаты. Перед отправкой проверь получателя.
-2. Когда запись на ПК остановлена, выбери **«История заездов» → «Импорт ZIP с телефона»** и укажи исходный ZIP без распаковки. Импорт есть в версии 0.1.5. В релизе 0.1.4 этой функции ещё нет.
+2. Когда запись на ПК остановлена, выбери **«История заездов» → «Импорт ZIP с телефона»** и укажи исходный ZIP без распаковки. Импорт доступен начиная с версии 0.1.5.
 3. Выбери канал и перемещай курсор по графику или общей шкале времени. У каждого канала сохраняются собственные метки времени. Прочерк означает пропуск данных. Траектория появляется при наличии пар координат WGS84.
 
 Логгер хранит исходный ZIP в подпапке `mobile` каталога записей. Заезд остаётся в истории после перезапуска. Тестовые и прерванные записи помечены. Оси телефона могут отличаться от осей машины.
