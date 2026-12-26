@@ -33,7 +33,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     const map = createLoadMap();
     const mobile = createMobileReview(surface, seek, clock);
     const widths = [50, 100, 200];
-    let mapWidth = 100;
+    let mapWidth = 100, startFinish = null;
     let detailUrl = null, detailWindow = null, detailPending = null, failedDetailBlock = null;
     const corners = ['fl', 'fr', 'rl', 'rr'];
     let temperatureRange, pressureRange, startTime, activeLapNumber = null, hasTyreMeasurements = false;
@@ -311,12 +311,20 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         }, 140);
     }
 
+    function showMapControls(visible) {
+        for (const id of ['mapNavigation', 'mapWidthControls', 'mapClock', 'trajectoryLegend']) el(id).hidden = !visible;
+    }
+
     function updateMap() {
         if (!data.trajectory.length) return null;
-        const detailRows = detailWindow && time >= detailWindow.fromSeconds && time < detailWindow.toSeconds
+        // EVO detail repeats positions across lap boundaries with the original odometer.
+        // Keep its wheel samples without overwriting the selected lap's rebased route.
+        const circuit = availableLaps().length > 0;
+        const detailRows = !circuit && detailWindow && time >= detailWindow.fromSeconds && time < detailWindow.toSeconds
             ? detailWindow.trajectory : null;
         const route = map.render(surface('trajectoryPlot'), surface('trajectoryOverview'), time, mapWidth,
-            el('trajectoryCursor'), {start: uiText('First position'), end: uiText('Last position'), metres: uiText('m')}, detailRows);
+            el('trajectoryCursor'), {start: uiText('First position'), end: uiText('Last position'), metres: uiText('m'),
+                startFinish: circuit ? uiText('Start/finish') : null}, detailRows);
         el('mapClockValue').textContent = el('analysisClock').textContent;
         const distance = route?.distance ?? map.distanceAtTime(time);
         const total = map.totalDistance();
@@ -328,7 +336,8 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         el('distanceBack').disabled = !(distance > 0);
         el('distanceForward').disabled = !Number.isFinite(distance) || distance >= total;
         el('trajectoryNotice').hidden = Boolean(route);
-        if (!route) uiSetText(el('trajectoryNotice'), 'No position at this time.');
+        if (!route) uiSetText(el('trajectoryNotice'), el('mapNavigation').hidden
+            ? 'No usable EVO positions in this segment.' : 'No position at this time.');
         return route;
     }
 
@@ -337,13 +346,39 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         return Array.isArray(data?.laps) ? data.laps : [];
     }
 
+    // Use an observed crossing from this recording, never a pit return or an estimated position.
+    function findStartFinish(laps) {
+        let fallback = null;
+        for (const lap of laps) {
+            if (!lap.complete || lap.pit || lap.referenceLap != null) continue;
+            const row = data.trajectory[atOrAfter(data.trajectory, lap.startSeconds)];
+            if (row?.[0] !== lap.startSeconds || !Number.isFinite(row[1]) || !Number.isFinite(row[2])) continue;
+            const point = {x: row[1], z: row[2]};
+            if (lap.valid) return point;
+            fallback ??= point;
+        }
+        return fallback;
+    }
+
+    // The sample at a shared boundary belongs to the following lap.
+    function lapRows(rows, lap) {
+        let end = atOrAfter(rows, lap.endSeconds);
+        if (lap === availableLaps().at(-1) && rows[end]?.[0] === lap.endSeconds) end++;
+        return rows.slice(atOrAfter(rows, lap.startSeconds), end);
+    }
+
     // The map displays one lap at a time; speed, pedals and wheel samples stay on
     // the original recording clock. Normalized positions allow changing laps without
     // jumping to an unrelated corner or to the same elapsed-time fraction.
     function setLapMap(lap) {
         if (!lap || lap.number === activeLapNumber) return;
         activeLapNumber = lap.number;
-        const rows = data.trajectory.filter(row => row[0] >= lap.startSeconds && row[0] <= lap.endSeconds);
+        const rows = lapRows(data.trajectory, lap);
+        showMapControls(rows.length > 0);
+        const note = el('mapEstimate');
+        note.hidden = lap.referenceLap == null || !rows.length;
+        if (!note.hidden) uiSetText(note, 'Position estimated from lap {lap}. The actual driving line is unavailable.',
+            {lap: lap.referenceLap});
         // Physical distance in EVO can reset at start/finish or after a pit teleport.
         // Rebase each continuous map segment monotonically: a later reset must not
         // make the "whole circuit" length zero or break distance navigation.
@@ -361,38 +396,34 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
             adjusted[12] = cumulative;
             previous = row;
             return adjusted;
-        }));
+        }), startFinish);
         distanceSlider.max = String(map.totalDistance() || 0);
         el('analysisLap').value = String(lap.number);
     }
 
     function lapAtTime(seconds) {
         const laps = availableLaps();
-        return laps.find(lap => seconds >= lap.startSeconds && seconds < lap.endSeconds)
-            || laps.find(lap => seconds === lap.endSeconds)
-            || laps.at(-1);
+        return laps.find(lap => seconds < lap.endSeconds) || laps.at(-1);
     }
 
     function seekSamePlace(nextLap) {
-        const currentRows = (data.evoProgress || []).filter(row => row[0] >= (lapAtTime(time)?.startSeconds ?? 0)
-            && row[0] <= (lapAtTime(time)?.endSeconds ?? data.durationSeconds));
+        const current = lapAtTime(time);
+        const currentRows = lapRows(data.evoProgress || [], current);
         const nearest = currentRows.reduce((chosen, row) =>
             !chosen || Math.abs(row[0] - time) < Math.abs(chosen[0] - time) ? row : chosen, null);
         const fraction = Number.isFinite(nearest?.[1]) ? nearest[1]
-            : (time - (lapAtTime(time)?.startSeconds ?? 0)) /
-                Math.max(.001, (lapAtTime(time)?.endSeconds ?? data.durationSeconds)
-                    - (lapAtTime(time)?.startSeconds ?? 0));
-        const targetRows = (data.evoProgress || []).filter(row => row[0] >= nextLap.startSeconds
-            && row[0] <= nextLap.endSeconds && Number.isFinite(row[1]));
+            : (time - current.startSeconds) / Math.max(.001, current.endSeconds - current.startSeconds);
+        const targetRows = lapRows(data.evoProgress || [], nextLap).filter(row => Number.isFinite(row[1]));
         const target = targetRows.reduce((chosen, row) =>
             !chosen || Math.abs(row[1] - fraction) < Math.abs(chosen[1] - fraction) ? row : chosen, null);
         const fallback = nextLap.startSeconds + Math.max(0, Math.min(1, fraction))
             * (nextLap.endSeconds - nextLap.startSeconds);
-        seek(target?.[0] ?? fallback);
+        seek(target?.[0] ?? (fallback < nextLap.endSeconds ? fallback : nextLap.startSeconds));
     }
 
     function prepareLapSelector() {
         const laps = availableLaps();
+        startFinish = findStartFinish(laps);
         el('evoLapControls').hidden = laps.length < 2;
         const select = el('analysisLap');
         select.replaceChildren();
@@ -486,6 +517,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         failedDetailBlock = null;
         map.setRows([]);
         hasTyreMeasurements = false;
+        el('mapEstimate').hidden = true;
         activeLapNumber = null;
         el('evoLapControls').hidden = true;
         el('detailFallback').hidden = true;
@@ -583,10 +615,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
             } else {
                 map.setRows(data.trajectory);
             }
-            const hasPositions = data.trajectory.length > 0;
-            el('mapNavigation').hidden = !hasPositions;
-            el('mapWidthControls').hidden = !hasPositions;
-            el('mapClock').hidden = !hasPositions;
+            showMapControls(data.trajectory.length > 0);
             distanceSlider.max = String(map.totalDistance() || 0);
             const instruments = data.instruments || [];
             const sourceQuery = selected.source ? 'source=' + encodeURIComponent(selected.source) + '&' : '';
@@ -612,7 +641,6 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
             refreshEvoLabels();
             uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
             el('trajectoryNotice').hidden = data.trajectory.length > 0;
-            el('trajectoryLegend').hidden = !data.trajectory.length;
             uiSetText(el('trajectoryNotice'), data.trajectoryNotice || 'No position data in this recording.');
             el('analysisContent').hidden = false;
             history.verified(id, result);

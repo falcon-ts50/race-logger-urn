@@ -6,7 +6,7 @@ public record TelemetryFrame(int packetId, float gas, float brake, float fuel,
     /** Signed angular velocities in rad/s, in player-car wheel order. Absent for legacy sources. */
     public record WheelSpeeds(float frontLeft, float frontRight, float rearLeft, float rearRight) {}
 
-    /** Candidate AC Evo graphics fields; position slot zero needs verification in multi-car sessions. */
+    /** Native EVO graphics diagnostics and physics acceleration. A missing position uses zero XYZ. */
     public record EvoDiagnostics(int graphicsPacketId, int status, int completedLaps,
                                  int currentLapTimeMs, int lastLapTimeMs, float currentKm,
                                  float normalizedPosition, int carLocation, boolean inPitBox,

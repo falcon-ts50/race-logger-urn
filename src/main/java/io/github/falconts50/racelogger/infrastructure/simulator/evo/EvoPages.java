@@ -20,7 +20,13 @@ import java.util.Arrays;
  */
 final class EvoPages {
     static final int PHYSICS_SIZE = 800; // AC EVO v0.6 full physics page
-    static final int GRAPHICS_SIZE = 3944; // AC Evo v0.6 SPageFileGraphicEvo
+    static final int LEGACY_GRAPHICS_SIZE = 3944;
+    // Candidate packed layout: dSyncro/acevo-shared-memory wrapper.hpp (9d54c2f),
+    // offsets cross-checked against SpeedHQ/RaceIQ ac-evo/structs.ts (08024f3).
+    private static final int FOCUS_ID = 8, PLAYER_ID = 24;
+    private static final int COORDINATES = 3124, ACTIVE_CARS = 3852, SLOT_IDS = 3940;
+    private static final int SLOTS = 60, ID_BYTES = 16, XYZ_BYTES = 12;
+    static final int GRAPHICS_SIZE = SLOT_IDS + SLOTS * ID_BYTES;
     // EVO graphics: four 256-byte tyre states immediately before npos at 1244.
     // Candidate layout: github.com/albertowd/live-telemetry-evo (ac_evo.py, SMEvoTyreState).
     private static final int TYRE_STATE = 220;
@@ -34,6 +40,8 @@ final class EvoPages {
     static final int STATIC_SIZE = TRACK_OFFSET + TRACK_BYTES;
 
     private static final ValueLayout.OfInt INT = ValueLayout.JAVA_INT.withOrder(ByteOrder.LITTLE_ENDIAN);
+    // Slot IDs are two 64-bit words aligned to four bytes in shared memory.
+    private static final ValueLayout.OfLong LONG = ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
     private static final ValueLayout.OfFloat FLOAT = ValueLayout.JAVA_FLOAT.withOrder(ByteOrder.LITTLE_ENDIAN);
     private static final VarHandle STATUS = ValueLayout.JAVA_INT.withOrder(ByteOrder.LITTLE_ENDIAN).varHandle();
 
@@ -47,11 +55,14 @@ final class EvoPages {
     static TelemetryFrame read(MemorySegment physics, MemorySegment graphics) {
         if (!live(graphics)) return null;
         int id = PhysicsPrefix.packetId(physics);
+        int packet = graphics.get(INT, 0);
+        boolean playerHud = playerFocused(graphics);
+        int xyz = playerHud ? playerCoordinates(graphics) : -1;
         var wheels = new TelemetryFrame.WheelSpeeds(physics.get(FLOAT, 104), physics.get(FLOAT, 108),
                 physics.get(FLOAT, 112), physics.get(FLOAT, 116));
         var basic = PhysicsPrefix.read(physics, id, wheels);
-        var extra = new TelemetryFrame.EvoDiagnostics(
-                graphics.get(INT, 0), graphics.get(INT, 4), graphics.get(INT, 2384),
+        var extra = playerHud ? new TelemetryFrame.EvoDiagnostics(
+                packet, graphics.get(INT, 4), graphics.get(INT, 2384),
                 graphics.get(INT, 188), graphics.get(INT, 2396), graphics.get(FLOAT, 160),
                 graphics.get(FLOAT, 1244), graphics.get(INT, 1388),
                 graphics.get(ValueLayout.JAVA_BYTE, 3119) != 0,
@@ -60,15 +71,56 @@ final class EvoPages {
                 graphics.get(ValueLayout.JAVA_BYTE, 1874),
                 graphics.get(ValueLayout.JAVA_BYTE, 3121) != 0,
                 physics.get(FLOAT, 44), physics.get(FLOAT, 48), physics.get(FLOAT, 52),
-                graphics.get(FLOAT, 3124), graphics.get(FLOAT, 3128), graphics.get(FLOAT, 3132));
+                xyz < 0 ? 0 : graphics.get(FLOAT, xyz),
+                xyz < 0 ? 0 : graphics.get(FLOAT, xyz + 4),
+                xyz < 0 ? 0 : graphics.get(FLOAT, xyz + 8))
+                // A spectator's HUD may keep counting laps while the player is in the garage.
+                // Mark progress unavailable, preserving the independent physics channels.
+                : new TelemetryFrame.EvoDiagnostics(packet, 2, 0, 0, 0, 0, -1, 0,
+                        false, false, false, 0, false,
+                        physics.get(FLOAT, 44), physics.get(FLOAT, 48), physics.get(FLOAT, 52), 0, 0, 0);
         // Full physics page exposes tyre pressure and core temperature; surface bands live in graphics.
         var tyreData = new TelemetryFrame.EvoTyreData(
                 wheelValues(physics, 88), wheelValues(physics, 152),
-                wheelValues(physics, 640), graphics.get(ValueLayout.JAVA_BYTE, 45) != 0);
+                wheelValues(physics, 640), playerHud && graphics.get(ValueLayout.JAVA_BYTE, 45) != 0);
         var frame = new TelemetryFrame(basic.packetId(), basic.gas(), basic.brake(), basic.fuel(),
                 basic.gearRaw(), basic.rpm(), basic.steeringRaw(), basic.speedKmh(), wheels, extra, tyreData);
         VarHandle.fullFence();
-        return PhysicsPrefix.packetId(physics) == id && live(graphics) ? frame : null;
+        return PhysicsPrefix.packetId(physics) == id && graphics.get(INT, 0) == packet && live(graphics)
+                ? frame : null;
+    }
+
+    private static boolean playerFocused(MemorySegment graphics) {
+        // A missing camera UID on older builds does not establish a foreign focus.
+        long a = graphics.get(LONG, FOCUS_ID), b = graphics.get(LONG, FOCUS_ID + 8);
+        return (a == 0 && b == 0) || (a == graphics.get(LONG, PLAYER_ID) && b == graphics.get(LONG, PLAYER_ID + 8));
+    }
+
+    private static int playerCoordinates(MemorySegment graphics) {
+        if (graphics.byteSize() >= GRAPHICS_SIZE) {
+            long a = graphics.get(LONG, PLAYER_ID), b = graphics.get(LONG, PLAYER_ID + 8);
+            int match = -1;
+            boolean populated = false;
+            // Slots can be sparse or reordered. Never retain a slot number between packets.
+            for (int i = 0; i < SLOTS; i++) {
+                int offset = SLOT_IDS + i * ID_BYTES;
+                long low = graphics.get(LONG, offset), high = graphics.get(LONG, offset + 8);
+                if (low == 0 && high == 0) continue;
+                populated = true;
+                if (low == a && high == b) {
+                    if (match >= 0) return -1; // Ambiguous while the simulator repopulates the page.
+                    match = COORDINATES + i * XYZ_BYTES;
+                }
+            }
+            if (populated) return match;
+        }
+        // Legacy pages can still provide a single-car trace without an ID table.
+        if (Byte.toUnsignedInt(graphics.get(ValueLayout.JAVA_BYTE, ACTIVE_CARS)) > 1) return -1;
+        for (int i = 1; i < SLOTS; i++) {
+            int offset = COORDINATES + i * XYZ_BYTES;
+            if (graphics.get(FLOAT, offset) != 0 || graphics.get(FLOAT, offset + 8) != 0) return -1;
+        }
+        return COORDINATES;
     }
 
     private static TelemetryFrame.WheelValues wheelValues(MemorySegment physics, long offset) {
@@ -86,11 +138,11 @@ final class EvoPages {
         if (graphics == null || graphics.byteSize() < CAR_MODEL_OFFSET + CAR_MODEL_BYTES || !live(graphics))
             return trackOnly;
         int packet = graphics.get(INT, 0);
+        // Keep the stricter identity check for persistent labels.
+        if (graphics.asSlice(FOCUS_ID, ID_BYTES).mismatch(graphics.asSlice(PLAYER_ID, ID_BYTES)) != -1) return trackOnly;
         String car = text(graphics, CAR_MODEL_OFFSET, CAR_MODEL_BYTES);
-        // Ignore tyre information from another focused car.
-        boolean player = graphics.asSlice(8, 16).mismatch(graphics.asSlice(24, 16)) == -1;
-        String front = player ? axleName(graphics, FRONT_NAME) : "";
-        String rear = player ? axleName(graphics, REAR_NAME) : "";
+        String front = axleName(graphics, FRONT_NAME);
+        String rear = axleName(graphics, REAR_NAME);
         VarHandle.fullFence();
         if (!live(graphics) || graphics.get(INT, 0) != packet) return trackOnly;
         return SessionMetadata.fromSimulator(track, car).withTyres("", front, rear);
