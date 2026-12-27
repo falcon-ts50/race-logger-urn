@@ -424,21 +424,28 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     function prepareLapSelector() {
         const laps = availableLaps();
         startFinish = findStartFinish(laps);
+        el('evoLapGroup').hidden = !laps.length;
         el('evoLapControls').hidden = laps.length < 2;
+        const complete = laps.filter(lap => lap.complete);
+        const valid = complete.filter(lap => lap.valid);
+        el('lapsTotal').textContent = laps.length;
+        el('lapsComplete').textContent = complete.length;
+        el('lapsValid').textContent = valid.length;
         const select = el('analysisLap');
         select.replaceChildren();
-        const russian = uiLocale().startsWith('ru');
         for (const lap of laps) {
             const option = document.createElement('option');
             option.value = String(lap.number);
-            const status = !lap.complete ? (russian ? 'неполный' : 'partial')
-                : !lap.valid ? (russian ? 'вне зачёта' : 'invalid') : '';
-            const lapTime = Number.isFinite(lap.lapTimeMs) ? clock(lap.lapTimeMs / 1000, true) : '';
-            option.textContent = (russian ? 'Круг ' : 'Lap ') + lap.number
-                + (lapTime ? ' · ' + lapTime : '') + (status ? ' · ' + status : '');
+            const label = !lap.complete ? 'Lap {number}{time} · partial'
+                : !lap.valid ? 'Lap {number}{time} · invalid' : 'Lap {number}{time}';
+            uiSetText(option, label, () => ({
+                number: lap.number,
+                time: Number.isFinite(lap.lapTimeMs) ? ' · ' + clock(lap.lapTimeMs / 1000, true) : ''
+            }));
             select.append(option);
         }
         activeLapNumber = null;
+        return valid.at(-1) ?? complete.at(-1);
     }
 
     function seek(seconds = time, loadDetails = true) {
@@ -519,6 +526,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         hasTyreMeasurements = false;
         el('mapEstimate').hidden = true;
         activeLapNumber = null;
+        el('evoLapGroup').hidden = true;
         el('evoLapControls').hidden = true;
         el('detailFallback').hidden = true;
         el('analysisContent').hidden = true;
@@ -609,7 +617,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
                 resizeObserver.observe(el('mobileRoute'));
                 return;
             }
-            prepareLapSelector();
+            const recommendedLap = prepareLapSelector();
             if (availableLaps().length) {
                 map.setRows([]);
             } else {
@@ -627,8 +635,6 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
             const firstCommon = Math.max(startTime, data.trajectory[0]?.[0] ?? startTime, instruments[0]?.[0] ?? startTime);
             const initial = firstCommon - startTime <= .25 && (!data.samples.length || bracket(data.samples, firstCommon, 4))
                 ? firstCommon : startTime;
-            const recommendedLap = availableLaps().filter(lap => lap.complete && lap.valid).at(-1)
-                || availableLaps().filter(lap => lap.complete).at(-1);
             const suggestedStart = recommendedLap?.startSeconds ?? initial;
             time = Math.max(startTime, Math.min(data.durationSeconds, savedTimes.get(id) ?? suggestedStart));
             slider.min = String(startTime);

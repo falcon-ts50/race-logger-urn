@@ -89,9 +89,20 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
         for (const listener of listeners.get(event.type) || []) listener(event);
     }
     const localStorage = {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key)};
+    // Include the static labels and dynamically appended options in locale.js queries.
+    for (const [, id, caption] of html.matchAll(/<span id="([^"]+)" data-ui>([^<]*)<\/span>/g)) {
+        el(id).setAttribute('data-ui', '');
+        el(id).textContent = caption;
+    }
     const document = {getElementById: el, createElement: () => new Element(), body: new Element(),
         documentElement: new Element(), visibilityState: 'visible', addEventListener,
-        querySelectorAll: selector => [...elements.values()].filter(node => selector.slice(1, -1) in node)};
+        querySelectorAll(selector) {
+            const nodes = new Set(elements.values());
+            for (const node of nodes) {
+                for (const child of node.children) if (child instanceof Element) nodes.add(child);
+            }
+            return [...nodes].filter(node => selector.slice(1, -1) in node);
+        }};
     const context = vm.createContext({console, Blob, AbortController, Event, navigator: {languages}, WebSocket: Socket,
         getComputedStyle: element => ({getPropertyValue: () => element['data-theme'] === 'dark' ? '#cdefdb' : '#394e42'}),
         ResizeObserver: class {observe() {} disconnect() {}},
@@ -1489,6 +1500,45 @@ test('EVO distinguishes measured tyre values, ABS/TC intervention and unassessed
     assert.equal(p.el('temp-rr').textContent, '86,0');
 });
 
+test('EVO counts all lap entries, complete and valid laps independently of map data or selected language', async () => {
+    const p = page({languages: ['ru']});
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('circuit'), descriptor('rally')]);
+    const laps = Array.from({length: 17}, (_, i) => ({
+        number: i + 1, startSeconds: i * 120, endSeconds: (i + 1) * 120,
+        complete: [4, 6, 7, 11, 12, 13, 14, 15].includes(i + 1),
+        valid: [4, 11, 13].includes(i + 1), referenceLap: i === 6 ? 4 : null
+    }));
+    laps[12].lapTimeMs = 107330;
+    laps[14].lapTimeMs = 107240;
+    await p.respond(p.take('/api/sessions/circuit/analysis'), {
+        durationSeconds: 2040, nativeWheelSpeeds: true, trajectory: [], samples: [], laps
+    });
+    const counts = () => ['lapsTotal', 'lapsComplete', 'lapsValid'].map(id => p.el(id).textContent);
+    const select = p.el('analysisLap');
+    assert.equal(p.el('evoLapGroup').hidden, false);
+    assert.equal(p.el('evoLapControls').hidden, false);
+    assert.deepEqual(counts(), ['17', '8', '3']);
+    assert.equal(p.el('evoLapLabel').textContent, 'Круг');
+    assert.equal(select.children.length, 17);
+    assert.equal(select.children[0].textContent, 'Круг 1 · неполный');
+    assert.equal(select.children[12].textContent, 'Круг 13 · 1:47,33');
+    assert.equal(select.children[14].textContent, 'Круг 15 · 1:47,24 · вне зачёта');
+    assert.equal(select.value, '13');
+    timeAt(p, 1681);
+    p.selectLanguage('en');
+    assert.equal(p.el('evoLapLabel').textContent, 'Lap');
+    assert.equal(select.children[0].textContent, 'Lap 1 · partial');
+    assert.equal(select.children[14].textContent, 'Lap 15 · 1:47.24 · invalid');
+    assert.equal(select.value, '15');
+    assert.equal(p.el('analysisTime').value, '1681');
+    assert.deepEqual(counts(), ['17', '8', '3']);
+    choose(p, 'rally');
+    await p.respond(p.take('/api/sessions/rally/analysis'), analysisData);
+    assert.equal(p.el('evoLapGroup').hidden, true);
+    assert.equal(select.children.length, 0);
+});
+
 test('EVO lap distance stays usable when a later pit teleport resets the source odometer', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
@@ -1503,6 +1553,11 @@ test('EVO lap distance stays usable when a later pit teleport resets the source 
         instruments: [], evoAids: [], evoProgress: [[0, .2], [.5, .3], [.8, .4], [1, .5]],
         laps: [{number: 1, startSeconds: 0, endSeconds: 1, complete: false, valid: false}]
     });
+    assert.equal(p.el('evoLapGroup').hidden, false);
+    assert.equal(p.el('evoLapControls').hidden, true);
+    assert.equal(p.el('lapsTotal').textContent, '1');
+    assert.equal(p.el('lapsComplete').textContent, '0');
+    assert.equal(p.el('lapsValid').textContent, '0');
     assert.equal(p.el('analysisDistance').max, '30');
     assert.match(p.el('distanceValue').textContent, /30/);
     assert.equal(p.el('distanceForward').disabled, false);
