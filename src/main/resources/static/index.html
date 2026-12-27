@@ -77,10 +77,17 @@
     <div id="simulatorPlots" class="analysis-plots">
         <section class="analysis-card path-card" aria-labelledby="trajectoryTitle">
             <div class="card-heading map-heading"><h3 id="trajectoryTitle" data-ui>Trajectory</h3>
-                <label id="evoLapControls" class="lap-picker" for="analysisLap" hidden>
-                    <span id="evoLapLabel" data-ui>Lap</span>
-                    <select id="analysisLap" aria-labelledby="evoLapLabel"></select>
-                </label>
+                <div id="evoLapGroup" class="lap-group" hidden>
+                    <div id="lapSummary" class="lap-summary">
+                        <span><span data-ui>Total</span> <b id="lapsTotal"></b></span> ·
+                        <span><span data-ui>Complete</span> <b id="lapsComplete"></b></span> ·
+                        <span><span data-ui>Valid</span> <b id="lapsValid"></b></span>
+                    </div>
+                    <label id="evoLapControls" class="lap-picker" for="analysisLap" hidden>
+                        <span id="evoLapLabel" data-ui>Lap</span>
+                        <select id="analysisLap" aria-describedby="lapSummary"></select>
+                    </label>
+                </div>
                 <div id="mapWidthControls" class="map-width" hidden>
                     <span id="mapWidthLabel" data-ui>Window width</span>
                     <div role="group" aria-labelledby="mapWidthLabel">
