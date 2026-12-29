@@ -24,6 +24,9 @@ final class EvoPages {
     // Candidate packed layout: dSyncro/acevo-shared-memory wrapper.hpp (9d54c2f),
     // offsets cross-checked against SpeedHQ/RaceIQ ac-evo/structs.ts (08024f3).
     private static final int FOCUS_ID = 8, PLAYER_ID = 24;
+    // graphics.steer_degrees is a candidate signed int32 from centre, immediately before current_km.
+    // Field order also documented by albertowd/live-telemetry-evo (ac_evo.py). Retain physics input separately.
+    private static final int STEER_DEGREES = 156;
     private static final int COORDINATES = 3124, ACTIVE_CARS = 3852, SLOT_IDS = 3940;
     private static final int SLOTS = 60, ID_BYTES = 16, XYZ_BYTES = 12;
     static final int GRAPHICS_SIZE = SLOT_IDS + SLOTS * ID_BYTES;
@@ -84,10 +87,19 @@ final class EvoPages {
                 wheelValues(physics, 88), wheelValues(physics, 152),
                 wheelValues(physics, 640), playerHud && graphics.get(ValueLayout.JAVA_BYTE, 45) != 0);
         var frame = new TelemetryFrame(basic.packetId(), basic.gas(), basic.brake(), basic.fuel(),
-                basic.gearRaw(), basic.rpm(), basic.steeringRaw(), basic.speedKmh(), wheels, extra, tyreData);
+                basic.gearRaw(), basic.rpm(), basic.steeringRaw(), basic.speedKmh(), wheels, extra, tyreData,
+                playerHud ? steeringDegrees(graphics) : null);
         VarHandle.fullFence();
         return PhysicsPrefix.packetId(physics) == id && graphics.get(INT, 0) == packet && live(graphics)
                 ? frame : null;
+    }
+
+    private static Integer steeringDegrees(MemorySegment graphics) {
+        // With several cars a missing camera UID cannot establish whose wheel the HUD is showing.
+        if (Byte.toUnsignedInt(graphics.get(ValueLayout.JAVA_BYTE, ACTIVE_CARS)) > 1
+                && graphics.get(LONG, FOCUS_ID) == 0 && graphics.get(LONG, FOCUS_ID + 8) == 0) return null;
+        int degrees = graphics.get(INT, STEER_DEGREES);
+        return TelemetryFrame.plausibleSteeringDegrees(degrees) ? degrees : null;
     }
 
     private static boolean playerFocused(MemorySegment graphics) {

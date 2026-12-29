@@ -1487,6 +1487,81 @@ test('Lock-to-lock rotation is optional, recording-specific and never bridges mi
     assert.equal((await open('rally-steer')).el('steerDegrees').hidden, true);
 });
 
+test('EVO angles have priority even at zero or without input, with estimates only in gaps', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('evo-angle')]);
+    await p.respond(p.take('/api/sessions/evo-angle/analysis'), {
+        durationSeconds: 1, nativeWheelSpeeds: true, trajectory: [], instruments: [],
+        steering: [[0, .5, 0], [.5, .5, 0]],
+        steeringDegrees: [[0, 0, 0], [.2, -91, 0], [.8, 92, 1], [1, 120, 1]],
+        samples: [[0, 70, .2, 0, 0], [1, 65, 0, .5, 0]]
+    });
+    const range = p.el('steeringRange'), angle = p.el('steerDegrees'), source = p.el('steerSource');
+    assert.equal(angle.textContent, '0°');
+    assert.equal(angle.hidden, false);
+    assert.equal(source.textContent, 'EVO telemetry · angle from centre');
+    timeAt(p, .1);
+    assert.equal(angle.textContent, '0°');
+    timeAt(p, .15);
+    assert.equal(angle.textContent, '-91°');
+    assert.equal(p.el('analysisSteer').textContent, '+50%');
+    assert.equal(p.el('wheel-fl').style.transform, 'rotate(14deg)');
+    timeAt(p, .5);
+    assert.equal(angle.hidden, true);
+    assert.equal(angle.textContent, '');
+    range.value = '900';
+    range.oninput();
+    assert.equal(angle.textContent, '≈ +225°');
+    assert.equal(source.textContent, 'Manual range · 900°');
+    p.selectLanguage('ru');
+    assert.match(p.el('steerHint').textContent, /EVO не передала угол/);
+    timeAt(p, .8);
+    assert.equal(p.el('analysisSteer').textContent, '—');
+    assert.equal(angle.textContent, '+92°');
+    assert.equal(source.textContent, 'Телеметрия EVO · угол от центра');
+    range.value = '1080';
+    range.oninput();
+    assert.equal(angle.textContent, '+92°');
+    timeAt(p, .2);
+    assert.equal(angle.textContent, '-91°');
+});
+
+test('Rally uses the recorded range until overridden, and each recording keeps its own settings', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('same', {source: 'a'}), descriptor('same', {source: 'b'})]);
+    const run = {durationSeconds: 1, trajectory: [], instruments: [], steeringDegrees: [],
+        samples: [[0, 60, .2, 0, 0, -.5], [1, 65, .2, 0, 0, .5]]};
+    const rally = {...run, steeringRangeDegrees: 1080};
+    await p.respond(p.take('/api/sessions/same/analysis?source=a'), rally);
+    const range = p.el('steeringRange'), angle = p.el('steerDegrees'), source = p.el('steerSource');
+    assert.equal(angle.textContent, '≈ -270°');
+    assert.equal(range.value, '');
+    assert.equal(range.placeholder, '1080');
+    assert.equal(source.textContent, 'Rally settings · 1080°');
+    range.value = '540';
+    range.oninput();
+    assert.equal(angle.textContent, '≈ -135°');
+    p.selectLanguage('ru');
+    assert.equal(source.textContent, 'Диапазон задан вручную · 540°');
+    assert.match(p.el('steerHint').textContent, /вернуть 1080°/);
+    choose(p, 'b/same');
+    await p.respond(p.take('/api/sessions/same/analysis?source=b'), {...run, steeringDegrees: null, steeringRangeDegrees: null});
+    assert.equal(range.value, '');
+    assert.equal(range.placeholder, '—');
+    assert.equal(angle.hidden, true);
+    assert.equal(source.textContent, 'В этой точке нет данных об угле руля.');
+    choose(p, 'a/same');
+    await p.respond(p.take('/api/sessions/same/analysis?source=a'), rally);
+    assert.equal(range.value, '540');
+    assert.equal(angle.textContent, '≈ -135°');
+    range.value = '';
+    range.oninput();
+    assert.equal(angle.textContent, '≈ -270°');
+    assert.equal(source.textContent, 'Настройки Rally · 1080°');
+});
+
 test('Longitudinal scales run from acceleration on the left to braking on the right', async () => {
     assert.match(html, /class="load-ticks">.*Acceleration.*0 g.*−1 g.*Braking/);
     assert.match(html, /class="map-scale">.*Acceleration · rearward.*Steady.*Braking · forward/);

@@ -39,7 +39,7 @@ public final class AcrTelemetrySourceFactory implements TelemetrySourceFactory {
 
     private record AcrSource(WindowsMapping mapping) implements TelemetrySource {
         @Override public SessionMetadata metadata() {
-            var labels = staticLabels();
+            var labels = staticLabels().withSimulatorSteering(RallySteeringSettings.current());
             try (var graphics = WindowsMapping.open("Local\\acpmf_graphics", StaticMetadataPrefix.GRAPHICS_SIZE)) {
                 return labels.withTyres(StaticMetadataPrefix.tyreName(graphics.data()), "", "");
             } catch (VirtualMachineError | ThreadDeath fatal) {

@@ -1,5 +1,6 @@
 package io.github.falconts50.racelogger.infrastructure.analysis;
 
+import io.github.falconts50.racelogger.domain.SessionMetadata;
 import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
 
 import java.io.IOException;
@@ -49,10 +50,10 @@ public final class RallyAnalysisReader {
     public static HistoryChannels historyChannels(Path primary, Path probe, BooleanSupplier cancelled) {
         checkCancelled(cancelled);
         try (var csv = new RecordingCsv(primary)) {
-            String header = csv.readLine();
-            if (RecordingCsvFormat.EVO_DIAGNOSTIC.header().equals(header) || RecordingCsvFormat.EVO_EXTENDED.header().equals(header)) return new HistoryChannels(true, true);
-            if (RecordingCsvFormat.EVO.header().equals(header)) return new HistoryChannels(false, true);
-            if (RecordingCsvFormat.RALLY.header().equals(header))
+            var format = PrimaryAnalysisRows.format(csv.readLine());
+            if (format.hasDiagnostics()) return new HistoryChannels(true, true);
+            if (format == RecordingCsvFormat.EVO) return new HistoryChannels(false, true);
+            if (format == RecordingCsvFormat.RALLY)
                 return new HistoryChannels(RallyTrajectoryReader.hasTrajectory(probe, cancelled), false);
         } catch (IOException unreadable) { /* Library entries may outlive their primary CSV. */ }
         return new HistoryChannels(null, false);
@@ -63,22 +64,29 @@ public final class RallyAnalysisReader {
     }
 
     public AnalysisData overview(Path csv, Path probeCsv, BooleanSupplier cancelled) throws IOException {
+        return overview(csv, probeCsv, cancelled, SessionMetadata.unknown());
+    }
+
+    public AnalysisData overview(Path csv, Path probeCsv, BooleanSupplier cancelled, SessionMetadata metadata) throws IOException {
         checkCancelled(cancelled);
         var primaryStamp = FileStamp.read(csv);
         var primary = primaryIndex(primaryStamp, cancelled);
         double duration = primary.duration();
         var samples = primary.overview();
         boolean evo = primary.format() != RecordingCsvFormat.RALLY;
-        if (primary.format() == RecordingCsvFormat.EVO_DIAGNOSTIC || primary.format() == RecordingCsvFormat.EVO_EXTENDED) {
+        // The range belongs to this recording, including when a different driver opens the ZIP.
+        Integer range = !evo && metadata.simulatorSteering() != null ? metadata.simulatorSteering().rangeDegrees() : null;
+        if (primary.format().hasDiagnostics()) {
             var diagnostic = evoIndex(primaryStamp, duration, cancelled);
             return new AnalysisData(duration, samples, diagnostic.trajectory(),
                     diagnostic.trajectory().isEmpty() ? "No usable EVO positions in this segment." : null,
                     diagnostic.instruments(), true, diagnostic.laps(), diagnostic.progress(), diagnostic.aids(),
-                    primary.gearChanges(), primary.engineRpm(), primary.steering());
+                    primary.gearChanges(), primary.engineRpm(), primary.steering(), primary.steeringDegrees(), range);
         }
         if (evo || probeCsv == null || samples.isEmpty())
             return new AnalysisData(duration, samples, List.of(), null, List.of(), evo,
-                    List.of(), List.of(), List.of(), primary.gearChanges(), primary.engineRpm(), primary.steering());
+                    List.of(), List.of(), List.of(), primary.gearChanges(), primary.engineRpm(),
+                    primary.steering(), primary.steeringDegrees(), range);
 
         try {
             var files = new FilesKey(primaryStamp, FileStamp.read(probeCsv));
@@ -91,11 +99,13 @@ public final class RallyAnalysisReader {
             if (!channels.instruments().isEmpty()) end = Math.max(end, channels.instruments().getLast().seconds());
             return new AnalysisData(end, samples, trajectory,
                     trajectory.isEmpty() ? "No usable positions in the channel capture." : null, channels.instruments(), false,
-                    List.of(), List.of(), List.of(), primary.gearChanges(), primary.engineRpm(), primary.steering());
+                    List.of(), List.of(), List.of(), primary.gearChanges(), primary.engineRpm(),
+                    primary.steering(), primary.steeringDegrees(), range);
         } catch (IOException | IllegalArgumentException malformedProbe) {
             // Primary signals remain useful when an optional sidecar is damaged or uses a different layout.
             return new AnalysisData(duration, samples, List.of(), "The channel capture could not be read.", List.of(), false,
-                    List.of(), List.of(), List.of(), primary.gearChanges(), primary.engineRpm(), primary.steering());
+                    List.of(), List.of(), List.of(), primary.gearChanges(), primary.engineRpm(),
+                    primary.steering(), primary.steeringDegrees(), range);
         }
     }
 
@@ -135,7 +145,7 @@ public final class RallyAnalysisReader {
         double from = RallyTrajectoryReader.blockStart(time);
         var stamp = FileStamp.read(csv);
         var primary = primaryIndex(stamp, cancelled);
-        if (primary.format() == RecordingCsvFormat.EVO_DIAGNOSTIC) {
+        if (primary.format().hasDiagnostics()) {
             double to = from + RallyTrajectoryReader.DETAIL_BLOCK_SECONDS;
             var diagnostic = evoIndex(stamp, primary.duration(), cancelled);
             var wheels = primary.wheels(csv, from, to, cancelled);

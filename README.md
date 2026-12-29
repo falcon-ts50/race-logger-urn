@@ -6,7 +6,7 @@
 
 **RU** · Race Logger URN записывает телеметрию **Assetto Corsa Rally** и **Assetto Corsa EVO** на Windows x64 и сохраняет её в CSV. Импортируй архив ZIP из [Race Logger URN Mobile](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/blob/main/mobile/README.md#русский), чтобы разбирать заезды с телефона и из симуляторов в одной истории. Во время заезда локальная панель в браузере показывает статус записи. После финиша можно изучать данные на общей шкале времени.
 
-[**v1.0.0** · Release notes and quick test / Что нового и короткий план проверки](docs/RELEASE-1.0.0.md)
+[**v1.0.1** · Release notes and quick test / Что нового и короткий план проверки](docs/RELEASE-1.0.1.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-analysis-dark.png">
@@ -99,7 +99,9 @@ The dashboard opens the latest completed recording. Select an older run in **Rec
 
 The tyre widget shows wheel RPM at the cursor. An amber outline marks sustained under-rotation during eligible straight-line braking. The assessment uses a rolling radius estimated from the same recording. A corner, low speed, light braking or insufficient calibration can leave the assessment unavailable while RPM is still visible. In Rally, the standard and legacy Channels profiles include wheel data. Baseline omits those channels. [Wheel RPM and braking analysis](docs/WHEEL-SLIP.md)
 
-**Steering wheel angle.** Under **Tyres → Steering wheel angle**, enter the full lock-to-lock rotation used by the simulator. With linear input, +50% of a 900° range gives approximately +225° from centre. The browser remembers the setting separately for each recording. Clear the field for percentages only. The front wheel illustration is schematic.
+**Steering wheel angle.** Open **Tyres → Steering wheel angle** to check the source. New EVO recordings use the game's signed angle when available. For Rally the logger tries to read the wheel range from the local game settings once at the start of the recording. It stores the range and Soft Lock flag with the run. The game save stays on your PC.
+
+**≈** indicates a linear estimate. A car's soft stop can affect the result. Enter a manual lock-to-lock range for that run to override the Rally setting or to use an older recording. Clear the field to restore automatic behaviour. The browser keeps manual overrides locally. A ZIP carries the recorded data. Open new EVO archives with version 1.0.1 or later.
 
 The four wheels are deliberately oversized. The colour scale shows the minimum and maximum tyre temperatures in this recording. It is not a target operating range. The front wheel drawing follows the steering command. Tyre colours run from cooler to warmer within the recording, and a blue bar at each wheel shows relative pressure. The temperature and pressure units and the FL/FR/RL/RR wheel assignments are provisional for Rally 0.7. Missing samples and gaps have no reading.
 
@@ -348,7 +350,9 @@ Chrome может заблокировать скачивание ZIP-архив
 
 Виджет шин показывает обороты колёс на выбранный момент. Янтарный контур отмечает устойчивое снижение оборотов колеса относительно ожидаемых при торможении по прямой. Радиус качения оценивается по этому же заезду. В повороте, на малой скорости, при слабом торможении или нехватке данных для калибровки обороты могут отображаться без оценки. В Rally штатная запись и старый профиль Channels содержат данные колёс, в Baseline их нет. [Обороты и разбор торможения](docs/WHEEL-SLIP.md)
 
-**Угол руля.** В разделе **«Шины → Угол руля»** укажи полный диапазон вращения от упора до упора, установленный в симуляторе. При линейном вводе и диапазоне 900° показание +50% соответствует примерно +225° от центра. Браузер запоминает настройку отдельно для каждого заезда. Очисти поле, чтобы оставить только проценты. Поворот передних колёс на рисунке условный.
+**Угол руля.** Открой **«Шины → Угол руля»**, чтобы увидеть источник. В новых записях EVO логгер показывает угол от центра, когда игра его передаёт. В Rally он пробует прочитать настройки руля один раз перед записью. Вместе с заездом сохраняются диапазон и признак Soft Lock. Сам файл игры остаётся на компьютере.
+
+**≈** означает расчёт по линейной шкале. Ограничитель конкретной машины может повлиять на результат. Для старого заезда или поправки в Rally введи полный диапазон от упора до упора. Чтобы вернуть автоматический режим, очисти поле. Браузер запоминает ручную поправку отдельно для каждого заезда. В ZIP передаются записанные данные. Новые архивы EVO открывай в версии 1.0.1 или новее.
 
 Все четыре колеса увеличены для наглядности. Границы цветовой шкалы соответствуют минимальной и максимальной температуре шин в этой записи. По ним нельзя судить об оптимальном рабочем диапазоне резины. Передние колёса на схеме поворачиваются вслед за рулём. Цвета шин показывают изменение температуры в пределах заезда, синие полосы — относительное давление. Для Rally 0.7 единицы измерения температуры и давления и привязка FL/FR/RL/RR к колёсам ещё требуют проверки. В местах пропусков показаний нет.
 
