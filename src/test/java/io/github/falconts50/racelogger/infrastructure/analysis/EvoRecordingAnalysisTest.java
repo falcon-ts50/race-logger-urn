@@ -31,6 +31,8 @@ class EvoRecordingAnalysisTest {
             var empty = reader.overview(store.path(id), null, () -> false);
             assertThat(empty.nativeWheelSpeeds()).isTrue();
             assertThat(empty.samples()).isEmpty();
+            assertThat(empty.engineRpm()).isEmpty();
+            assertThat(empty.steering()).isEmpty();
             RecordingCsvFormat.EVO.write(writer, 0, new TelemetryFrame(1, 0, 1, 10, 2, 3500, .5f, 72,
                     new TelemetryFrame.WheelSpeeds(0, -10, 20, Float.NaN)));
             RecordingCsvFormat.EVO.write(writer, 10_000_000, new TelemetryFrame(2, .5f, 0, 10, 2, 3500, .5f, 70));
@@ -41,6 +43,8 @@ class EvoRecordingAnalysisTest {
         Files.writeString(sidecar, "not an EVO source");
         var analysis = reader.overview(store.path(id), sidecar, () -> false);
         assertThat(analysis.nativeWheelSpeeds()).isTrue();
+        assertThat(analysis.engineRpm()).containsExactly(
+                new AnalysisData.EnginePoint(0, 3500, 0), new AnalysisData.EnginePoint(.01, 3500, 0));
         assertThat(analysis.gearChanges()).hasSize(1);
         assertThat(analysis.gearChanges().getFirst()).containsExactly(0, 2);
         assertThat(analysis.trajectoryNotice()).isNull();
@@ -82,6 +86,8 @@ class EvoRecordingAnalysisTest {
         assertThat(result.nativeWheelSpeeds()).isTrue();
         assertThat(result.samples()).hasSize(2);
         assertThat(result.samples().getFirst()[5]).isEqualTo(.1);
+        assertThat(result.engineRpm().getFirst().rpm()).isEqualTo(5000);
+        assertThat(result.evoProgress().getFirst()).containsExactly(0, .3, 100);
         var wheels = new RallyAnalysisReader().detail(store.path(id), null, 0, () -> false).wheels();
         assertThat(wheels).hasSize(2);
         assertThat(wheels.getFirst().rpm()[0]).isCloseTo(95.493, offset(.001));
@@ -100,6 +106,7 @@ class EvoRecordingAnalysisTest {
         assertThat(result.samples()).hasSize(2);
         assertThat(result.samples().getFirst()).containsExactly(0, 50, 0, 0, 0);
         assertThat(result.samples().getLast()).containsExactly(.01, 50, 0, 0, 0, -.5);
+        assertThat(result.steering()).containsExactly(new AnalysisData.SteeringPoint(.01, -.5, 0));
     }
 
     @Test
@@ -129,6 +136,9 @@ class EvoRecordingAnalysisTest {
         var reader = new RallyAnalysisReader();
         var data = reader.overview(store.path(id), null, () -> false);
         assertThat(data.instruments()).hasSize(3);
+        assertThat(data.engineRpm().getLast()).isEqualTo(new AnalysisData.EnginePoint(.2, 5000, 0));
+        assertThat(data.steering().getLast()).isEqualTo(new AnalysisData.SteeringPoint(.2, .1, 0));
+        assertThat(data.evoProgress().getFirst()).containsExactly(0, .2, 100);
         assertThat(data.instruments().getFirst().pressureRaw()).containsExactly(27f, 27.3f, 26.9f, 27.2f);
         assertThat(data.instruments().getFirst().temperatureRaw()).containsExactly(87f, 88f, 86f, 89f);
         assertThat(data.evoAids()).hasSize(3);

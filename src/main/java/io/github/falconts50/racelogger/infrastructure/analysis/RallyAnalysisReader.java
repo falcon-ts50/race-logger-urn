@@ -73,11 +73,12 @@ public final class RallyAnalysisReader {
             var diagnostic = evoIndex(primaryStamp, duration, cancelled);
             return new AnalysisData(duration, samples, diagnostic.trajectory(),
                     diagnostic.trajectory().isEmpty() ? "No usable EVO positions in this segment." : null,
-                    diagnostic.instruments(), true, diagnostic.laps(), diagnostic.progress(), diagnostic.aids(), primary.gearChanges());
+                    diagnostic.instruments(), true, diagnostic.laps(), diagnostic.progress(), diagnostic.aids(),
+                    primary.gearChanges(), primary.engineRpm(), primary.steering());
         }
         if (evo || probeCsv == null || samples.isEmpty())
             return new AnalysisData(duration, samples, List.of(), null, List.of(), evo,
-                    List.of(), List.of(), List.of(), primary.gearChanges());
+                    List.of(), List.of(), List.of(), primary.gearChanges(), primary.engineRpm(), primary.steering());
 
         try {
             var files = new FilesKey(primaryStamp, FileStamp.read(probeCsv));
@@ -90,11 +91,11 @@ public final class RallyAnalysisReader {
             if (!channels.instruments().isEmpty()) end = Math.max(end, channels.instruments().getLast().seconds());
             return new AnalysisData(end, samples, trajectory,
                     trajectory.isEmpty() ? "No usable positions in the channel capture." : null, channels.instruments(), false,
-                    List.of(), List.of(), List.of(), primary.gearChanges());
+                    List.of(), List.of(), List.of(), primary.gearChanges(), primary.engineRpm(), primary.steering());
         } catch (IOException | IllegalArgumentException malformedProbe) {
             // Primary signals remain useful when an optional sidecar is damaged or uses a different layout.
             return new AnalysisData(duration, samples, List.of(), "The channel capture could not be read.", List.of(), false,
-                    List.of(), List.of(), List.of(), primary.gearChanges());
+                    List.of(), List.of(), List.of(), primary.gearChanges(), primary.engineRpm(), primary.steering());
         }
     }
 

@@ -48,6 +48,52 @@ class RallyAnalysisReaderTest {
     }
 
     @Test
+    void engineSpeedRetainsSpanEdgesWithoutInterpolatingThroughMissingRpmOrCsvGaps() throws Exception {
+        var csv = Files.writeString(temp.resolve("rpm.csv"), HEADER
+                + "0,1,0,0,10,2,3100,0,40\n"
+                + "3000000,2,0,0,10,2,3110,0,40\n"
+                + "6000000,3,0,0,10,2,,0,40\n"
+                + "9000000,4,0,0,10,2,invalid,0,40\n"
+                + "12000000,5,0,0,10,2,-1,0,40\n"
+                + "15000000,6,0,0,10,2,3200,0,41\n"
+                + "800000000,7,0,0,10,1,0,0,0\n");
+        var data = RallyAnalysisReader.read(csv, null, () -> false);
+        assertThat(data.engineRpm()).containsExactly(
+                new AnalysisData.EnginePoint(0, 3100, 0),
+                new AnalysisData.EnginePoint(.003, 3110, 0),
+                new AnalysisData.EnginePoint(.015, 3200, 1),
+                new AnalysisData.EnginePoint(.8, 0, 2));
+        var json = JsonMapper.builder().build().valueToTree(data).get("engineRpm").get(2);
+        assertThat(json.isArray()).isTrue();
+        assertThat(json.get(0).asDouble()).isEqualTo(.015);
+        assertThat(json.get(1).asInt()).isEqualTo(3200);
+        assertThat(json.get(2).asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void steeringUsesNativeSamplesOnShortRunsAndSeparatesGapsIndependentlyOfRpm() throws Exception {
+        var csv = Files.writeString(temp.resolve("steering.csv"), HEADER
+                + "0,1,0,0,10,2,3100,-1,40\n"
+                + "3000000,2,0,0,10,2,,-0.72123,40\n"
+                + "6000000,3,0,0,10,2,3100,,40\n"
+                + "9000000,4,0,0,10,2,3100,NaN,40\n"
+                + "12000000,5,0,0,10,2,3100,1.1,40\n"
+                + "15000000,6,0,0,10,2,3200,0,41\n"
+                + "800000000,7,0,0,10,1,0,1,0\n");
+        var data = RallyAnalysisReader.read(csv, null, () -> false);
+        assertThat(data.steering()).containsExactly(
+                new AnalysisData.SteeringPoint(0, -1, 0),
+                new AnalysisData.SteeringPoint(.003, -.72123, 0),
+                new AnalysisData.SteeringPoint(.015, 0, 1),
+                new AnalysisData.SteeringPoint(.8, 1, 2));
+        var json = JsonMapper.builder().build().valueToTree(data).get("steering").get(1);
+        assertThat(json.isArray()).isTrue();
+        assertThat(json.get(0).asDouble()).isEqualTo(.003);
+        assertThat(json.get(1).asDouble()).isEqualTo(-.72123);
+        assertThat(json.get(2).asInt()).isZero();
+    }
+
+    @Test
     void historyRecognizesPositionsInABoundedPrefixWithoutReadingTheFullChannelCapture() throws Exception {
         var probe = temp.resolve("probe.csv");
         var main = primary();
@@ -137,6 +183,10 @@ class RallyAnalysisReaderTest {
         assertThat(data.samples()).anyMatch(p -> p[0] == 7.51 && p[5] == -.93);
         assertThat(data.samples().getFirst()).containsExactly(0, 18, 0, 0, 0, 0);
         assertThat(data.samples().getLast()).containsExactly(30.999, 18, 0, 0, 1, 0);
+        assertThat(data.steering()).hasSize(30_000);
+        assertThat(data.steering().get(7510).input()).isEqualTo(-.93);
+        assertThat(data.engineRpm()).hasSizeLessThanOrEqualTo(302);
+        assertThat(data.engineRpm().getLast()).isEqualTo(new AnalysisData.EnginePoint(30.999, 1400, 1));
         assertThat(data.durationSeconds()).isEqualTo(30.999);
         assertThat(data.trajectory()).isEmpty();
     }

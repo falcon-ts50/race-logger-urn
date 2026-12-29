@@ -57,7 +57,7 @@ function page({honorAbort = true, protocol = 'http:', host = '127.0.0.1:8080',
             return {setTransform() {}, beginPath() {}, clearRect() {}, closePath() {}, measureText: label => ({width: 6 * label.length}),
                 moveTo: (x, y) => this.drawCommands.push(['moveTo', x, y]),
                 lineTo: (x, y) => this.drawCommands.push(['lineTo', x, y]),
-                save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, roundRect() {}, fillRect() {}, strokeRect() {},
+                save() {}, restore() {}, setLineDash() {}, drawImage() {}, createLinearGradient() { return {addColorStop() {}}; }, translate() {}, rotate() {}, scale() {}, roundRect() {}, fillRect() {}, strokeRect() {},
                 stroke() {commands.push(['stroke', this.strokeStyle]);}, arc() {}, fill() {}, fillText: (label, x, y) => this.drawCommands.push(['fillText', label, x, y])};
         }
         setPointerCapture(id) {this.capturedPointer = id;}
@@ -1198,7 +1198,7 @@ test('pedals follow the current passage, clip the original primary signal and ke
     await openPass(p);
     const plot = p.el('signalsPlot');
     assert.equal(plot['aria-description'], 'From 0:07.50 to 0:12.50.');
-    assert.equal(p.el('speedCursor').style.left, '20%');
+    assert.equal(p.el('speedCursor').style.left, p.el('signalsCursor').style.left);
     assert.equal(p.el('analysisSpeed').textContent, '10.0');
     const originalTime = p.el('analysisTime').value;
     await p.click('mapWidth200');
@@ -1252,7 +1252,7 @@ test('pedal scrubbing freezes the visible time axis, releases on up, pointer can
         assert.equal(p.el('analysisTime').value, '7.5');
         plot.onpointermove(pointer(7, 391));
         assert.equal(p.el('analysisTime').value, '12.5');
-        assert.equal(p.el('speedCursor').style.left, '25%');
+        assert.equal(p.el('speedCursor').style.left, p.el('signalsCursor').style.left);
         plot[end](pointer(7, 391));
         assert.equal(plot['aria-description'], 'From 0:10.00 to 0:15.00.');
         plot.onpointermove(pointer(7, 34));
@@ -1446,6 +1446,68 @@ test('EVO steering input rotates the front-wheel illustration for existing recor
     assert.equal(p.el('wheel-fr').style.transform, 'rotate(-14deg)');
 });
 
+test('Lock-to-lock rotation is optional, recording-specific and never bridges missing steering', async () => {
+    const storage = new Map();
+    const open = async id => {
+        const p = page({storage});
+        await p.ready({recording: status('IDLE')});
+        await p.history([descriptor(id)]);
+        await p.respond(p.take('/api/sessions/' + id + '/analysis'), {
+            durationSeconds: 1, trajectory: [], instruments: [],
+            steering: [[0, .5, 0], [.2, -.5, 0], [.6, 1, 1], [1, 0, 1]],
+            samples: [[0, 60, .2, 0, 0, .1], [1, 65, .2, 0, 0, .1]]
+        });
+        return p;
+    };
+    const p = await open('rally-steer');
+    const range = p.el('steeringRange'), angle = p.el('steerDegrees');
+    assert.equal(angle.hidden, true);
+    assert.equal(p.el('analysisSteer').textContent, '+50%');
+    range.value = '900';
+    range.oninput();
+    assert.equal(angle.textContent, '≈ +225°');
+    assert.equal(angle.hidden, false);
+    timeAt(p, .2);
+    assert.equal(angle.textContent, '≈ -225°');
+    timeAt(p, .4);
+    assert.equal(angle.hidden, true);
+    assert.equal(p.el('analysisSteer').textContent, '—');
+    timeAt(p, .6);
+    assert.equal(angle.textContent, '≈ +450°');
+    timeAt(p, 1);
+    assert.equal(angle.textContent, '≈ 0°');
+    assert.equal((await open('second')).el('steerDegrees').hidden, true);
+    assert.equal((await open('rally-steer')).el('steerDegrees').textContent, '≈ +225°');
+    for (const invalid of ['-2', '0', '8.5', '']) {
+        range.value = invalid;
+        range.oninput();
+        assert.equal(angle.hidden, true);
+        assert.equal(angle.textContent, '');
+    }
+    assert.equal((await open('rally-steer')).el('steerDegrees').hidden, true);
+});
+
+test('Longitudinal scales run from acceleration on the left to braking on the right', async () => {
+    assert.match(html, /class="load-ticks">.*Acceleration.*0 g.*−1 g.*Braking/);
+    assert.match(html, /class="map-scale">.*Acceleration · rearward.*Steady.*Braking · forward/);
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('evo-scale')]);
+    await p.respond(p.take('/api/sessions/evo-scale/analysis'), {
+        durationSeconds: 1, nativeWheelSpeeds: true, trajectory: [],
+        samples: [[0, 70, .2, 0, 0], [1, 65, 0, .5, 0]],
+        instruments: [[0, 0, 1, 0], [.3, 0, 0, 0], [.6, 0, -2, 0], [1, 0, -3, 0]]
+    });
+    const pin = p.el('loadPin');
+    assert.equal(pin.style.left, '0%');
+    timeAt(p, .3);
+    assert.ok(Math.abs(parseFloat(pin.style.left) - 100 / 3) < 1e-5);
+    timeAt(p, .6);
+    assert.equal(pin.style.left, '100%');
+    timeAt(p, 1);
+    assert.equal(pin.style.left, '100%');
+});
+
 test('EVO wheel readings open without position or instruments and have no lock assessment', async () => {
     const p = page();
     await p.ready({recording: status('IDLE')});
@@ -1485,6 +1547,11 @@ test('EVO distinguishes measured tyre values, ABS/TC intervention and unassessed
     assert.equal(p.el('trackOverviewTitle').textContent, 'Circuit overview');
     assert.equal(p.el('tyresTitle').textContent, 'Tyres');
     assert.equal(p.el('temp-fl').textContent, '87.0');
+    assert.equal(p.el('thermalScale').hidden, false);
+    assert.equal(p.el('thermalMin').textContent, '85.0°C');
+    assert.equal(p.el('thermalMax').textContent, '88.0°C');
+    const heat = ['fl','fr','rl','rr'].map(corner => p.el('wheel-' + corner).style['--heat']);
+    assert.equal(new Set(heat).size, 4, 'each tyre gets its own colour on the shared scale');
     assert.equal(p.el('pressure-fr').textContent, '27.1');
     assert.equal(p.el('evoGripState').textContent, 'TC intervening');
     assert.equal(p.el('evoGripReading')['data-severity'], 'aid');
@@ -1498,6 +1565,7 @@ test('EVO distinguishes measured tyre values, ABS/TC intervention and unassessed
     assert.equal(p.el('slipTitle').textContent, 'Торможение и тяга');
     assert.equal(p.el('evoGripState').textContent, 'ABS не вмешивается');
     assert.equal(p.el('temp-rr').textContent, '86,0');
+    assert.equal(p.el('thermalMin').textContent, '85,0°C');
 });
 
 test('EVO counts all lap entries, complete and valid laps independently of map data or selected language', async () => {
@@ -1935,4 +2003,116 @@ test('phone import blocks active capture and handles conflict or invalid archive
         assert.match(p.el('mobileNotice').textContent, message);
         assert.equal(p.el('importMobile').disabled, false);
     }
+});
+
+async function openComparison(p) {
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('circuit')]);
+    // The fastest absolute time is invalid. The second lap reaches the
+    // selected position at +0.2 s, not the current lap's +0.1 s.
+    const laps = [10234, 9998, 9990, null].map((lapTimeMs, i) => ({
+        number: i + 1, startSeconds: 10 * i, endSeconds: 10 * (i + 1),
+        complete: i !== 3, valid: i < 2, pit: false, lapTimeMs
+    }));
+    const evoProgress = [[0, .1], [.1, .11], [.2, .12], [10, .1], [10.1, .105], [10.2, .11],
+        [10.3, .12], [20, .1], [20.1, .11], [30, .1], [30.1, .11]];
+    await p.respond(p.take('/api/sessions/circuit/analysis'), {
+        durationSeconds: 40, nativeWheelSpeeds: true, laps, evoProgress,
+        samples: evoProgress.map(([t], i) => [t, 90 + i, i / 10, 0, Math.floor(t / 10)]),
+        instruments: evoProgress.map(([t], i) => [t, Math.floor(t / 10), -i / 10, i / 10]),
+        trajectory: evoProgress.map(([t, pos], i) =>
+            [t, 500 * pos, 0, -i / 10, Math.floor(t / 10), i / 10, null, null, null, Math.floor(t / 10), null, null, 500 * pos]),
+        engineRpm: [[0, 4000, 0], [.2, 6000, 0], [10, 6200, 1], [10.1, 6750, 1], [10.2, 5100, 2]],
+        gearChanges: [[0, 4], [.1, 5], [10, 4]]
+    });
+    timeAt(p, .1);
+}
+
+test('EVO compares by track position, explains both G markers and removes all references when switched off', async () => {
+    const p = page();
+    await openComparison(p);
+    assert.equal(p.el('analysisLap').value, '1');
+    assert.equal(p.el('lapBestTime').textContent, '0:09.998');
+    assert.equal(p.el('lapDelta').textContent, '+0.236');
+    assert.equal(p.el('lapCompare')['aria-pressed'], 'true');
+    assert.equal(p.el('currentDot').textContent, 'Lap №1');
+    assert.equal(p.el('bestDotKey').hidden, false);
+    assert.equal(p.el('bestDot').textContent, 'Best · №2');
+    assert.equal(p.el('solidSeries').textContent, '№1');
+    assert.equal(p.el('dashedSeries').textContent, '№2');
+    assert.equal(p.el('bestGas').textContent, ' / 50%');
+    assert.equal(p.el('bestSpeed').textContent, ' / 95 km/h');
+    await p.click('lapCompare');
+    assert.equal(p.el('lapCompare')['aria-pressed'], 'false');
+    assert.equal(p.el('bestDotKey').hidden, true);
+    assert.equal(p.el('seriesKey').hidden, true);
+    for (const id of ['bestSpeed', 'bestGas', 'bestBrake']) assert.equal(p.el(id).textContent, '');
+    assert.equal(p.el('analysisTime').value, '0.1');
+    await p.click('lapCompare');
+    await p.click('lapBest');
+    assert.equal(p.el('analysisLap').value, '2');
+    assert.equal(p.el('analysisTime').value, '10.2');
+    assert.equal(p.el('lapCompare').disabled, true);
+    assert.equal(p.el('bestDotKey').hidden, true);
+    await p.click('lapNext');
+    assert.equal(p.el('lapStatus').textContent, 'Invalid lap');
+    assert.equal(p.el('lapDelta').textContent, '−0.008');
+    assert.equal(p.el('bestDotKey').hidden, false);
+    await p.click('lapNext');
+    assert.equal(p.el('lapStatus').textContent, 'Partial lap');
+    assert.equal(p.el('lapDelta').textContent, '—');
+    assert.equal(p.el('lapCompare').disabled, true);
+    assert.equal(p.el('bestDotKey').hidden, true);
+    assert.equal(p.el('seriesKey').hidden, true);
+});
+
+test('EVO engine speed interpolates within one segment and blanks gaps without carrying the previous reading', async () => {
+    const p = page();
+    await openComparison(p);
+    assert.equal(p.el('analysisGear').textContent, '4');
+    assert.equal(p.el('engineRpm').textContent, '5000');
+    assert.equal(p.el('rpmBar').style.width, '50%');
+    timeAt(p, 10.1);
+    assert.equal(p.el('engineRpm').textContent, '6750');
+    timeAt(p, 10.15);
+    assert.equal(p.el('engineRpm').textContent, '—');
+    assert.equal(p.el('rpmBar').style.width, '0%');
+    timeAt(p, 10.2);
+    assert.equal(p.el('engineRpm').textContent, '5100');
+});
+
+test('EVO chart controls retain the chosen lap and cursor across zoom, scope, channel and language changes', async () => {
+    const p = page();
+    await openComparison(p);
+    await p.click('scopeAll');
+    await p.click('mapWidth200');
+    assert.equal(p.el('scopeAll')['aria-pressed'], 'true');
+    assert.equal(p.el('signalsPlot')['aria-description'], 'From 0:00.00 to 0:10.00.');
+    assert.equal(p.el('speedPlot')['aria-description'], p.el('signalsPlot')['aria-description']);
+    await p.click('scopeLocal');
+    assert.equal(p.el('scopeLocal')['aria-pressed'], 'true');
+    assert.equal(p.el('signalsPlot')['aria-description'], 'From 0:00.00 to 0:00.20.');
+    await p.click('toggleGas');
+    await p.click('toggleBrake');
+    assert.equal(p.el('toggleSpeed').disabled, true);
+    assert.equal(p.el('pedalFrame').hidden, true);
+    await p.click('toggleBrake');
+    await p.click('toggleSpeed');
+    assert.equal(p.el('speedFrame').hidden, true);
+    assert.equal(p.el('pedalFrame').hidden, false);
+    await p.click('replayRate');
+    assert.equal(p.el('replayRate').textContent, '2×');
+    await p.click('replayRate');
+    assert.equal(p.el('replayRate').textContent, '0.5×');
+    p.selectLanguage('ru');
+    assert.equal(p.el('replayRate').textContent, '0,5×');
+    assert.equal(p.el('scopeLocal').textContent, 'Участок 200 м');
+    assert.equal(p.el('scopeAll').textContent, 'Весь круг');
+    assert.equal(p.el('currentDot').textContent, 'Круг №1');
+    assert.equal(p.el('bestDot').textContent, 'Лучший · №2');
+    assert.equal(p.el('lapBestTime').textContent, '0:09,998');
+    assert.equal(p.el('lapTime').textContent, '0:10,234');
+    assert.equal(p.el('analysisTime').value, '0.1');
+    assert.equal(p.el('analysisLap').value, '1');
+    assert.equal(p.el('toggleBrake').disabled, true);
 });

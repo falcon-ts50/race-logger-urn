@@ -1,7 +1,9 @@
-// Offline Rally trajectory in world metres. The route never rotates with the car.
+// Rally uses a fixed world view. EVO follows one continuous stretch of the selected lap.
 function createLoadMap() {
     'use strict';
-    let palette, neutral, throttle, braking;
+    let palette, neutral, throttle, braking, ramp;
+    let forces = null, cloud = null, evo = false;
+    const stops = [[-2, 'braking'], [-1, 'slowing'], [-.45, 'easing'], [0, 'coast'], [.5, 'gaining'], [1, 'pulling']];
     const maxBandPixels = 15, slipThresholdDegrees = 8, carLength = 4.5, carWidth = 2;
     let overview = indexTrack([]), local = overview, lastDetail = null;
     let camera = null, navigator = null, overviewCache = null, cursorTime = 0, pass = null;
@@ -13,11 +15,28 @@ function createLoadMap() {
         neutral = channels(colors['load-neutral']);
         throttle = channels(colors['load-accel']);
         braking = channels(colors['load-decel']);
-        overviewCache = null;
+        ramp = stops.map(([level, key]) => [level, channels(colors[key] || colors['load-neutral'])]);
+        overviewCache = cloud = null;
+    }
+
+    function setForces(rows, isEvo) {
+        forces = rows;
+        evo = isEvo;
+        cloud = null;
     }
 
     function loadColor(longitudinal) {
         if (!Number.isFinite(longitudinal)) return palette['chart-route'];
+        if (evo) {
+            // Fixed across laps and zoom levels. Only the colour saturates outside the scale.
+            const i = ramp.findIndex(([level]) => level >= longitudinal);
+            const [low, from] = ramp[i < 0 ? ramp.length - 1 : Math.max(0, i - 1)];
+            if (i <= 0) return 'rgb(' + from.join(',') + ')';
+            const [high, to] = ramp[i];
+            const f = (longitudinal - low) / (high - low);
+            return 'rgb(' + from.map((c, k) => Math.round(c + (to[k] - c) * f)).join(',') + ')';
+        }
+        // Rally channels still have an experimental scale.
         const target = longitudinal >= 0 ? throttle : braking;
         const blend = Math.max(0, Math.min(1, (Math.abs(longitudinal) - .025) / (.55 - .025)));
         return 'rgb(' + neutral.map((v, i) => Math.round(v + (target[i] - v) * blend)).join(',') + ')';
@@ -150,7 +169,7 @@ function createLoadMap() {
             const length = Math.hypot(x, y);
             if (length > .001) axis = {x: x / length, y: y / length};
         }
-        return {x: mixChannel(a.x, b.x, t), z: mixChannel(a.z, b.z, t), segment: a.segment, axis,
+        return {physicsSegment: fresh ? a.physicsSegment : null, x: mixChannel(a.x, b.x, t), z: mixChannel(a.z, b.z, t), segment: a.segment, axis,
             distance: mixChannel(a.distance, b.distance, t), lateral: fresh ? mixChannel(a.side, b.side, t) : null,
             longitudinal: fresh ? mixChannel(a.longitudinal, b.longitudinal, t) : null,
             vx: fresh ? mixChannel(a.velocityX, b.velocityX, t) : null, vz: fresh ? mixChannel(a.velocityZ, b.velocityZ, t) : null};
@@ -329,6 +348,269 @@ function createLoadMap() {
         drawCar(ctx, width / 2, height / 2, camera.scale, p.axis);
     }
 
+    // Clip each end on the distance axis, retaining the actual crossing times for the
+    // telemetry strip. Do not join the ends of two different segments at the same odometer.
+    function circuitWindow(position, widthMetres) {
+        const points = local.points, at = lowerBound(points, 'time', cursorTime);
+        const cursor = {...position, side: position.lateral, time: cursorTime};
+        function half(i, direction) {
+            const rows = [], edge = position.distance + direction * widthMetres / 2;
+            let previous = cursor;
+            for (; i >= 0 && i < points.length; i += direction) {
+                const b = points[i];
+                if (b.segment !== position.segment) break;
+                if (b.time === cursorTime) continue;
+                if ((b.distance - edge) * direction > 0) {
+                    if (previous.distance !== edge) {
+                        const t = (edge - previous.distance) / (b.distance - previous.distance);
+                        const time = previous.time + (b.time - previous.time) * t;
+                        const p = positionAt(time);
+                        if (p) rows.push({...p, time, side: p.lateral});
+                    }
+                    break;
+                }
+                rows.push(b);
+                previous = b;
+            }
+            return rows;
+        }
+        const rows = [...half(at - 1, -1).reverse(), cursor, ...half(at, 1)];
+        pass = {fromSeconds: rows[0].time, toSeconds: rows.at(-1).time};
+        return {rows, cursor};
+    }
+
+    // Only the EVO close-up rotates, with its entry on the left. The inset remains fixed.
+    // The local tangent is also available on projected laps lacking a measured body axis.
+    function fitCircuit(rows, cursor, widthMetres, width, top, bottom) {
+        const first = rows[0], last = rows.at(-1);
+        const angle = Math.atan2(first.z - last.z, first.x - last.x);
+        const c = Math.cos(angle), s = Math.sin(angle);
+        const path = rows.map(world => {
+            const x = cursor.x - world.x, y = cursor.z - world.z;
+            return {world, u: x * c + y * s, v: y * c - x * s, side: world.side};
+        });
+        let left = 0, right = 0, peak = 1;
+        for (const [i, p] of path.entries()) {
+            while (left < i && rows[left + 1].distance <= p.world.distance - 4) left++;
+            while (right < path.length - 1 && rows[right].distance < p.world.distance + 4) right++;
+            const dx = path[right].u - path[left].u, dy = path[right].v - path[left].v;
+            if (Math.hypot(dx, dy) < .01) continue;
+            p.angle = Math.atan2(dy, dx);
+            if (!Number.isFinite(p.side)) continue;
+            p.nx = -Math.sin(p.angle) * p.side;
+            p.ny = Math.cos(p.angle) * p.side;
+            peak = Math.max(peak, Math.abs(p.side));
+        }
+        const gain = Math.min(42, width * .085, (bottom - top) / Math.max(5, 2.5 * peak));
+        const half = width / 2 - 20;
+        // A single metric scale for X and Z. Allow for the width of the lateral ribbon.
+        let scale = 2 * half / widthMetres;
+        function boundsAt(k) {
+            let min = Infinity, max = -Infinity, extent = 0;
+            for (const p of path) {
+                const x = p.u * k, y = p.v * k;
+                extent = Math.max(extent, Math.abs(x), Math.abs(x + (p.nx ?? 0) * gain));
+                min = Math.min(min, y, y + (p.ny ?? 0) * gain);
+                max = Math.max(max, y, y + (p.ny ?? 0) * gain);
+            }
+            return {min, max, fits: extent <= half && max - min <= bottom - top};
+        }
+        if (!boundsAt(scale).fits) {
+            let low = 0, high = scale;
+            for (let i = 0; i < 12; i++) {
+                const mid = (low + high) / 2;
+                if (boundsAt(mid).fits) low = mid;
+                else high = mid;
+            }
+            scale = low;
+        }
+        const {min, max} = boundsAt(scale), centre = (top + bottom - min - max) / 2;
+        for (const p of path) {
+            p.x = width / 2 + p.u * scale;
+            p.y = centre + p.v * scale;
+            if (p.nx != null) p.edge = {x: p.x + p.nx * gain, y: p.y + p.ny * gain};
+        }
+        return {path, cursor: path.find(p => p.world === cursor), scale};
+    }
+
+    function drawRibbon(ctx, path) {
+        let lastRib = -Infinity;
+        ctx.strokeStyle = ctx.fillStyle = palette.accent;
+        for (let i = 1; i < path.length; i++) {
+            const a = path[i - 1], b = path[i];
+            if (!a.edge || !b.edge || !continuousPhysics(a.world, b.world)) continue;
+            ctx.globalAlpha = .21;
+            band(ctx, a, b);
+            ctx.globalAlpha = .9;
+            ctx.lineWidth = 1.5;
+            if (a.side * b.side < 0) {
+                const t = a.side / (a.side - b.side);
+                const zero = {x: mixChannel(a.x, b.x, t), y: mixChannel(a.y, b.y, t)};
+                line(ctx, a.edge, zero);
+                line(ctx, zero, b.edge);
+            } else line(ctx, a.edge, b.edge);
+            if ((b.world.distance - lastRib) * camera.scale >= 6) {
+                ctx.globalAlpha = .34;
+                ctx.lineWidth = 1;
+                line(ctx, b, b.edge);
+                lastRib = b.world.distance;
+            }
+        }
+        ctx.globalAlpha = 1;
+    }
+
+    // Use one gradient per gently curving stretch. Independent round caps on
+    // short sample-to-sample strokes would erase most of the transition.
+    function drawAccelerations(ctx, path) {
+        const measured = (a, b) => continuousPhysics(a.world, b.world)
+            && Number.isFinite(a.world.longitudinal) && Number.isFinite(b.world.longitudinal);
+        let start = 0;
+        while (start + 1 < path.length) {
+            const a = path[start], b = path[start + 1];
+            if (!measured(a, b) || !ctx.createLinearGradient) {
+                ctx.strokeStyle = measured(a, b) ? loadColor(a.world.longitudinal) : palette['chart-route'];
+                line(ctx, a, b);
+                start++;
+                continue;
+            }
+            const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy);
+            if (!length) {
+                start++;
+                continue;
+            }
+            // Limit the heading change so every point projects monotonically
+            // onto the chord, including through hairpins.
+            let end = start + 1;
+            while (end + 1 < path.length && measured(path[end], path[end + 1])) {
+                const x = path[end + 1].x - path[end].x, y = path[end + 1].y - path[end].y;
+                if (dx * x + dy * y < .9 * length * Math.hypot(x, y)) break;
+                end++;
+            }
+            const last = path[end], u = last.x - a.x, v = last.y - a.y;
+            const paint = ctx.createLinearGradient(a.x, a.y, last.x, last.y);
+            paint.addColorStop(0, loadColor(a.world.longitudinal));
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            let prev = 0;
+            for (let i = start + 1; i <= end; i++) {
+                const p = path[i];
+                const at = Math.max(prev, Math.min(1, ((p.x - a.x) * u + (p.y - a.y) * v) / (u * u + v * v)));
+                const from = path[i - 1].world.longitudinal, to = p.world.longitudinal;
+                // Keep every crossed ramp knot, particularly zero in a sign change.
+                for (const [level] of stops) {
+                    const f = (level - from) / (to - from);
+                    if (f > 0 && f < 1) paint.addColorStop(prev + (at - prev) * f, loadColor(level));
+                }
+                paint.addColorStop(at, loadColor(to));
+                ctx.lineTo(p.x, p.y);
+                prev = at;
+            }
+            ctx.strokeStyle = paint;
+            ctx.stroke();
+            start = end;
+        }
+    }
+
+    function dot(ctx, p, radius, colour, outline) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+        if (colour) {
+            ctx.fillStyle = colour;
+            ctx.fill();
+        }
+        if (outline) {
+            ctx.lineWidth = 1.8;
+            ctx.strokeStyle = outline;
+            ctx.stroke();
+        }
+    }
+
+    function lateralTag(ctx, p, labels, top, bottom) {
+        if (!p.edge || !Number.isFinite(p.side)) return;
+        const magnitude = Math.abs(p.side);
+        if (magnitude > .08) {
+            ctx.lineWidth = 2.4;
+            ctx.strokeStyle = palette.accent;
+            line(ctx, p, p.edge);
+            dot(ctx, p.edge, 3.5, palette.accent, palette['plot-bg']);
+        }
+        const direction = magnitude < .005 ? '' : (p.side < 0 ? labels.leftward : labels.rightward);
+        const text = magnitude.toFixed(2).replace('.', labels.decimal || '.') + ' g ' + (direction || '');
+        ctx.font = 'bold 12px system-ui, sans-serif';
+        const radius = ctx.measureText(text).width / 2 + 11;
+        const x = Math.max(radius + 3, Math.min(camera.width - radius - 3, p.edge.x));
+        let high = p.y - 36, low = p.y + 36;
+        for (const q of camera.path) {
+            const edge = q.edge ?? q;
+            if (Math.min(q.x, edge.x) > x + radius + 5 || Math.max(q.x, edge.x) < x - radius - 5) continue;
+            high = Math.min(high, q.y - 20, edge.y - 21);
+            low = Math.max(low, q.y + 20, edge.y + 21);
+        }
+        const y = low <= bottom && (p.edge.y > p.y || high < top) ? low : high;
+        if (y < top || y > bottom) return;
+        ctx.beginPath();
+        ctx.roundRect(x - radius, y - 12, 2 * radius, 24, 6);
+        ctx.fillStyle = palette.surface;
+        ctx.fill();
+        ctx.globalAlpha = .5;
+        ctx.strokeStyle = palette.accent;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = palette.accent;
+        ctx.fillText(text, x, y + 4);
+    }
+
+    function drawCircuit(surface, position, span, labels, mini) {
+        const {width, height, ctx} = surface;
+        const {rows, cursor} = circuitWindow(position, span);
+        const top = Math.min(height * .36, Math.max(56, (mini?.height ?? 0) + 18));
+        const bottom = Math.max(top + 10, height - 42);
+        camera = {...fitCircuit(rows, cursor, span, width, top, bottom), width, height};
+        const {path, cursor: p} = camera;
+        ctx.lineCap = ctx.lineJoin = 'round';
+        ctx.fillStyle = palette['chart-grid'];
+        for (let x = 10; x < width; x += 20) {
+            for (let y = 10; y < height; y += 20) ctx.fillRect(x, y, 1.5, 1.5);
+        }
+        drawRibbon(ctx, path);
+        ctx.beginPath();
+        ctx.moveTo(path[0].x, path[0].y);
+        for (const point of path) ctx.lineTo(point.x, point.y);
+        ctx.strokeStyle = palette['plot-bg'];
+        ctx.lineWidth = 10;
+        ctx.stroke();
+        ctx.lineWidth = width < 330 ? 6.5 : 8;
+        drawAccelerations(ctx, path);
+        ctx.font = '11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.setLineDash?.([2, 4]);
+        for (const q of new Set([path[0], path.at(-1), p])) {
+            if (q !== p && (Math.abs(q.x - p.x) < 46 || q.world.distance === cursor.distance)) continue;
+            const x = Math.max(25, Math.min(width - 25, q.x));
+            const offset = Math.round(q.world.distance - cursor.distance);
+            ctx.strokeStyle = palette.muted;
+            ctx.lineWidth = 1;
+            ctx.globalAlpha = .6;
+            line(ctx, {x: q.x, y: Math.max(q.y, q.edge?.y ?? q.y) + 8}, {x, y: height - 25});
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = q === p ? palette['chart-axis'] : palette.muted;
+            ctx.fillText((offset > 0 ? '+' : offset < 0 ? '−' : '') + Math.abs(offset) + ' ' + labels.metres, x, height - 10);
+        }
+        ctx.setLineDash?.([]);
+        lateralTag(ctx, p, labels, top - 4, bottom);
+        dot(ctx, p, 11.5, palette['plot-bg'], palette['chart-axis']);
+        dot(ctx, p, 8.5, loadColor(position.longitudinal));
+        if (p.angle != null) {
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.angle);
+            ctx.fillStyle = palette['plot-bg'];
+            polygon(ctx, [{x: 6, y: 0}, {x: -4, y: -4}, {x: -2, y: 0}, {x: -4, y: 4}]);
+            ctx.restore();
+        }
+    }
+
     function drawCar(ctx, x, y, scale, axis) {
         if (!axis) {
             ctx.fillStyle = palette['chart-axis'];
@@ -364,6 +646,14 @@ function createLoadMap() {
     function arrows(marker, p) {
         marker.hidden = !p || !camera;
         if (marker.hidden) return;
+        if (camera.cursor) {
+            marker.style.left = camera.cursor.x + 'px';
+            marker.style.top = camera.cursor.y + 'px';
+            marker.setAttribute('data-heading', 'false');
+            marker.setAttribute('data-course', 'false');
+            marker.setAttribute('data-lateral', 'none');
+            return;
+        }
         marker.style.left = (camera.width / 2) + 'px';
         marker.style.top = (camera.height / 2) + 'px';
         const angle = p.axis ? Math.atan2(p.axis.x, -p.axis.y) * 180 / Math.PI : 0;
@@ -388,6 +678,17 @@ function createLoadMap() {
         ctx.lineWidth = 1.4;
         ctx.fill();
         ctx.stroke();
+        if (v.width < 230) {
+            if (evo) {
+                ctx.fillStyle = palette.muted;
+                ctx.fillRect(pos.x, pos.y - 10, 1, 10);
+                for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) {
+                    ctx.fillStyle = (i + j) % 2 ? palette['plot-bg'] : palette['chart-axis'];
+                    ctx.fillRect(pos.x + i * 2, pos.y - 10 + j * 2, 2, 2);
+                }
+            }
+            return;
+        }
         if (!label) return;
         ctx.font = '11px system-ui, sans-serif';
         const textWidth = ctx.measureText(label).width;
@@ -418,10 +719,11 @@ function createLoadMap() {
 
     function drawOverview(surface, p, widthMetres, aspect, labels) {
         const {ctx, width, height} = surface, e = overview.extent;
-        const pad = Math.min(16, width / 6, height / 6);
+        const pad = Math.min(width < 230 ? 10 : 16, width / 6, height / 6);
         // Reserve room for the largest viewport even at the ends of a short run.
-        const scale = Math.min((width - 2 * pad) / (e.maxX - e.minX + 200),
-            (height - 2 * pad) / (e.maxZ - e.minZ + 200 * aspect));
+        const border = evo ? 0 : 200;
+        const scale = Math.min((width - 2 * pad) / Math.max(1, e.maxX - e.minX + border),
+            (height - 2 * pad) / Math.max(1, e.maxZ - e.minZ + border * aspect));
         navigator = view(surface, (e.minX + e.maxX) / 2, (e.minZ + e.maxZ) / 2, scale);
         const canvas = ctx.canvas;
         if (canvas?.ownerDocument) {
@@ -439,6 +741,21 @@ function createLoadMap() {
         } else drawOverviewBase(ctx, navigator, labels);
         if (!p) return;
         const {x, y} = project(navigator, p), w = scale * widthMetres, h = w * aspect;
+        if (evo) {
+            if (camera?.path) {
+                ctx.beginPath();
+                for (const [i, point] of camera.path.entries()) {
+                    const at = project(navigator, point.world);
+                    if (i) ctx.lineTo(at.x, at.y);
+                    else ctx.moveTo(at.x, at.y);
+                }
+                ctx.strokeStyle = palette.accent;
+                ctx.lineWidth = 3.8;
+                ctx.stroke();
+            }
+            dot(ctx, {x, y}, 5, palette.accent, palette['plot-bg']);
+            return;
+        }
         ctx.fillStyle = palette['chart-window'];
         ctx.fillRect(x - w / 2, y - h / 2, w, h);
         ctx.lineWidth = 1.4;
@@ -448,6 +765,7 @@ function createLoadMap() {
         ctx.beginPath();
         ctx.arc(x, y, 2.1, 0, 2 * Math.PI);
         ctx.fill();
+        if (width < 230) return;
         const text = widthMetres + ' × ' + Math.round(widthMetres * aspect) + ' ' + labels.metres;
         ctx.font = '11px system-ui, sans-serif';
         ctx.textAlign = 'left';
@@ -467,7 +785,10 @@ function createLoadMap() {
         cursorTime = time;
         const p = positionAt(time);
         camera = navigator = pass = null;
-        if (main && p) drawLocal(main, p, widthMetres, labels);
+        if (main && p) {
+            if (evo) drawCircuit(main, p, widthMetres, labels, mini);
+            else drawLocal(main, p, widthMetres, labels);
+        }
         if (mini && overview.points.length) drawOverview(mini, p, widthMetres, main ? main.height / main.width : 1, labels);
         arrows(marker, p);
         return p;
@@ -478,8 +799,7 @@ function createLoadMap() {
         if (!v) return null;
         const tolerance = onOverview ? 22 : 18, hits = [];
         let closest = tolerance;
-        visit(onOverview ? overview : local, v, x, y, tolerance, tolerance, (a, b) => {
-            const start = project(v, a), end = project(v, b);
+        function test(a, b, start, end) {
             const dx = end.x - start.x, dy = end.y - start.y, length2 = dx * dx + dy * dy;
             const fraction = length2 ? Math.max(0, Math.min(1, ((x - start.x) * dx + (y - start.y) * dy) / length2)) : 0;
             const distance = Math.hypot(x - start.x - fraction * dx, y - start.y - fraction * dy);
@@ -488,7 +808,17 @@ function createLoadMap() {
             // While stationary keep the nearest observed instant rather than the first visit.
             const time = length2 ? a.time + (b.time - a.time) * fraction : Math.max(a.time, Math.min(b.time, cursorTime));
             hits.push({distance, time});
-        });
+        }
+        if (v.path) {
+            for (const [i, b] of v.path.entries()) {
+                const a = v.path[i - 1] ?? b;
+                test(a.world, b.world, a, b);
+                if (b.edge) test(b.world, b.world, b, b.edge);
+            }
+        } else {
+            visit(onOverview ? overview : local, v, x, y, tolerance, tolerance,
+                (a, b) => test(a, b, project(v, a), project(v, b)));
+        }
         let chosen = null;
         for (const hit of hits) {
             if (hit.distance > closest + .65) continue;
@@ -497,44 +827,104 @@ function createLoadMap() {
         return chosen;
     }
 
-    function rose(surface, longitudinal, lateral, labels) {
+    // History is fixed for the lap, so redraw only the recent trace and the two
+    // cursors during playback. Resizing, changing theme or lap clears the cache.
+    function drawCloud({ctx, width, height}, radius, gain) {
+        if (!forces?.length) return;
+        const canvas = ctx.canvas;
+        function paint(context) {
+            context.globalAlpha = .15;
+            for (const [, , longitudinal, lateral] of forces) {
+                if (!Number.isFinite(longitudinal) || !Number.isFinite(lateral)) continue;
+                if (Math.hypot(longitudinal, lateral) * gain > radius - 1) continue;
+                dot(context, {x: width / 2 + lateral * gain, y: height / 2 + longitudinal * gain}, 1.15, palette.accent);
+            }
+            context.globalAlpha = 1;
+        }
+        if (!canvas?.ownerDocument) return paint(ctx);
+        const key = [width, height, canvas.width, canvas.height].join('|');
+        if (cloud?.key !== key) {
+            const image = canvas.ownerDocument.createElement('canvas');
+            image.width = canvas.width;
+            image.height = canvas.height;
+            const base = image.getContext('2d');
+            base.setTransform(image.width / width, 0, 0, image.height / height, 0, 0);
+            paint(base);
+            cloud = {image, key};
+        }
+        ctx.drawImage(cloud.image, 0, 0, width, height);
+    }
+
+    function rose(surface, longitudinal, lateral, labels, time, ghost) {
         if (!surface) return;
         const {width, height, ctx} = surface;
         const cx = width / 2, cy = height / 2;
         const radius = Math.max(1, Math.min(cx - 16, cy - 15));
+        const full = evo ? 2.5 : 1, gain = radius / full;
         ctx.strokeStyle = palette['chart-grid'];
         ctx.lineWidth = 1;
-        for (const fraction of [.5, 1]) {
+        for (let ring = .5; ring <= full; ring += .5) {
             ctx.beginPath();
-            ctx.arc(cx, cy, radius * fraction, 0, Math.PI * 2);
+            ctx.arc(cx, cy, gain * ring, 0, Math.PI * 2);
             ctx.stroke();
         }
         line(ctx, {x: cx - radius, y: cy}, {x: cx + radius, y: cy});
         line(ctx, {x: cx, y: cy - radius}, {x: cx, y: cy + radius});
+        drawCloud(surface, radius, gain);
         if (labels) {
             ctx.fillStyle = palette.muted;
             ctx.textAlign = 'center';
-            ctx.font = '10px system-ui, sans-serif';
-            ctx.fillText(labels.front, cx, cy - radius - 3);
-            ctx.fillText(labels.back, cx, cy + radius + 11);
+            ctx.font = '11px system-ui, sans-serif';
+            ctx.fillText(labels.front, cx, cy - radius - 4);
+            ctx.fillText(labels.back, cx, cy + radius + 12);
             ctx.fillText(labels.left, cx - radius - 8, cy + 3);
             ctx.fillText(labels.right, cx + radius + 8, cy + 3);
             ctx.textAlign = 'left';
-            ctx.font = '9px system-ui, sans-serif';
-            ctx.fillText(labels.half ?? '0.5', cx + 2, cy - radius / 2 + 10);
-            ctx.fillText('1', cx + 2, cy - radius + 10);
+            if (evo) {
+                for (const g of [1, 2]) ctx.fillText(g + 'g', cx + 3, cy - g * gain + 4);
+            } else {
+                ctx.fillText(labels.half ?? '0.5', cx + 2, cy - radius / 2 + 10);
+                ctx.fillText('1', cx + 2, cy - radius + 10);
+            }
         }
-        if (!Number.isFinite(longitudinal) || !Number.isFinite(lateral)) return;
-        // The rim represents one raw unit. Clip radially so overload preserves direction.
-        const gain = radius / Math.max(1, Math.hypot(lateral, longitudinal));
-        const p = {x: cx + lateral * gain, y: cy + longitudinal * gain};
-        ctx.strokeStyle = ctx.fillStyle = loadColor(longitudinal);
-        ctx.lineWidth = 1.8;
-        line(ctx, {x: cx, y: cy}, p);
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
-        ctx.fill();
+        // Pin off-scale points radially, never clamp individual axes.
+        function point(long, side) {
+            if (!Number.isFinite(long) || !Number.isFinite(side)) return null;
+            const k = radius / Math.max(full, Math.hypot(side, long));
+            return {x: cx + side * k, y: cy + long * k};
+        }
+        const current = point(longitudinal, lateral);
+        if (forces && Number.isFinite(time)) {
+            let previous = null;
+            ctx.strokeStyle = palette.accent;
+            ctx.lineWidth = 1.6;
+            for (let i = lowerBound(forces, 0, time - 1.6); i < forces.length; i++) {
+                const [seconds, segment, long, side] = forces[i];
+                if (seconds > time) break;
+                const at = point(long, side);
+                if (at && previous && forces[i - 1][1] === segment) {
+                    ctx.globalAlpha = 1 - (time - seconds) / 1.6;
+                    line(ctx, previous, at);
+                }
+                previous = at;
+            }
+            ctx.globalAlpha = 1;
+        }
+        const reference = point(ghost?.longitudinal, ghost?.lateral);
+        if (reference) {
+            const near = current && Math.hypot(current.x - reference.x, current.y - reference.y) < 5;
+            dot(ctx, reference, near ? 8 : 5, palette.surface, palette['chart-axis']);
+        }
+        if (current) {
+            if (forces) dot(ctx, current, 5, palette.accent, palette['plot-bg']);
+            else {
+                ctx.strokeStyle = loadColor(longitudinal);
+                ctx.lineWidth = 1.8;
+                line(ctx, {x: cx, y: cy}, current);
+                dot(ctx, current, 3.5, ctx.strokeStyle);
+            }
+        }
     }
 
-    return {setRows, setPalette, render, visiblePass: () => pass, pick, distanceAtTime, timeAtDistance, totalDistance, rose};
+    return {setRows, setPalette, setForces, color: loadColor, render, visiblePass: () => pass, pick, distanceAtTime, timeAtDistance, totalDistance, rose};
 }
