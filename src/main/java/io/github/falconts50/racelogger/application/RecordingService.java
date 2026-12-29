@@ -179,7 +179,7 @@ public final class RecordingService {
                     var metadata = metadata(source).withOverrides(namingLabels.track(), namingLabels.car());
                     var format = switch (acquired.simulator()) {
                         case RALLY -> RecordingCsvFormat.RALLY;
-                        case EVO -> RecordingCsvFormat.EVO_EXTENDED;
+                        case EVO -> RecordingCsvFormat.EVO_STEERING;
                     };
                     output = AsyncCsvWriter.open(store, id, settings.queueCapacity(), requestedAt, metadata, format);
                     ProbeRecorder.Session probe = null;

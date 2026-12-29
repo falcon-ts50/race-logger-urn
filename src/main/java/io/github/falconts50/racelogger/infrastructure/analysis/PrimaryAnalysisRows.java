@@ -1,6 +1,8 @@
 package io.github.falconts50.racelogger.infrastructure.analysis;
 
+import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.EnginePoint;
+import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.SteeringDegreesPoint;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.SteeringPoint;
 import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
 
@@ -32,7 +34,7 @@ final class PrimaryAnalysisRows {
 
     record Index(double duration, long count, List<double[]> overview, List<Checkpoint> checkpoints,
                  RecordingCsvFormat format, List<double[]> gearChanges, List<EnginePoint> engineRpm,
-                 List<SteeringPoint> steering) {
+                 List<SteeringPoint> steering, List<SteeringDegreesPoint> steeringDegrees) {
         private Checkpoint checkpointBefore(double time) {
             var start = checkpoints.getFirst();
             for (var candidate : checkpoints) {
@@ -57,7 +59,7 @@ final class PrimaryAnalysisRows {
                 while ((line = csv.readLine()) != null) {
                     if ((rows++ & 127) == 0) checkCancelled(cancelled);
                     String[] fields = line.split(",", -1);
-                    if (fields.length != (format == RecordingCsvFormat.EVO_EXTENDED ? 45 : format == RecordingCsvFormat.EVO_DIAGNOSTIC ? 32 : 13)) throw new IOException("Invalid EVO recording row.");
+                    if (fields.length != format.columns()) throw new IOException("Invalid EVO recording row.");
                     double time = elapsed(fields[0]);
                     if (time > end) break;
                     if (time < start) continue;
@@ -173,6 +175,7 @@ final class PrimaryAnalysisRows {
                 (time, value, segment) -> new EnginePoint(time, (int) value, segment));
         // Retain every native steering sample on short runs, about 20 Hz on a full hour.
         var steering = new DisplaySeries<SteeringPoint>(duration / 72_000, SteeringPoint::new);
+        var angles = new EvoSteering(duration);
         var checkpoints = new ArrayList<Checkpoint>();
         long stride = Math.max(64 * 1024L, 1 + size / MAX_CHECKPOINTS);
         long count = 0;
@@ -189,17 +192,17 @@ final class PrimaryAnalysisRows {
                 String line = csv.readLine();
                 if (line == null) break;
                 if ((count++ & 127) == 0) checkCancelled(cancelled);
-                previous = parse(line, previous, duration, format, gears, engine);
+                previous = parse(line, previous, duration, format, gears, engine, angles);
                 steering.add(previous[0], previous.length > 5 ? previous[5] : Double.NaN);
                 buckets.add(previous);
             }
         }
         checkCancelled(cancelled);
         return new Index(duration, count, buckets.finish(), List.copyOf(checkpoints), format,
-                List.copyOf(gears), engine.finish(), steering.finish());
+                List.copyOf(gears), engine.finish(), steering.finish(), angles.finish());
     }
 
-    private static RecordingCsvFormat format(String header) throws IOException {
+    static RecordingCsvFormat format(String header) throws IOException {
         for (var format : RecordingCsvFormat.values()) {
             if (format.header().equals(header)) return format;
         }
@@ -207,13 +210,13 @@ final class PrimaryAnalysisRows {
     }
 
     private static double[] parse(String line, double[] previous, double duration, RecordingCsvFormat format) throws IOException {
-        return parse(line, previous, duration, format, null, null);
+        return parse(line, previous, duration, format, null, null, null);
     }
 
     private static double[] parse(String line, double[] previous, double duration, RecordingCsvFormat format,
-                                  List<double[]> gears, DisplaySeries<EnginePoint> engine) throws IOException {
+                                  List<double[]> gears, DisplaySeries<EnginePoint> engine, EvoSteering angles) throws IOException {
         String[] fields = line.split(",", -1);
-        if (fields.length != (format == RecordingCsvFormat.EVO_EXTENDED ? 45 : format == RecordingCsvFormat.EVO_DIAGNOSTIC ? 32 : format == RecordingCsvFormat.EVO ? 13 : 9)) throw new IOException("Invalid main recording CSV row.");
+        if (fields.length != format.columns()) throw new IOException("Invalid main recording CSV row.");
         double time = elapsed(fields[0]);
         if (time > duration || previous != null && time < previous[0]) throw new IOException("Unordered recording timestamps.");
         int segment = previous == null ? 0 : (int) previous[4];
@@ -227,10 +230,49 @@ final class PrimaryAnalysisRows {
             double steer = steeringCommand(fields[7]);
             if (gears != null) recordGear(gears, time, fields, speed, gas, brake);
             if (engine != null) engine.add(time, engineSpeed(fields[6]));
+            if (angles != null && format == RecordingCsvFormat.EVO_STEERING) angles.observe(time, fields, steer);
             return Double.isFinite(steer) ? new double[]{time, speed, gas, brake, segment, steer}
                     : new double[]{time, speed, gas, brake, segment};
         } catch (NumberFormatException e) {
             throw new IOException("Invalid number in main recording CSV.", e);
+        }
+    }
+
+    /** Graphics runs more slowly than physics. A frozen HUD must not hold an angle through a gap. */
+    private static final class EvoSteering {
+        private final DisplaySeries<SteeringDegreesPoint> series;
+        private int packet;
+        private double updated = -1;
+        private boolean moved, nonZero;
+
+        EvoSteering(double duration) {
+            series = new DisplaySeries<>(duration / 72_000,
+                    (time, value, segment) -> new SteeringDegreesPoint(time, (int) value, segment));
+        }
+
+        void observe(double time, String[] fields, double input) {
+            if (!fields[45].isEmpty() && "2".equals(fields[14])) {
+                try {
+                    int next = Integer.parseInt(fields[13]);
+                    int degrees = Integer.parseInt(fields[45]);
+                    if (updated < 0 || next != packet) {
+                        updated = time;
+                        packet = next;
+                    }
+                    if (time - updated <= GAP_SECONDS && TelemetryFrame.plausibleSteeringDegrees(degrees)) {
+                        moved |= Math.abs(input) > .02;
+                        nonZero |= degrees != 0;
+                        series.add(time, degrees);
+                        return;
+                    }
+                } catch (NumberFormatException ignored) { /* Optional, malformed HUD data. */ }
+            }
+            series.add(time, Double.NaN);
+        }
+
+        List<SteeringDegreesPoint> finish() {
+            // Some versions leave unsupported offsets zero for the entire recording.
+            return moved && !nonZero ? List.of() : series.finish();
         }
     }
 

@@ -2,8 +2,12 @@ package io.github.falconts50.racelogger.infrastructure.simulator.evo;
 
 import io.github.falconts50.racelogger.domain.SessionMetadata;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
+import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
 import org.junit.jupiter.api.Test;
 
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.StringWriter;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -46,6 +50,51 @@ class EvoPagesTest {
                 graphics.set(INT, 4, state);
                 assertThat(EvoPages.read(physics, graphics)).as("graphics status %d", state).isNull();
             }
+        }
+    }
+
+    @Test
+    void keepsSignedHudAngleSeparateFromNormalizedPhysicsAndLeavesUnavailableCsvValuesEmpty() throws IOException {
+        var csv = new StringWriter();
+        try (var arena = Arena.ofConfined(); var out = new BufferedWriter(csv)) {
+            var physics = arena.allocate(EvoPages.PHYSICS_SIZE, 4);
+            var graphics = arena.allocate(EvoPages.LEGACY_GRAPHICS_SIZE, 4);
+            graphics.set(INT, 4, 2);
+            graphics.set(FLOAT, 160, 1.75f);
+            int i = 0;
+            for (int angle : new int[]{-90, 0, 90, Integer.MIN_VALUE, 1441}) {
+                graphics.set(INT, 156, angle);
+                physics.set(FLOAT, 24, .25f);
+                var frame = EvoPages.read(physics.asReadOnly(), graphics.asReadOnly());
+                assertThat(frame.steeringRaw()).isEqualTo(.25f);
+                assertThat(frame.evoDiagnostics().currentKm()).isEqualTo(1.75f);
+                RecordingCsvFormat.EVO_STEERING.write(out, i++, frame);
+            }
+        }
+        assertThat(RecordingCsvFormat.EVO_STEERING.header())
+                .isEqualTo(RecordingCsvFormat.EVO_EXTENDED.header() + ",evo_steer_degrees");
+        var rows = csv.toString().lines().map(line -> line.split(",", -1)).toList();
+        assertThat(rows).allSatisfy(row -> {
+            assertThat(row).hasSize(46);
+            assertThat(row[7]).isEqualTo("0.25");
+        });
+        assertThat(rows).extracting(row -> row[45]).containsExactly("-90", "0", "90", "", "");
+    }
+
+    @Test
+    void withholdsSteeringForAmbiguousMultiplayerCamera() {
+        try (var arena = Arena.ofConfined()) {
+            var physics = arena.allocate(EvoPages.PHYSICS_SIZE, 4);
+            var page = arena.allocate(EvoPages.GRAPHICS_SIZE, 4);
+            page.set(INT, 4, 2);
+            page.set(INT, 156, 130);
+            page.set(ValueLayout.JAVA_BYTE, 3852, (byte) 2);
+            page.set(INT, 24, 45);
+            assertThat(EvoPages.read(physics, page).evoSteerDegrees()).isNull();
+            page.set(INT, 8, 45);
+            assertThat(EvoPages.read(physics, page).evoSteerDegrees()).isEqualTo(130);
+            page.set(INT, 20, 1);
+            assertThat(EvoPages.read(physics, page).evoSteerDegrees()).isNull();
         }
     }
 

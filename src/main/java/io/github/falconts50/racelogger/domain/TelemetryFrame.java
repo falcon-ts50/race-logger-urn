@@ -2,7 +2,8 @@ package io.github.falconts50.racelogger.domain;
 
 /** Raw candidate simulator values; steering and gear units are not yet validated. */
 public record TelemetryFrame(int packetId, float gas, float brake, float fuel,
-                             int gearRaw, int rpm, float steeringRaw, float speedKmh, WheelSpeeds wheelSpeeds, EvoDiagnostics evoDiagnostics, EvoTyreData evoTyres) {
+                             int gearRaw, int rpm, float steeringRaw, float speedKmh, WheelSpeeds wheelSpeeds,
+                             EvoDiagnostics evoDiagnostics, EvoTyreData evoTyres, Integer evoSteerDegrees) {
     /** Signed angular velocities in rad/s, in player-car wheel order. Absent for legacy sources. */
     public record WheelSpeeds(float frontLeft, float frontRight, float rearLeft, float rearRight) {}
 
@@ -18,6 +19,18 @@ public record TelemetryFrame(int packetId, float gas, float brake, float fuel,
     public record WheelValues(float frontLeft, float frontRight, float rearLeft, float rearRight) { }
     public record EvoTyreData(WheelValues pressurePsi, WheelValues coreTempC, WheelValues slipRatio,
                               boolean tcActive) { }
+
+    /** Reject corrupt angles beyond four turns either side of centre, without assuming a car's lock. */
+    public static boolean plausibleSteeringDegrees(int degrees) {
+        return degrees >= -1440 && degrees <= 1440;
+    }
+
+    public TelemetryFrame(int packetId, float gas, float brake, float fuel,
+                          int gearRaw, int rpm, float steeringRaw, float speedKmh,
+                          WheelSpeeds wheelSpeeds, EvoDiagnostics evoDiagnostics, EvoTyreData evoTyres) {
+        this(packetId, gas, brake, fuel, gearRaw, rpm, steeringRaw, speedKmh,
+                wheelSpeeds, evoDiagnostics, evoTyres, null);
+    }
 
     public TelemetryFrame(int packetId, float gas, float brake, float fuel,
                           int gearRaw, int rpm, float steeringRaw, float speedKmh,

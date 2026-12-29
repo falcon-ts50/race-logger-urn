@@ -9,12 +9,13 @@ import java.util.List;
 public record AnalysisData(double durationSeconds, List<double[]> samples, List<TrackPoint> trajectory,
                            String trajectoryNotice, List<InstrumentPoint> instruments, boolean nativeWheelSpeeds, List<EvoLap> laps,
                            List<double[]> evoProgress, List<EvoAid> evoAids, List<double[]> gearChanges,
-                           List<EnginePoint> engineRpm, List<SteeringPoint> steering) {
+                           List<EnginePoint> engineRpm, List<SteeringPoint> steering, List<SteeringDegreesPoint> steeringDegrees,
+                           Integer steeringRangeDegrees) {
     public AnalysisData(double durationSeconds, List<double[]> samples, List<TrackPoint> trajectory,
                         String trajectoryNotice, List<InstrumentPoint> instruments, boolean nativeWheelSpeeds,
                         List<EvoLap> laps, List<double[]> evoProgress, List<EvoAid> evoAids, List<double[]> gearChanges) {
         this(durationSeconds, samples, trajectory, trajectoryNotice, instruments, nativeWheelSpeeds,
-                laps, evoProgress, evoAids, gearChanges, List.of(), List.of());
+                laps, evoProgress, evoAids, gearChanges, List.of(), List.of(), List.of(), null);
     }
 
     public AnalysisData(double durationSeconds, List<double[]> samples, List<TrackPoint> trajectory,
@@ -46,6 +47,11 @@ public record AnalysisData(double durationSeconds, List<double[]> samples, List<
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     @JsonPropertyOrder({"seconds", "input", "segment"})
     public record SteeringPoint(double seconds, double input, int segment) { }
+
+    /** Signed steering wheel degrees from the EVO player HUD, independent of the normalized channel. */
+    @JsonFormat(shape = JsonFormat.Shape.ARRAY)
+    @JsonPropertyOrder({"seconds", "degrees", "segment"})
+    public record SteeringDegreesPoint(double seconds, int degrees, int segment) { }
 
     /** Evidence, not an assessment of how well a driver used the pedals. TC may be absent on older recordings. */
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)

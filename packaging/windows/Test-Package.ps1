@@ -45,10 +45,47 @@ foreach ($launcher in @('RaceLogger', 'RaceLoggerDebug')) {
 $smokeDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ("Race Logger smoke " + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $smokeDirectory | Out-Null
 
+# Synthetic Rally save. Keep the fixture and all child processes away from the user's actual save.
+$smokeLocalData = Join-Path $smokeDirectory 'AppData/Local'
+function New-RallySettingsFixture {
+    function Write-FixtureString([IO.BinaryWriter] $Writer, [string] $Value) {
+        $Writer.Write([int]($Value.Length + 1))
+        $Writer.Write([Text.Encoding]::ASCII.GetBytes($Value))
+        $Writer.Write([byte]0)
+    }
+    $folder = Join-Path $smokeLocalData 'acr/Saved/SaveGames'
+    [IO.Directory]::CreateDirectory($folder) | Out-Null
+    $path = Join-Path $folder 'PlayerDataSaveSlot.sav'
+    $writer = [IO.BinaryWriter]::new([IO.File]::Open($path, [IO.FileMode]::CreateNew))
+    try {
+        $writer.Write([Text.Encoding]::ASCII.GetBytes('GVAS'))
+        $writer.Write([byte[]]::new(64))
+        Write-FixtureString $writer 'PlayerSaveGameData'
+        $sizeOffset = $writer.BaseStream.Position
+        $writer.Write([int]0)
+        Write-FixtureString $writer 'en'
+        $writer.Write([byte[]]::new(40))
+        Write-FixtureString $writer 'CoDriver'
+        Write-FixtureString $writer 'Normal'
+        $writer.Write([int]1)
+        $writer.Write([single]540) # Half of the configured 1080-degree range.
+        $writer.Write([single]1)
+        $writer.Write([int]1)
+        $writer.Write([byte[]]::new(108))
+        $payloadSize = $writer.BaseStream.Position - $sizeOffset - 4
+        $writer.BaseStream.Position = $sizeOffset
+        $writer.Write([int]$payloadSize)
+    } finally { $writer.Dispose() }
+}
+
 function Start-Desktop([string] $LogPath, [string[]] $ExtraArguments) {
     $arguments = @('--race-logger.open-browser=false',
                    ('"--logging.file.name={0}"' -f $LogPath)) + $ExtraArguments
-    return Start-Process -FilePath $mainExe -ArgumentList $arguments -PassThru
+    # Inject LOCALAPPDATA in the child's environment only. The invoking shell is unchanged.
+    $start = [Diagnostics.ProcessStartInfo]::new($mainExe, ($arguments -join ' '))
+    $start.UseShellExecute = $false
+    $start.Environment['LOCALAPPDATA'] = $smokeLocalData
+    return [Diagnostics.Process]::Start($start)
 }
 
 function Assert-CleanExit([System.Diagnostics.Process] $Process, [string] $LogPath, [int] $TimeoutMillis) {
@@ -129,6 +166,9 @@ function Test-StandardRecording([string] $BaseUrl, [string] $OutputDirectory, $R
             @($manifest.pages | Where-Object available).Count -ne 2) { throw 'Incomplete compact channel recording' }
         if (@(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*-probe.*').Count) { throw 'Unexpected raw capture' }
         $analysis = Invoke-RestMethod -Uri "$BaseUrl/api/sessions/$($recording.recordingId)/analysis" -NoProxy
+        if ($analysis.steeringRangeDegrees -ne 1080) {
+            throw 'The packaged app did not recover the Rally steering range from the test save'
+        }
         if ($analysis.samples.Count -lt 2 -or $analysis.trajectory.Count -lt 2 -or
             $analysis.trajectory[-1][12] -lt 5 -or $analysis.instruments.Count -lt 2 -or
             $analysis.instruments[0][5][1] -ne 29) { throw 'The packaged dashboard could not analyze the captured channels' }
@@ -216,6 +256,8 @@ function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
         $physics.Write(648, [single]0.08)
         $physics.Write(652, [single]0.15)
         $graphics.Write(45, [byte]1)
+        $physics.Write(24, [single](-0.25))
+        $graphics.Write(156, [int](-90)) # Signed steering angle independent of the physics tyre at 156.
         $packet = $physics.ReadInt32(0)
         foreach ($state in @(1, 2)) {
             $graphics.Write(4, [int]$state) # REPLAY, then LIVE; physics changes in both phases.
@@ -277,6 +319,8 @@ function Test-GameSwitch([string] $BaseUrl, [string] $OutputDirectory) {
         }
 
         $physics.Write(28, [single]86)
+        $physics.Write(24, [single]0.25)
+        $graphics.Write(156, [int]90)
         $graphics.Write(4, [int]2) # LIVE resumes the very same CSV.
         $clock.Restart()
         while ($clock.Elapsed.TotalSeconds -lt 1.2) {
@@ -334,9 +378,13 @@ function Test-SavedEvoAnalysis([string] $BaseUrl, [string] $Id, [string] $Output
         throw 'EVO CSV was incomplete or included non-LIVE physics'
     }
     $columns = @($rows[0].PSObject.Properties)
-    if ($columns.Count -ne 45 -or [double]$rows[0].gas -ne .25 -or
+    if ($columns.Count -ne 46 -or [double]$rows[0].gas -ne .25 -or
             [double]$rows[0].brake -ne .125 -or [int]$rows[0].rpm -ne 3210) {
         throw 'EVO primary CSV schema or physics values differ'
+    }
+    if ([int]$rows[0].evo_steer_degrees -ne -90 -or [int]$rows[-1].evo_steer_degrees -ne 90 -or
+            [double]$rows[0].steering_raw -ne -0.25 -or [double]$rows[-1].steering_raw -ne 0.25) {
+        throw 'Signed EVO steering angles or normalized inputs are missing'
     }
     if ([int]$rows[0].evo_status -ne 2 -or [int]$rows[0].evo_graphics_packet_id -le 0) {
         throw 'Extended EVO graphics diagnostics are missing'
@@ -362,6 +410,11 @@ function Test-SavedEvoAnalysis([string] $BaseUrl, [string] $Id, [string] $Output
     if ($overview.samples.Count -lt 2 -or $overview.trajectory.Count -ne 0) {
         throw 'EVO baseline analysis expected controls and no unverified trajectory'
     }
+    if ($null -ne $overview.steeringRangeDegrees) { throw 'Rally steering settings leaked into EVO' }
+    if ($overview.steeringDegrees.Count -lt 2 -or $overview.steeringDegrees[0][1] -ne -90 -or
+            $overview.steeringDegrees[-1][1] -ne 90) {
+        throw 'EVO steering angles were not restored from the CSV'
+    }
     $detail = Invoke-RestMethod -Uri "$BaseUrl/api/sessions/$Id/analysis/trajectory?time=0.5" -NoProxy
     if ($detail.wheels.Count -lt 1) { throw 'EVO wheel detail was not restored from the CSV' }
     $wheelOmega = @(-10, 20, 30, 40)
@@ -377,6 +430,7 @@ function Test-SavedEvoAnalysis([string] $BaseUrl, [string] $Id, [string] $Output
 $process = $null
 $pages = [System.Collections.Generic.List[System.Net.WebSockets.ClientWebSocket]]::new()
 try {
+    New-RallySettingsFixture
     $startupLog = Join-Path $smokeDirectory 'startup-timeout.log'
     $process = Start-Desktop $startupLog @('--server.port=0', '--race-logger.desktop.startup-timeout-seconds=1')
     Assert-CleanExit $process $startupLog 45000

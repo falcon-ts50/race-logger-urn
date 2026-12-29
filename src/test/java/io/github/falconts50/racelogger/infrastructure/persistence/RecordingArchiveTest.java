@@ -1,6 +1,7 @@
 package io.github.falconts50.racelogger.infrastructure.persistence;
 
 import io.github.falconts50.racelogger.application.RecordingStatus;
+import io.github.falconts50.racelogger.domain.SessionMetadata;
 import io.github.falconts50.racelogger.application.diagnostics.SessionDiagnostics;
 import io.github.falconts50.racelogger.application.measurement.ProbePage;
 import io.github.falconts50.racelogger.application.measurement.ProbeRecorder;
@@ -42,7 +43,8 @@ class RecordingArchiveTest {
         var source = library("sender").resolve(null);
         var store = source.recordings();
         var id = UUID.randomUUID();
-        try (var writer = store.create(id)) {
+        var settings = new SessionMetadata.SteeringSettings(900, true);
+        try (var writer = store.create(id, Instant.now(), SessionMetadata.unknown().withSimulatorSteering(settings))) {
             writer.write("0,1,0,0,10,2,900,0,0\n");
         }
         try (var other = store.create(UUID.randomUUID())) { other.write("unrelated"); }
@@ -77,6 +79,7 @@ class RecordingArchiveTest {
         assertThat(entry.analysisAvailable()).isTrue();
         assertThat(entry.imported()).isTrue();
         assertThat(entry.recording()).isEqualTo(store.descriptor(id));
+        assertThat(entry.recording().metadata().simulatorSteering()).isEqualTo(settings);
         var copy = restarted.resolve(entry.source());
         assertThat(Files.mismatch(copy.recordings().path(id), store.path(id))).isEqualTo(-1L);
         assertThat(Files.mismatch(copy.probes().finalizedCsv(id, now), probe)).isEqualTo(-1L);

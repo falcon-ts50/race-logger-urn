@@ -42,7 +42,8 @@ class AnalysisControllerTest {
         var recent = UUID.randomUUID();
         // Reserve earlier, but actually start later than the legacy recording.
         try (var out = recordings.create(recent, earlier.minusSeconds(60), SessionMetadata.fromSimulator("Hill Climb", "Rally Car")
-                .withTyres("Gravel", "", ""))) {
+                .withSimulatorSteering(new SessionMetadata.SteeringSettings(1080, true))
+                .withTyres("Gravel", "", "").withOverrides("Hill Climb", ""))) {
             out.write("1000000,1,0.3,0,20,3,4500,0,65\n");
         }
         var empty = CaptureDiagnostics.empty();
@@ -80,6 +81,8 @@ class AnalysisControllerTest {
         assertThat(history.getFirst().hasTrajectory()).isFalse();
         assertThat(history.getLast().track()).isEmpty();
         assertThat(controller.analysis(legacy, null).samples()).hasSize(1);
+        assertThat(controller.analysis(legacy, null).steeringRangeDegrees()).isNull();
+        assertThat(controller.analysis(recent, null).steeringRangeDegrees()).isEqualTo(1080);
         assertThat(controller.pedals(legacy, null, 0, 0.1).samples()).hasSize(1);
         assertThatThrownBy(() -> controller.pedals(interrupted, null, 0, 1)).isInstanceOfSatisfying(ResponseStatusException.class,
                 e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
