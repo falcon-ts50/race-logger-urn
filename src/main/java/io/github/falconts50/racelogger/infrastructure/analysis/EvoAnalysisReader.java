@@ -216,7 +216,8 @@ final class EvoAnalysisReader {
                             feltRight, forwardX, forwardZ, null, segment,
                             null, null, distance);
                     route.add(new EvoRoute.Sample(point, pos, speed / 3.6, restart));
-                    if (!inBox) progress.add(new double[]{time, pos});
+                    // Match the speed to the progress sample itself, even when the primary chart is reduced.
+                    if (!inBox) progress.add(new double[]{time, pos, speed});
                     Float[] pressures = extended ? tyreValues(fields, 32, 1, 100) : null;
                     Float[] coreTemperatures = extended ? tyreValues(fields, 36, -30, 180) : null;
                     readings.add(new InstrumentPoint(time, segment, longitudinal, feltRight,

@@ -32,6 +32,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
 
     const map = createLoadMap();
     const mobile = createMobileReview(surface, seek, clock);
+    const cockpit = createCockpit({seek, seekSamePlace, getTime: () => time, getWidth: () => mapWidth});
     const widths = [50, 100, 200];
     let mapWidth = 100, startFinish = null;
     let detailUrl = null, detailWindow = null, detailPending = null, failedDetailBlock = null;
@@ -73,27 +74,9 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     function chartPalette() {
         const styles = getComputedStyle(document.documentElement);
         const names = ['surface', 'muted', 'accent', 'amber', 'plot-bg', 'chart-grid', 'chart-axis',
-            'chart-window', 'chart-route', 'chart-speed', 'load-neutral', 'load-accel', 'load-decel', 'gas', 'brake'];
+            'chart-window', 'chart-route', 'chart-speed', 'load-neutral', 'load-accel', 'load-decel', 'gas', 'brake',
+            'braking', 'slowing', 'easing', 'coast', 'gaining', 'pulling'];
         return Object.fromEntries(names.map(name => [name, styles.getPropertyValue('--' + name).trim()]));
-    }
-
-    function drawSpeed() {
-        const chart = surface('speedPlot');
-        if (!chart || !data.samples.length) return;
-        const {ctx, width, height} = chart;
-        const max = Math.max(1, data.samples.reduce((peak, row) => Math.max(peak, row[1]), 0));
-        ctx.strokeStyle = palette['chart-speed'];
-        ctx.lineWidth = 1.3;
-        ctx.beginPath();
-        let segment = null;
-        for (const row of data.samples) {
-            const x = row[0] / (data.durationSeconds || 1) * width;
-            const y = height - 2 - row[1] / max * (height - 4);
-            if (segment !== row[4]) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-            segment = row[4];
-        }
-        ctx.stroke();
     }
 
     // A missing channel stays missing through interpolation, including individual wheels.
@@ -147,7 +130,39 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     const assessmentLabels = {candidate: 'Possible lock-up', clear: 'No lock-up signs',
         unassessed: 'Unassessed', missing: 'No wheel data'};
 
+    const steeringRange = el('steeringRange');
+    const steeringKey = key => 'race-logger.steering-range.' + key;
+    let lastSteer = null;
+
+    function lockToLock() {
+        const degrees = Number(steeringRange.value);
+        return Number.isSafeInteger(degrees) && degrees > 0 ? degrees : null;
+    }
+
+    function showSteeringAngle() {
+        const range = lockToLock(), output = el('steerDegrees');
+        output.hidden = !range || !Number.isFinite(lastSteer);
+        if (output.hidden) {
+            output.textContent = '';
+            return;
+        }
+        // The game records a normalized command. One side uses half the total rotation.
+        const degrees = Math.sign(lastSteer) * Math.round(Math.abs(lastSteer) * range / 2) || 0;
+        output.textContent = '≈ ' + (degrees > 0 ? '+' : '') + uiNumber(degrees, 0) + '°';
+    }
+
+    steeringRange.oninput = () => {
+        showSteeringAngle();
+        if (!activeKey) return;
+        try {
+            if (lockToLock()) window.localStorage.setItem(steeringKey(activeKey), steeringRange.value);
+            else window.localStorage.removeItem(steeringKey(activeKey));
+        } catch { /* The current recording can still use the entered range. */ }
+    };
+
     function updateTyres(instruments, steer) {
+        lastSteer = steer;
+        showSteeringAngle();
         const sample = wheelSample();
         el('analysisSteer').textContent = Number.isFinite(steer)
             ? (steer > 0 ? '+' : '') + uiNumber(steer * 100, 0) + '%' : '—';
@@ -173,7 +188,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
             // The display angle visualises input travel; road-wheel degrees are unavailable.
             if (index < 2) wheel.style.transform = Number.isFinite(steer) ? 'rotate(' + (steer * 28) + 'deg)' : '';
             if (Number.isFinite(rawTemp)) {
-                const hue = 210 - 188 * inRange(rawTemp, temperatureRange);
+                const hue = 214 - 211 * inRange(rawTemp, temperatureRange);
                 wheel.style.setProperty('--heat', 'hsl(' + hue + ' 68% var(--tyre-lightness))');
             } else {
                 wheel.style.removeProperty('--heat');
@@ -206,7 +221,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
                 : 'Tyre pressure and temperature are unavailable for this recording.');
     }
 
-    function updateEvoGrip(primary) {
+    function updateEvoGrip({gas, brake}) {
         if (!data?.nativeWheelSpeeds) return;
         const reading = el('evoGripReading');
         const aids = data.evoAids || [];
@@ -215,7 +230,10 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         const aid = !prior || (first && first[0] - time < time - prior[0]) ? first : prior;
         // Never hold the last observed ABS/TC status across a menu, missing packets or teleport.
         const current = aid && Math.abs(aid[0] - time) <= .12 ? aid : null;
-        const brake = valueAt(primary, 3), gas = valueAt(primary, 2);
+        for (const [id, value] of [['absState', current?.[2]], ['tcState', current?.[3]]]) {
+            el(id).setAttribute('data-state', value == null ? 'unknown' : String(value));
+            el(id).title = uiText(value == null ? 'No data' : value ? 'Intervening' : 'Not intervening');
+        }
         let state, evidence, severity = 'unknown';
         if (!Number.isFinite(brake) || !Number.isFinite(gas)) {
             state = 'No control data';
@@ -312,7 +330,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     }
 
     function showMapControls(visible) {
-        for (const id of ['mapNavigation', 'mapWidthControls', 'mapClock', 'trajectoryLegend']) el(id).hidden = !visible;
+        for (const id of ['mapNavigation', 'mapWidthControls', 'mapClock', 'trajectoryLegend', 'overviewFrame']) el(id).hidden = !visible;
     }
 
     function updateMap() {
@@ -324,6 +342,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
             ? detailWindow.trajectory : null;
         const route = map.render(surface('trajectoryPlot'), surface('trajectoryOverview'), time, mapWidth,
             el('trajectoryCursor'), {start: uiText('First position'), end: uiText('Last position'), metres: uiText('m'),
+                leftward: uiText('left'), rightward: uiText('right'), decimal: uiLocale() === 'ru' ? ',' : '.',
                 startFinish: circuit ? uiText('Start/finish') : null}, detailRows);
         el('mapClockValue').textContent = el('analysisClock').textContent;
         const distance = route?.distance ?? map.distanceAtTime(time);
@@ -373,6 +392,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     function setLapMap(lap) {
         if (!lap || lap.number === activeLapNumber) return;
         activeLapNumber = lap.number;
+        cockpit.setLap(lap);
         const rows = lapRows(data.trajectory, lap);
         showMapControls(rows.length > 0);
         const note = el('mapEstimate');
@@ -397,6 +417,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
             previous = row;
             return adjusted;
         }), startFinish);
+        map.setForces(lapRows(data.instruments || [], lap), !!data.nativeWheelSpeeds);
         distanceSlider.max = String(map.totalDistance() || 0);
         el('analysisLap').value = String(lap.number);
     }
@@ -424,21 +445,30 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     function prepareLapSelector() {
         const laps = availableLaps();
         startFinish = findStartFinish(laps);
+        el('evoLapGroup').hidden = !laps.length;
         el('evoLapControls').hidden = laps.length < 2;
+        const complete = laps.filter(lap => lap.complete);
+        const valid = complete.filter(lap => lap.valid && !lap.pit);
+        el('lapsTotal').textContent = laps.length;
+        el('lapsComplete').textContent = complete.length;
+        el('lapsValid').textContent = valid.length;
         const select = el('analysisLap');
         select.replaceChildren();
-        const russian = uiLocale().startsWith('ru');
         for (const lap of laps) {
             const option = document.createElement('option');
             option.value = String(lap.number);
-            const status = !lap.complete ? (russian ? 'неполный' : 'partial')
-                : !lap.valid ? (russian ? 'вне зачёта' : 'invalid') : '';
-            const lapTime = Number.isFinite(lap.lapTimeMs) ? clock(lap.lapTimeMs / 1000, true) : '';
-            option.textContent = (russian ? 'Круг ' : 'Lap ') + lap.number
-                + (lapTime ? ' · ' + lapTime : '') + (status ? ' · ' + status : '');
+            const label = !lap.complete ? 'Lap {number}{time} · partial'
+                : !lap.valid ? 'Lap {number}{time} · invalid' : 'Lap {number}{time}';
+            uiSetText(option, label, () => ({
+                number: lap.number,
+                time: Number.isFinite(lap.lapTimeMs) ? ' · ' + clock(lap.lapTimeMs / 1000, true) : ''
+            }));
             select.append(option);
         }
         activeLapNumber = null;
+        // Prefer a lap that can be compared with the best on first open.
+        const ranked = valid.filter(l => l.lapTimeMs > 0).sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+        return (data.evoProgress?.length && ranked[1]) || valid.at(-1) || complete.at(-1);
     }
 
     function seek(seconds = time, loadDetails = true) {
@@ -457,27 +487,33 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         // Physics can have wheel observations even when the graphics page has no usable positions.
         if (loadDetails) requestDetail();
         const route = updateMap();
-        pedals.update(data, time, route ? map.visiblePass() : null, palette, loadDetails);
+        const options = cockpit.options();
+        const ghost = pedals.reference(data, options.lap, options.best, time);
+        const readings = pedals.update(data, time, route ? map.visiblePass() : null, palette, loadDetails, options);
         const primary = bracket(data.samples, time, 4);
         const instruments = bracket(data.instruments || [], time, 1);
-        el('analysisSpeed').textContent = uiNumber(valueAt(primary, 1), 1);
+        const rpm = valueAt(bracket(data.engineRpm || [], time, 2), 1);
+        el('analysisSpeed').textContent = uiNumber(readings.speed, 1);
         el('analysisGear').textContent = primary ? gearAt(data.gearChanges || [], time) : '—';
-        updateTyres(instruments, valueAt(primary, 5));
+        // Old analysis responses carried steering only in the pedal samples.
+        const steer = data.steering ? valueAt(bracket(data.steering, time, 2), 1) : valueAt(primary, 5);
+        updateTyres(instruments, steer);
         const longitudinal = route?.longitudinal ?? valueAt(instruments, 2);
         const lateral = route?.lateral ?? valueAt(instruments, 3);
         const slip = valueAt(instruments, 4);
-        updateEvoGrip(primary);
-        showLoad(longitudinal, 'analysisLong', 'longDirection', 'Longitudinal', 'Rearward', 'Forward');
+        updateEvoGrip(readings);
+        cockpit.display(rpm, readings.speed, longitudinal, lateral, ghost, map.color(longitudinal));
+        showLoad(longitudinal, 'analysisLong', 'longDirection', 'Longitudinal',
+            data.nativeWheelSpeeds ? 'Acceleration' : 'Rearward', data.nativeWheelSpeeds ? 'Braking' : 'Forward');
         showLoad(lateral, 'analysisLat', 'latDirection', 'Lateral', 'Rightward', 'Leftward');
         el('analysisSlip').textContent = uiNumber(slip, 1);
         el('slipReading').setAttribute('data-slip', String(Number.isFinite(slip) && slip >= 8));
         const rose = surface('rosePlot');
         if (rose) map.rose(rose, longitudinal, lateral, {
-            front: uiText('Front'), back: uiText('Rear'), left: uiText('L'), right: uiText('R'), half: uiNumber(.5, 1)
-        });
-        const speedMarker = el('speedCursor');
-        speedMarker.style.left = (100 * time / (data.durationSeconds || 1)) + '%';
-        speedMarker.hidden = !data.samples.length;
+            front: uiText(data.nativeWheelSpeeds ? 'Braking' : 'Front'),
+            back: uiText(data.nativeWheelSpeeds ? 'Acceleration' : 'Rear'),
+            left: uiText('L'), right: uiText('R'), half: uiNumber(.5, 1)
+        }, time, ghost);
     }
 
     function render(loadDetails = true) {
@@ -487,12 +523,16 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
             map.setPalette(palette);
         }
         el('analysisDuration').textContent = clock(data.durationSeconds, true);
-        if (!data.info) drawSpeed();
         seek(time, loadDetails);
     }
 
     window.addEventListener('race-logger-languagechange', () => {
-        if (data) { if (!data.info) refreshEvoLabels(); seek(time, false); }
+        if (!data) return;
+        if (!data.info) {
+            refreshEvoLabels();
+            cockpit.language();
+        }
+        seek(time, false);
     });
 
     window.addEventListener('race-theme-change', () => {
@@ -510,6 +550,8 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         mobile.clear();
         el('mobilePlots').hidden = true;
         el('simulatorPlots').hidden = false;
+        cockpit.reset();
+        map.setForces([], false);
         pedals.reset();
         cancelDetail();
         detailUrl = null;
@@ -519,6 +561,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         hasTyreMeasurements = false;
         el('mapEstimate').hidden = true;
         activeLapNumber = null;
+        el('evoLapGroup').hidden = true;
         el('evoLapControls').hidden = true;
         el('detailFallback').hidden = true;
         el('analysisContent').hidden = true;
@@ -574,6 +617,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
             requestDetail();
             return;
         }
+        cockpit.pause();
         cancelDetail();
         pedals.cancelPending();
         const controller = new AbortController();
@@ -591,6 +635,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
             clearPlots();
             data = result;
             activeKey = id;
+            el('replayToggle').hidden = el('replayRate').hidden = !!selected.mobile;
             if (selected.mobile) {
                 data.durationSeconds = data.info.durationSeconds;
                 startTime = 0;
@@ -609,11 +654,15 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
                 resizeObserver.observe(el('mobileRoute'));
                 return;
             }
-            prepareLapSelector();
+            steeringRange.value = '';
+            try { steeringRange.value = window.localStorage.getItem(steeringKey(id)) || ''; }
+            catch { /* Optional browser storage. */ }
+            const recommendedLap = prepareLapSelector();
             if (availableLaps().length) {
                 map.setRows([]);
             } else {
                 map.setRows(data.trajectory);
+                map.setForces(data.instruments || [], !!data.nativeWheelSpeeds);
             }
             showMapControls(data.trajectory.length > 0);
             distanceSlider.max = String(map.totalDistance() || 0);
@@ -627,8 +676,6 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
             const firstCommon = Math.max(startTime, data.trajectory[0]?.[0] ?? startTime, instruments[0]?.[0] ?? startTime);
             const initial = firstCommon - startTime <= .25 && (!data.samples.length || bracket(data.samples, firstCommon, 4))
                 ? firstCommon : startTime;
-            const recommendedLap = availableLaps().filter(lap => lap.complete && lap.valid).at(-1)
-                || availableLaps().filter(lap => lap.complete).at(-1);
             const suggestedStart = recommendedLap?.startSeconds ?? initial;
             time = Math.max(startTime, Math.min(data.durationSeconds, savedTimes.get(id) ?? suggestedStart));
             slider.min = String(startTime);
@@ -638,6 +685,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
                 (row[5] || []).some(Number.isFinite) || (row[6] || []).some(Number.isFinite));
             pressureRange = wheelRange(instruments, 5);
             temperatureRange = wheelRange(instruments, 6);
+            cockpit.open(data, selected.tyres, temperatureRange);
             refreshEvoLabels();
             uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
             el('trajectoryNotice').hidden = data.trajectory.length > 0;
@@ -808,10 +856,10 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         refreshHistory('');
     }
 
-    slider.oninput = () => seek(Number(slider.value));
+    slider.oninput = () => { cockpit.pause(); seek(Number(slider.value)); };
     el('analysisLap').onchange = event => {
         const lap = availableLaps().find(row => String(row.number) === event.target.value);
-        if (lap) seekSamePlace(lap);
+        if (lap) { cockpit.pause(); seekSamePlace(lap); }
     };
     for (const width of widths) {
         el('mapWidth' + width).onclick = () => {
@@ -822,6 +870,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     }
     function seekDistance(metres) {
         if (!data) return;
+        cockpit.pause();
         const selected = map.timeAtDistance(metres, time);
         if (Number.isFinite(selected)) seek(selected);
     }
@@ -842,6 +891,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     function pickMap(event, overview) {
         if (!data) return;
         const rect = event.currentTarget.getBoundingClientRect();
+        cockpit.pause();
         const picked = map.pick(event.clientX - rect.left, event.clientY - rect.top, overview);
         if (Number.isFinite(picked)) seek(picked);
     }
@@ -857,7 +907,10 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     };
     function removed(row) {
         const key = history.keyOf(row);
-        try { window.localStorage.removeItem(categoryKey(key)); } catch { /* Optional browser storage. */ }
+        try {
+            window.localStorage.removeItem(categoryKey(key));
+            window.localStorage.removeItem(steeringKey(key));
+        } catch { /* Optional browser storage. */ }
         if (observed === null) return;
         selectionRevision++;
         indexRequest?.abort();

@@ -6,12 +6,14 @@
 
 **RU** · Race Logger URN записывает телеметрию **Assetto Corsa Rally** и **Assetto Corsa EVO** на Windows x64 и сохраняет её в CSV. Импортируй архив ZIP из [Race Logger URN Mobile](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/blob/main/mobile/README.md#русский), чтобы разбирать заезды с телефона и из симуляторов в одной истории. Во время заезда локальная панель в браузере показывает статус записи. После финиша можно изучать данные на общей шкале времени.
 
-[**v0.1.6** · Release notes and quick test / Что нового и короткий план проверки](docs/RELEASE-0.1.6.md)
+[**v1.0.0** · Release notes and quick test / Что нового и короткий план проверки](docs/RELEASE-1.0.0.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-analysis-dark.png">
   <img src="docs/images/session-analysis.png" alt="Elatia–Zeli at 0:51.73. Trajectory, tyres, pedals, speed, G-force and body slip / Элатия — Зели, 0:51.73. Траектория, шины, педали, скорость, перегрузки и скольжение">
 </picture>
+
+*Rally in an earlier version / Разбор Rally в предыдущей версии.*
 
 ## English
 
@@ -34,7 +36,7 @@ The version in the upper-right corner comes from the packaged Maven build metada
 
 The dashboard uses your browser's preferred language where available. Use the language selector in the header to switch between English and Русский. **Auto** follows your system colour scheme. Select **Light** or **Dark** to override it. The browser remembers both settings. To stop the server from the page, choose **Exit application** and wait for the confirmation that you can close the tab.
 
-Leave Race Logger open when switching games. The dashboard identifies the game during capture. **EVO support is experimental** and includes speed, pedals and four wheel angular speeds. [EVO setup and first driving test](docs/EVO.md)
+Leave Race Logger open when switching games. The dashboard identifies the game during capture. **EVO support is experimental.** Recordings with lap data also support corner-by-corner comparison. [EVO setup and first driving test](docs/EVO.md)
 
 #### If Chrome blocks the download
 
@@ -82,17 +84,24 @@ For a phone recording, the optional `metadata.tyreModel` comes from the vehicle 
 
 ### Review a recording
 
-The dashboard opens the latest completed recording. Move the timeline or select a point on the map or pedal chart to inspect the same instant across the instruments. To open an older run, select its row in **Recording history** below the timeline. Runs are grouped by local start date, newest first. The table shows start time, stage, car, duration and available data. Returning to a recording in the same tab restores its time cursor. Speed, throttle, brake and the steering input come from the primary CSV. The extra instruments read the compact channel file or a legacy raw Channels recording. A primary-only recording supports speed and pedals.
+The dashboard opens the latest completed recording. Select an older run in **Recording history**. Press **▶** to replay it, change playback speed with **1×** or drag the timeline to inspect one instant. Returning to a recording in the same tab restores its cursor. Speed, gear, engine RPM, pedals and steering come from the primary CSV when present. A dash indicates missing data.
 
-The main map follows the car with a fixed orientation. Its width defaults to **100 m**. Choose **50 m** to inspect an apex or **200 m** for a sequence of corners. The reference car measures **4.5 × 2 m** at every zoom level. Click or drag along the full-stage overview to move the viewing window. Use the distance slider or the **−5 m / +5 m** buttons for fine adjustments. With the distance slider focused, the arrow keys step 5 m and Shift + arrow steps 25 m. During a standstill, use the timeline to move between samples at the same position.
+**EVO laps.** The summary counts all laps, complete laps and valid laps. Select another complete lap to compare it automatically with the fastest valid lap in this recording. The app matches the same position along the circuit. You can compare braking points even when you reach the corner at different times.
 
-The pedal chart shows the current passage through the map window. Its time axis runs from entry to exit and follows zoom, position and window size. The red line shows throttle input and the blue line shows brake input, both on a 0–100% scale. Drag across the chart to inspect the selected interval with the time axis held steady until release. Recordings without position data use the full recording timeline.
+- The solid lines and the filled mint dot with a short trail follow the selected lap. The faint cloud shows acceleration samples from that lap within the plot's scale.
+- The dashed lines and hollow dot show the best lap. Turn comparison off to hide them. A gap in position data can interrupt the comparison.
 
-The thin line traces the measured path from the first recorded position. Red marks acceleration, green marks near-zero longitudinal load and blue marks deceleration. The ribbon extends towards the lateral load shown on the G-force plot. Hatching marks a horizontal body slip angle of at least 8° at speeds of 18 km/h or more. This angle describes the direction of travel relative to the car's longitudinal axis. Individual tyre lock-up requires separate evidence.
+**Trajectory.** Click or drag on the mini-map to jump to a corner. Choose **50 m**, **100 m** or **200 m** for the close-up. In EVO, the line changes continuously with longitudinal acceleration. Blue means deceleration, green is near zero, and yellow through red means increasing acceleration. The scale runs from **+1 g on the left** to **−2 g on the right** across all laps. Colours saturate at the ends, while the numeric reading shows the actual value. The mint ribbon shows the direction and magnitude of lateral acceleration. A label identifies positions estimated from another lap.
+
+**Telemetry.** Switch the charts between the whole lap and the selected window without changing the map. Toggle speed, throttle and brake by clicking their names. Throttle is red and brake is blue, both on a 0–100% scale. Use **−5 m / +5 m** to step along the path or the timeline to inspect a standstill. With the distance slider focused, the arrow keys step 5 m and Shift + arrow steps 25 m.
+
+**Rally.** The stage view keeps its fixed orientation, original load scale and separate start and finish markers. The reference car measures **4.5 × 2 m** at every zoom level. Hatching indicates a body slip angle of at least 8° at 18 km/h or more. The angle describes travel relative to the car's longitudinal axis. Map and load data require a standard channel file or a legacy Channels capture. Without positions, use the recording timeline.
 
 The tyre widget shows wheel RPM at the cursor. An amber outline marks sustained under-rotation during eligible straight-line braking. The assessment uses a rolling radius estimated from the same recording. A corner, low speed, light braking or insufficient calibration can leave the assessment unavailable while RPM is still visible. In Rally, the standard and legacy Channels profiles include wheel data. Baseline omits those channels. [Wheel RPM and braking analysis](docs/WHEEL-SLIP.md)
 
-The front wheel drawing follows the steering command. Tyre colours run from cooler to warmer within the recording, and a blue bar at each wheel shows relative pressure. The temperature and pressure units and the FL/FR/RL/RR wheel assignments are provisional for Rally 0.7. Missing samples and gaps have no reading.
+**Steering wheel angle.** Under **Tyres → Steering wheel angle**, enter the full lock-to-lock rotation used by the simulator. With linear input, +50% of a 900° range gives approximately +225° from centre. The browser remembers the setting separately for each recording. Clear the field for percentages only. The front wheel illustration is schematic.
+
+The four wheels are deliberately oversized. The colour scale shows the minimum and maximum tyre temperatures in this recording. It is not a target operating range. The front wheel drawing follows the steering command. Tyre colours run from cooler to warmer within the recording, and a blue bar at each wheel shows relative pressure. The temperature and pressure units and the FL/FR/RL/RR wheel assignments are provisional for Rally 0.7. Missing samples and gaps have no reading.
 
 The dashboard reports dropped CSV samples separately from gaps in simulator packets. During EVO LIVE, a warning appears if all primary physics readings remain zero for at least 0.5 seconds in consecutive packets. Check the recording around that time before drawing conclusions about the car or the simulator.
 
@@ -278,7 +287,7 @@ Real-game tests have exercised automatic start and capture near 333 Hz. Rally 0.
 
 Панель подбирает язык по настройкам браузера. В шапке можно переключиться между русским и английским. Режим **Авто** следует системной теме. Рядом можно выбрать **Светлая** или **Тёмная**. Браузер запомнит язык и тему. Чтобы завершить работу кнопкой на странице, нажми **Выйти из приложения** и дождись сообщения, что вкладку можно закрыть.
 
-При переходе из Rally в EVO оставь Race Logger открытым. Во время записи название игры появится в шапке панели. **Поддержка EVO экспериментальная.** Для разбора торможения доступны скорость, педали и угловые скорости четырёх колёс. [Как запустить EVO и проверить первый заезд](docs/EVO.md#первый-заезд)
+При переходе из Rally в EVO оставь Race Logger открытым. Во время записи название игры появится в шапке панели. **Поддержка EVO экспериментальная.** Если в записи есть данные о кругах, можно сравнивать прохождение поворотов. [Как запустить EVO и проверить первый заезд](docs/EVO.md#первый-заезд)
 
 #### Если Chrome блокирует скачивание
 
@@ -324,17 +333,24 @@ Chrome может заблокировать скачивание ZIP-архив
 
 ### Разбор заезда
 
-После сохранения заезда панель открывает последнюю запись. Двигай ползунок или щёлкни по траектории либо графику педалей. Все приборы покажут один момент. Чтобы открыть другой заезд, нажми на строку в **«Истории заездов»** под шкалой времени. Записи сгруппированы по местной дате старта, свежие сверху. В таблице видны время старта, спецучасток, машина, длительность и доступные данные. При возврате к записи в той же вкладке восстанавливается положение курсора. Скорость, газ, тормоз и положение руля берутся из основного CSV. Карта, перегрузки, шины и угол скольжения используют данные из штатной записи или старого профиля **Channels**. Для старого одиночного CSV доступны скорость и педали.
+Панель открывает последнюю завершённую запись. Другой заезд можно выбрать в **«Истории заездов»**. Нажми **▶** для воспроизведения, **1×** для смены темпа или передвинь ползунок к нужному моменту. При возврате к записи в той же вкладке курсор останется на месте. Скорость, передача, обороты двигателя, педали и положение руля берутся из основного CSV. Прочерк означает, что данных нет.
 
-Основная карта следует за машиной и сохраняет ориентацию. По умолчанию окно охватывает **100 м по горизонтали**. Выбери **50 м** для разбора апекса или **200 м** для связки поворотов. Кузов условного автомобиля размером **4,5 × 2 м** масштабируется вместе с трассой. На обзорной карте внизу можно щёлкнуть по другому повороту или перетащить рамку вдоль трассы. Для точного перемещения есть ползунок пройденного пути и кнопки **−5 м / +5 м**. Когда фокус на ползунке пути, стрелки перемещают курсор на 5 м, а Shift со стрелкой — на 25 м. Для разбора остановки пользуйся шкалой времени.
+**Круги EVO.** Сводка показывает, сколько всего кругов в записи, сколько полных и сколько зачётных. Выбери любой другой полный круг, и логгер автоматически сравнит его с лучшим зачётным кругом этого заезда. Логгер сопоставляет точки по положению на трассе. Даже если ты подъехал к повороту в разное время, видно, где на каждом круге началось торможение.
 
-График педалей показывает текущий проезд через видимую область карты — от входа в кадр до выхода. При смене масштаба или положения меняется интервал времени. Красная линия показывает нажатие газа, синяя — тормоза. Шкала обеих педалей — от 0 до 100%. Пока ведёшь курсор по графику с зажатой кнопкой мыши, границы времени остаются на месте. В записях без координат график охватывает весь заезд.
+- Сплошные линии и мятная точка с коротким следом показывают выбранный круг. Бледные точки образуют облако измерений перегрузок этого круга в пределах шкалы.
+- Пунктир и контурная точка показывают лучший круг. При отключении сравнения они исчезнут. Если в данных о положении есть разрыв, сравнение на этом участке может прерваться.
 
-Тонкая линия показывает измеренную траекторию от первой доступной позиции. Красный цвет означает разгон, зелёный — движение с продольной перегрузкой около нуля, синий — замедление. Лента растёт в сторону боковой перегрузки, показанную на розе. Штриховка отмечает угол между продольной осью кузова и направлением движения от 8° при скорости от 18 км/ч. Это ориентир для разбора движения машины. Для определения блокировки отдельного колеса и момента отпускания тормоза нужна отдельная проверка.
+**Траектория.** Мини-карта показывает, где находится машина. Чтобы перейти к другому повороту, нажми на него или перетащи метку вдоль трассы. Для крупного плана выбери **50, 100 или 200 м**. В EVO цвет линии плавно меняется с продольным ускорением. Синий означает замедление, зелёный — ускорение около нуля, а переход от жёлтого к красному — усиление разгона. На всех кругах слева **разгон до +1 g**, справа **торможение до −2 g**. За её пределами цвет остаётся крайним, а число показывает фактическое значение. Ширина и сторона мятной ленты передают величину и направление бокового ускорения. Если положение оценено по другому кругу, рядом с картой есть пояснение.
+
+**Телеметрия.** Переключай графики между всем кругом и выбранным участком. Масштаб карты сохранится. Нажимай на названия каналов, чтобы скрыть или вернуть скорость, газ и тормоз. Красная линия показывает нажатие газа, синяя — тормоза, обе от 0 до 100%. Для точного перемещения используй **−5 м / +5 м**, для разбора остановки — шкалу времени. На ползунке пути стрелки перемещают курсор на 5 м, а Shift со стрелкой — на 25 м.
+
+**Rally.** Карта спецучастка сохраняет ориентацию, прежнюю шкалу нагрузок и отдельные метки старта и финиша. Кузов условного автомобиля размером **4,5 × 2 м** масштабируется вместе с трассой. Штриховка отмечает угол между продольной осью кузова и направлением движения от 8° при скорости от 18 км/ч. Для карты и перегрузок нужен файл каналов штатной записи или старого профиля Channels. Если координат нет, пользуйся шкалой времени.
 
 Виджет шин показывает обороты колёс на выбранный момент. Янтарный контур отмечает устойчивое снижение оборотов колеса относительно ожидаемых при торможении по прямой. Радиус качения оценивается по этому же заезду. В повороте, на малой скорости, при слабом торможении или нехватке данных для калибровки обороты могут отображаться без оценки. В Rally штатная запись и старый профиль Channels содержат данные колёс, в Baseline их нет. [Обороты и разбор торможения](docs/WHEEL-SLIP.md)
 
-Передние колёса на схеме поворачиваются вслед за рулём. Цвета шин показывают изменение температуры в пределах заезда, синие полосы — относительное давление. Для Rally 0.7 единицы измерения температуры и давления и привязка FL/FR/RL/RR к колёсам ещё требуют проверки. В местах пропусков показаний нет.
+**Угол руля.** В разделе **«Шины → Угол руля»** укажи полный диапазон вращения от упора до упора, установленный в симуляторе. При линейном вводе и диапазоне 900° показание +50% соответствует примерно +225° от центра. Браузер запоминает настройку отдельно для каждого заезда. Очисти поле, чтобы оставить только проценты. Поворот передних колёс на рисунке условный.
+
+Все четыре колеса увеличены для наглядности. Границы цветовой шкалы соответствуют минимальной и максимальной температуре шин в этой записи. По ним нельзя судить об оптимальном рабочем диапазоне резины. Передние колёса на схеме поворачиваются вслед за рулём. Цвета шин показывают изменение температуры в пределах заезда, синие полосы — относительное давление. Для Rally 0.7 единицы измерения температуры и давления и привязка FL/FR/RL/RR к колёсам ещё требуют проверки. В местах пропусков показаний нет.
 
 Панель отдельно показывает пропуски пакетов симулятора и потери при записи CSV. В режиме EVO LIVE предупреждение появляется, если все основные показания физики остаются нулевыми не менее 0,5 секунды подряд. Перед выводами о поведении машины или симулятора проверь запись в этот момент.
 

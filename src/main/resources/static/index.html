@@ -13,6 +13,7 @@
 <script src="/pedal-chart.js" defer></script>
 <script src="/history-table.js" defer></script>
 <script src="/mobile-review.js" defer></script>
+<script src="/cockpit.js" defer></script>
 <script src="/analysis.js" defer></script>
 <script src="/dashboard.js" defer></script>
 </head>
@@ -75,14 +76,29 @@
         <p id="mobileEvents" class="analysis-note"></p>
     </div>
     <div id="simulatorPlots" class="analysis-plots">
+        <div id="evoLapGroup" class="lap-group analysis-card" hidden>
+            <div class="lap-selection">
+                <div id="lapSummary" class="lap-summary">
+                    <span><span data-ui>Total</span> <b id="lapsTotal"></b></span> ·
+                    <span><span data-ui>Complete</span> <b id="lapsComplete"></b></span> ·
+                    <span><span data-ui>Valid</span> <b id="lapsValid"></b></span>
+                </div>
+                <div id="evoLapControls" class="lap-picker" hidden>
+                    <button id="lapPrevious" aria-label="Previous lap" type="button" data-ui-aria-label>‹</button>
+                    <span id="evoLapLabel" data-ui>Lap</span>
+                    <select id="analysisLap" aria-labelledby="evoLapLabel" aria-describedby="lapSummary"></select>
+                    <button id="lapNext" aria-label="Next lap" type="button" data-ui-aria-label>›</button>
+                </div>
+            </div>
+            <div class="lap-stat"><span id="lapStatus" data-ui>Lap time</span><strong id="lapTime">—</strong></div>
+            <button type="button" id="lapBest" class="lap-stat"><span id="lapBestLabel" data-ui>Best valid lap</span><strong id="lapBestTime">—</strong></button>
+            <div class="lap-stat"><span data-ui>Difference</span><strong id="lapDelta">—</strong></div>
+            <button type="button" id="lapCompare" aria-pressed="false"><i aria-hidden="true"></i><span id="lapCompareLabel" data-ui>Compare</span></button>
+        </div>
         <section class="analysis-card path-card" aria-labelledby="trajectoryTitle">
             <div class="card-heading map-heading"><h3 id="trajectoryTitle" data-ui>Trajectory</h3>
-                <label id="evoLapControls" class="lap-picker" for="analysisLap" hidden>
-                    <span id="evoLapLabel" data-ui>Lap</span>
-                    <select id="analysisLap" aria-labelledby="evoLapLabel"></select>
-                </label>
                 <div id="mapWidthControls" class="map-width" hidden>
-                    <span id="mapWidthLabel" data-ui>Window width</span>
+                    <span class="visually-hidden" id="mapWidthLabel" data-ui>Window width</span>
                     <div role="group" aria-labelledby="mapWidthLabel">
                         <button id="mapWidth50" type="button" aria-pressed="false">50 <span data-ui>m</span></button>
                         <button id="mapWidth100" type="button" aria-pressed="true">100 <span data-ui>m</span></button>
@@ -92,22 +108,36 @@
             </div>
             <p id="mapEstimate" class="quality-warning" role="status" hidden></p>
             <div class="plot-frame map-frame">
-                <canvas id="trajectoryPlot" data-ui-aria-label aria-label="Local trajectory with a 4.5 m by 2 m car drawn to scale"></canvas>
+                <canvas id="trajectoryPlot" data-ui-aria-label aria-label="Trajectory and lateral load in the selected window"></canvas>
                 <span id="trajectoryCursor" class="map-marker" aria-hidden="true" hidden><i class="cursor-load"></i></span>
                 <span id="mapClock" class="map-clock" aria-hidden="true" hidden><span data-ui>Recording time</span> <b id="mapClockValue"></b></span>
                 <p id="trajectoryNotice" hidden></p>
+                <div class="plot-frame overview-frame" id="overviewFrame" hidden>
+                    <h4 id="trackOverviewTitle" class="visually-hidden" data-ui>Stage overview</h4>
+                    <canvas id="trajectoryOverview" aria-labelledby="trackOverviewTitle" role="img"></canvas>
+                </div>
             </div>
             <div id="trajectoryLegend" class="map-legend">
-                <div class="map-scale"><span data-ui>Braking · forward</span><span data-ui>Steady</span><span data-ui>Acceleration · rearward</span></div>
-                <div class="path-keys">
-                    <span><i class="axis-key"></i><span data-ui>Position</span></span>
-                    <span><i class="load-key"></i><span data-ui>Lateral load</span></span>
-                    <span><i class="slip-key"></i><span data-ui>Body slip ≥ 8°</span></span>
+                <div id="loadScale" hidden>
+                    <div class="load-labels">
+                        <span><i id="loadSwatch"></i><span data-ui>Longitudinal</span> <b id="longReading">—</b></span>
+                        <span><i class="band-key"></i><span data-ui>Lateral</span> <b id="latReading">—</b></span>
+                    </div>
+                    <div class="load-ramp"><i id="loadPin" hidden></i></div>
+                    <div class="load-ticks"><span><span data-ui>Acceleration</span> +1 g</span><span>0 g</span><span>−1 g</span><span>−2 g <span data-ui>Braking</span></span></div>
+                </div>
+                <div id="stageScale">
+                    <div class="map-scale"><span data-ui>Acceleration · rearward</span><span data-ui>Steady</span><span data-ui>Braking · forward</span></div>
+                    <div class="path-keys">
+                        <span><i class="axis-key"></i><span data-ui>Position</span></span>
+                        <span><i class="load-key"></i><span data-ui>Lateral load</span></span>
+                        <span><i class="slip-key"></i><span data-ui>Body slip ≥ 8°</span></span>
+                    </div>
                 </div>
             </div>
             <div id="mapNavigation" hidden>
                 <div class="distance-heading">
-                    <label for="analysisDistance" data-ui>Distance from first position</label>
+                    <label id="distanceLabel" for="analysisDistance" data-ui>Distance from first position</label>
                     <output id="distanceValue" for="analysisDistance"></output>
                 </div>
                 <div class="distance-controls">
@@ -115,21 +145,23 @@
                     <input id="analysisDistance" type="range" min="0" step="any" value="0">
                     <button id="distanceForward" type="button" data-ui-aria-label aria-label="Forward 5 metres">+5 <span data-ui>m</span></button>
                 </div>
-                <div class="overview-heading">
-                    <h4 id="trackOverviewTitle" data-ui>Stage overview</h4>
-                    <span data-ui>Click or drag along the route</span>
-                </div>
-                <div class="plot-frame overview-frame">
-                    <canvas id="trajectoryOverview" data-ui-aria-label aria-label="Recorded route and the visible map window"></canvas>
-                </div>
             </div>
             <div id="detailFallback" hidden><span role="status" data-ui>Detailed samples are unavailable.</span>
                 <button id="detailRetry" type="button" data-ui>Retry details</button></div>
         </section>
         <div class="controls-column">
+            <section class="analysis-card drive" data-ui-aria-label aria-label="Vehicle instruments">
+                <div><h3 id="speedTitle" data-ui>Speed</h3><div class="speed-reading"><strong id="analysisSpeed">—</strong> <span data-ui>km/h</span></div></div>
+                <div class="gear-reading"><span data-ui>Gear</span> <strong id="analysisGear">—</strong></div>
+                <div class="tachometer">
+                    <div><span data-ui>Engine speed</span><span><b id="engineRpm">—</b> <span data-ui>rpm</span></span></div>
+                    <div class="tach-track" aria-hidden="true"><div id="rpmBar"></div></div>
+                    <div class="tach-scale" aria-hidden="true"><span>0</span><span id="rpmMiddle"></span><span id="rpmMax"></span></div>
+                </div>
+            </section>
             <section class="analysis-card tyres-card" aria-labelledby="tyresTitle">
                 <div class="card-heading"><h3 id="tyresTitle" data-ui>Tyres</h3>
-                    <span class="steering-readout"><span data-ui>Steering input</span> <b id="analysisSteer">—</b></span></div>
+                    <span id="tyreModel"></span></div>
                 <div class="tyre-grid">
                         <div class="tyre-reading fl"><span class="wheel-label" data-ui>Front left</span>
                             <span class="tyre-temp" id="temp-line-fl"><strong id="temp-fl">—</strong> °C</span>
@@ -152,45 +184,145 @@
                             <span class="tyre-rpm"><strong id="rpm-rr">—</strong> <span data-ui>rpm</span></span>
                             <span id="lock-rr" class="lock-state" data-ui>No wheel data</span></div>
                     <div class="chassis" aria-hidden="true">
-                        <i class="axle front"></i><i class="axle rear"></i><i class="shell"></i>
-                        <i class="tyre fl" id="wheel-fl"></i><i class="tyre fr" id="wheel-fr"></i>
-                        <i class="tyre rl" id="wheel-rl"></i><i class="tyre rr" id="wheel-rr"></i>
+                        <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="-30 0 180 244" fill="none" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+                        <defs>
+                          <linearGradient id="p9Body">
+                            <stop stop-color="#253137"/><stop offset=".04" stop-color="#68757c"/><stop offset=".1" stop-color="#c0cbcf"/><stop offset=".16" stop-color="#829398"/><stop offset=".25" stop-color="#46545b"/><stop offset=".35" stop-color="#79888f"/><stop offset=".57" stop-color="#a1aeb3"/><stop offset=".73" stop-color="#51636d"/><stop offset=".81" stop-color="#708289"/><stop offset=".89" stop-color="#adbec3"/><stop offset=".95" stop-color="#607078"/><stop offset="1" stop-color="#253239"/>
+                          </linearGradient>
+                          <linearGradient id="p9Shell" x1="0" x2=".95" y1="0" y2=".47">
+                            <stop stop-color="#52656e"/><stop offset=".18" stop-color="#c2d0d5"/><stop offset=".45" stop-color="#98a9af"/><stop offset=".8" stop-color="#78888e"/><stop offset="1" stop-color="#40515b"/>
+                          </linearGradient>
+                          <linearGradient id="p9Hood" x1=".5" x2=".5" y2="1">
+                            <stop stop-color="#3c484e"/><stop offset=".11" stop-color="#8f9ea5"/><stop offset=".35" stop-color="#b9c9cf"/><stop offset=".92" stop-color="#75858d"/><stop offset="1" stop-color="#34434d"/>
+                          </linearGradient>
+                          <linearGradient id="p9Glass" x1=".15" y1="0" x2=".5" y2="1">
+                            <stop stop-color="#070d12"/><stop offset=".35" stop-color="#1b2b35"/><stop offset=".53" stop-color="#233640"/><stop offset=".56" stop-color="#172731"/><stop offset="1" stop-color="#05090e"/>
+                          </linearGradient>
+                          <linearGradient id="p9Flare" x1=".1" x2=".86" y1=".1" y2=".8">
+                            <stop stop-color="#e1ecf2"/><stop offset=".24" stop-color="#abbec3"/><stop offset=".5" stop-color="#7c8f95"/><stop offset="1" stop-color="#2f4148"/>
+                          </linearGradient>
+                          <linearGradient id="p9Aero" x2="0" y2="1">
+                            <stop stop-color="#73878b"/><stop offset=".14" stop-color="#30424a"/><stop offset=".45" stop-color="#111b21"/><stop offset=".8" stop-color="#26343d"/><stop offset="1" stop-color="#060e12"/>
+                          </linearGradient>
+                          <linearGradient id="p9Sidewall">
+                            <stop stop-color="#051115" stop-opacity=".85"/><stop offset=".14" stop-color="#18232c" stop-opacity=".1"/><stop offset=".24" stop-color="#f8ffff" stop-opacity=".2"/><stop offset=".43" stop-color="#fcffff" stop-opacity="0"/><stop offset=".7" stop-color="#0e1c22" stop-opacity=".14"/><stop offset="1" stop-color="#071014" stop-opacity=".82"/>
+                          </linearGradient>
+                          <linearGradient id="p9RearLight">
+                            <stop stop-color="#b5252c"/><stop offset=".15" stop-color="#ff7161"/><stop offset=".32" stop-color="#c73938"/><stop offset=".5" stop-color="#c13838"/><stop offset=".7" stop-color="#cc3933"/><stop offset=".85" stop-color="#ff7566"/><stop offset="1" stop-color="#ae212b"/>
+                          </linearGradient>
+                          <g id="p9Side">
+                            <path d="M12 37C14 26 18 18 27 16L40 17C35 24 30 33 30 46L31 66 26 77 17 81 13 74Z" fill="url(#p9Flare)"/>
+                            <path d="M13 39C16 26 19 18 28 16M23 41C19 52 21 66 25 75" stroke="#f4ffff" opacity=".58" stroke-width="1.15"/>
+                            <path d="M11 35Q10 30 15 26L14 33 19 31 16 39Z" fill="#141d23" stroke="#465b62" stroke-width=".6"/>
+                            <path d="M20 20L24 15 34 12 33 17 27 18Z" fill="#101a22"/>
+                            <path d="M19 18L28 14" stroke="#d7ecf0" stroke-width="1.1"/>
+                            <g transform="rotate(19 24 31)">
+                              <ellipse cx="24" cy="31" rx="6.9" ry="10" fill="#0b151b" stroke="#cfdee3"/>
+                              <ellipse cx="24" cy="31" rx="5.6" ry="8.6" fill="url(#p9Glass)" stroke="#56747b" stroke-width=".65"/>
+                              <path d="M19.2 32C18 23 25 20 28 26" stroke="#acc1ca" stroke-width=".9"/>
+                              <path d="M20 27L22 26M26 26L28 27M20.5 34L22.5 35M25.5 35L27.5 34" stroke="#e0f6ff" stroke-width="1.55"/>
+                              <ellipse cx="24" cy="30.6" rx="1.6" ry="2.1" fill="#435967" stroke="#96b9c8" stroke-width=".7"/>
+                            </g>
+                            <path d="M21 45L26 42 27 61 22 66Z" fill="#1d2b31"/>
+                            <path d="M21 48L26 46M21.5 52L26.3 50M22 56L26.5 54M22 60L27 58" stroke="#607077" stroke-width="1.4"/>
+                            <path d="M13 75L16 82 20 86 19 129 15 148 11 158 9 123 12 85Z" fill="url(#p9Aero)"/>
+                            <path d="M13 89L12 129 9 148 12 148 17 129 16 94Z" fill="#182229"/>
+                            <path d="M12 90L11.5 131 9.5 143" stroke="#7ee2c1" stroke-width="1.3"/>
+                            <path d="M27 81Q20 78 17 74L19 90 18 126M21 130L18 121 18 108" stroke="#283841" stroke-width=".8"/>
+                            <path d="M26 76L36 100C32 117 32 135 36 148L27 163Q22 157 20 140C18 118 19 92 26 76Z" fill="#0c151c" stroke="#b3c5ca" stroke-width="1.25"/>
+                            <path d="M25 86L32 103 30 133 23 130Q20 109 25 86Z" fill="url(#p9Glass)"/>
+                            <path d="M23 96L22 110 29 120 30 110Z" fill="#9abbcb" opacity=".14"/>
+                            <path d="M23 133L31 135 32 146 28 155Z" fill="#263741"/>
+                            <path d="M25 90Q21 108 24 128M32 107L31 123" stroke="#779099" stroke-width=".85"/>
+                            <path d="M23 89L10 81 7 82 20 94Z" fill="#0b141a" stroke="#65777e" stroke-width=".6"/>
+                            <path d="M5 77Q2 79 4 85L15 86Q17 84 14 80Z" fill="url(#p9Aero)" stroke="#8da1aa" stroke-width=".75"/>
+                            <path d="M4.6 79L13.5 82" stroke="#a1efdb" stroke-width="1"/>
+                            <path d="M15 140L19 134 24 145 29 166 32 181 29 199 12 194 11 156Z" fill="url(#p9Flare)"/>
+                            <path d="M14 147L17 135 21 139 23 151 20 160 19 153Z" fill="#222f34" stroke="#596b75" stroke-width=".6"/>
+                            <path d="M15.5 146L18 137 20.5 142 20 151Z" fill="#0c1419"/>
+                            <path d="M19 167Q21 164 25 161L28 178 25 184 20 187Z" fill="#405159"/>
+                            <path d="M20 169L25.5 166M20.5 173L26 170M21 177L26.5 174M21.5 181L27 178" stroke="#18242b" stroke-width="2.4"/>
+                            <path d="M23 149Q33 167 30 185L28 194M19 188L22 197" stroke="#dce8eb" stroke-width=".8" opacity=".63"/>
+                            <path d="M12 194Q11 201 17 205L21 199Z" fill="#2c3b42"/>
+                          </g>
+                          <g id="p9Tread">
+                            <rect x="-6.9" y="-17.5" width="13.8" height="35" rx="3.6" fill="url(#p9Sidewall)"/>
+                            <path d="M-3.1-16V16M0-16V16M3.1-16V16" stroke="#101c22" stroke-opacity=".44" stroke-width=".55"/>
+                            <path d="M-5-14L-5 13M5-14L5 13" stroke="#f0fcff" stroke-opacity=".38" stroke-width=".67"/>
+                            <path d="M-5-13L-3.5-11M-5-7L-3.5-5M-5-1L-3.5 1M-5 5L-3.5 7M-5 11L-3.5 13M5-13L3.5-11M5-7L3.5-5M5-1L3.5 1M5 5L3.5 7M5 11L3.5 13" stroke="#081618" stroke-width=".8" opacity=".7"/>
+                          </g>
+                        </defs>
+                        <path d="M7 28Q10 6 39 5L81 5Q110 6 113 28L109 45 110 85 109 117 115 152 114 204 101 226 19 226 6 204 5 152 11 117 10 85 11 45Z" fill="#070e12" stroke="#0a1115" stroke-width="3"/>
+                        <path d="M8 33L9 22Q14 5 49 4L71 4Q106 5 111 22L112 33 96 24 24 24Z" fill="url(#p9Aero)" stroke="#46575e"/>
+                        <path d="M10 26Q19 7 42 7H78Q101 7 110 26M39 6.7L81 6.7" stroke="#83e1c6" stroke-width="1.4"/>
+                        <path d="M11 41C11 25 18 11 42 10H78C102 11 109 25 109 41L109 70 106 88 107 127Q114 146 113 174L112 201Q111 219 93 224L27 224Q9 219 8 201L7 174Q6 146 13 127L14 88 11 70Z" fill="url(#p9Body)" stroke="#6b7b82" stroke-width="1.2"/>
+                        <use xlink:href="#p9Side"/><use xlink:href="#p9Side" transform="translate(120 0) scale(-1 1)"/>
+                        <path d="M40 11L80 11Q90 26 90 47L88 71C77 68 43 68 32 71L30 47Q30 26 40 11Z" fill="url(#p9Hood)" stroke="#495960" stroke-width=".7"/>
+                        <path d="M38 15L42 11H78L82 15 77 18H43Z" fill="#172127"/>
+                        <path d="M36 29L84 29 79 45Q60 41 41 45Z" fill="#35464e" stroke="#d5dde0" stroke-width=".8"/>
+                        <path d="M37 29L83 29 78 40Q60 37 42 40Z" fill="#101922"/>
+                        <path d="M36 28H84M39 32H81" stroke="#5b717d" stroke-width=".6"/>
+                        <path d="M36 34L39 49 35 62M84 34L81 49 85 62" stroke="#d4e4e6" stroke-width="1.2"/>
+                        <path d="M56 18L56 28M56 45L56 65" stroke="#26353b" stroke-width="4"/>
+                        <path d="M60 18V28M60 45V65" stroke="#92efd4" stroke-width="2"/>
+                        <path d="M30 70Q60 61 90 70L95 78 84 103Q59 99 36 103L25 78Z" fill="url(#p9Glass)" stroke="#101b20" stroke-width="2"/>
+                        <path d="M27 74Q60 64 93 74L92 78Q60 73 28 78Z" fill="#293d44"/>
+                        <path d="M28 75Q60 65.5 92 75" stroke="#88d8c3" stroke-width="1.25"/>
+                        <path d="M31 80L55 76 41 99 37 100ZM58 76L70 76 62 93 48 97Z" fill="#a2c6d9" opacity=".1"/>
+                        <path d="M34 79Q59 74 87 79M40 97Q60 93 80 97" stroke="#cedfe7" opacity=".36" stroke-width=".75"/>
+                        <path d="M62 69L48 78 44 94M49 73L42 95" stroke="#081216" stroke-width="1.3"/>
+                        <path d="M35 102Q60 95 85 102Q89 121 86 143L81 152Q60 149 39 152L34 143Q31 121 35 102Z" fill="url(#p9Shell)" stroke="#64757c" stroke-width="1"/>
+                        <path d="M38 103Q60 98 82 103M35 114L37 140 40 146" stroke="#e3eeee" stroke-opacity=".6"/>
+                        <path d="M55 100V149" stroke="#233239" stroke-width="5"/><path d="M60 100V149" stroke="#98efd6" stroke-width="2"/>
+                        <path d="M35 145Q60 150 85 145L93 163 88 181Q60 185 32 181L27 163Z" fill="url(#p9Glass)" stroke="#202d34" stroke-width="1.4"/>
+                        <path d="M36 151L79 178M84 151L41 178" stroke="#718792" stroke-opacity=".34" stroke-width="2.6"/>
+                        <path d="M40 151Q60 155 80 151M33 176Q60 180 87 176" stroke="#a8bdc6" opacity=".35" stroke-width="1.2"/>
+                        <path d="M33 182L87 182 96 198 24 198Z" fill="url(#p9Aero)"/>
+                        <path d="M36 185H84M34 189H86M32 193H88" stroke="#62747e" stroke-width="1.5"/>
+                        <path d="M13 197Q60 204 107 197L104 206Q60 212 16 206Z" fill="#121c21"/>
+                        <path d="M13.5 198Q60 205 106.5 198" stroke="url(#p9RearLight)" stroke-width="2.8"/>
+                        <path d="M16 198.4L34 200.2M86 200.2L104 198.4" stroke="#ffafa5" stroke-width=".9"/>
+                        <path d="M18 205Q60 214 102 205L98 225 83 234H37L22 225Z" fill="url(#p9Aero)" stroke="#485a61" stroke-width=".9"/>
+                        <path d="M28 221L33 234M39 223L42 236M51 223L52 236M69 223L68 236M81 223L78 236M92 221L87 234" stroke="#10181e" stroke-width="3"/>
+                        <path d="M38 187L44 187 42 218 35 217ZM82 187L76 187 78 218 85 217Z" fill="#19252c" stroke="#768990" stroke-width=".9"/>
+                        <path d="M4 208Q29 213 60 213Q91 213 116 208L116 227Q60 236 4 227Z" fill="url(#p9Aero)" stroke="#697c83" stroke-width="1"/>
+                        <path d="M9 224Q60 232 111 224" stroke="#87dcc2" stroke-width="1.2"/>
+                        <path d="M3 206L8 204 8 230 3 231ZM117 206L112 204 112 230 117 231Z" fill="#192229" stroke="#6d858e" stroke-width=".8"/>
+                        <g transform="translate(0 56)"><g id="wheel-fl" class="tyre"><rect class="tread" x="-20" y="-33" width="40" height="66" rx="6"/><use xlink:href="#p9Tread" transform="scale(2.85 1.87)"/></g></g>
+                        <g transform="translate(120 56)"><g id="wheel-fr" class="tyre"><rect class="tread" x="-20" y="-33" width="40" height="66" rx="6"/><use xlink:href="#p9Tread" transform="scale(2.85 1.87)"/></g></g>
+                        <g transform="translate(0 179)"><g id="wheel-rl" class="tyre"><rect class="tread" x="-20" y="-33" width="40" height="66" rx="6"/><use xlink:href="#p9Tread" transform="scale(2.85 1.87)"/></g></g>
+                        <g transform="translate(120 179)"><g id="wheel-rr" class="tyre"><rect class="tread" x="-20" y="-33" width="40" height="66" rx="6"/><use xlink:href="#p9Tread" transform="scale(2.85 1.87)"/></g></g>
+                        </svg>
                     </div>
                 </div>
-                <p id="tyreHelp" class="analysis-note" data-ui>Colour shows temperature and blue bars show pressure within this run. An amber outline marks possible lock-up under straight braking. Units and wheel order are provisional.</p>
-            </section>
-            <section class="analysis-card pedals-card" aria-labelledby="signalsTitle">
-                <div class="card-heading"><h3 id="signalsTitle" data-ui>Pedals</h3>
-                    <div class="pedal-values">
-                        <span class="gas-value"><i></i><span data-ui>Throttle</span> <b id="analysisGas">—</b>%</span>
-                        <span class="brake-value"><i></i><span data-ui>Brake</span> <b id="analysisBrake">—</b>%</span>
-                    </div>
+                <div id="thermalScale" hidden data-ui-aria-label aria-label="Tyre temperature range for this recording" role="img">
+                    <span id="thermalMin"></span><i></i><span id="thermalMax"></span>
                 </div>
-                <div class="plot-frame pedal-frame">
-                    <canvas id="signalsPlot" data-ui-aria-label aria-label="Throttle and brake over recording time"></canvas>
-                    <span id="signalsCursor" class="chart-marker" hidden></span>
-                    <i id="gasCursor" class="pedal-dot" aria-hidden="true" hidden></i>
-                    <i id="brakeCursor" class="pedal-dot" aria-hidden="true" hidden></i>
+                <div class="wheel-caption">
+                    <span class="steering-readout"><span data-ui>Steering input</span> <b id="analysisSteer">—</b> <b id="steerDegrees" hidden></b></span>
+                    <div id="aidFlags" hidden><span id="absState">ABS</span><span id="tcState">TC</span></div>
                 </div>
-                <span id="pedalNotice" role="status" hidden></span>
-            </section>
-        </div>
-        <aside class="instrument-rail" data-ui-aria-label aria-label="Vehicle instruments">
-            <section class="analysis-card speed-card" aria-labelledby="speedTitle">
-                <div class="speed-heading">
-                    <h3 id="speedTitle" data-ui>Speed</h3>
-                    <span class="gear-reading"><span data-ui>Gear</span> <strong id="analysisGear">—</strong></span>
-                </div>
-                <div class="speed-reading"><strong id="analysisSpeed">—</strong> <span data-ui>km/h</span></div>
-                <div class="plot-frame speed-frame"><canvas id="speedPlot" data-ui-aria-label aria-label="Speed over recording time"></canvas>
-                    <span id="speedCursor" class="chart-marker" hidden></span></div>
+                <details class="tyre-notes" id="steeringSetup">
+                    <summary data-ui>Steering wheel angle</summary>
+                    <label for="steeringRange"><span data-ui>Lock-to-lock rotation, °</span>
+                        <input id="steeringRange" type="number" inputmode="numeric" min="1" step="1" placeholder="900" aria-describedby="steerHint">
+                    </label>
+                    <p class="analysis-note" id="steerHint" data-ui>Enter the total rotation set in the simulator for this recording. The estimate assumes linear input. Clear the field to see percentages only.</p>
+                </details>
+                <details class="tyre-notes"><summary data-ui>Wheel data</summary>
+                    <p id="tyreHelp" class="analysis-note" data-ui>Colour shows temperature and blue bars show pressure within this run. An amber outline marks possible lock-up under straight braking. Units and wheel order are provisional.</p>
+                </details>
             </section>
             <section class="analysis-card rose-card" aria-labelledby="roseTitle">
-                <h3 id="roseTitle" data-ui>G-force plot</h3>
-                <canvas id="rosePlot" data-ui-aria-label aria-label="Felt load relative to the car"></canvas>
+                <div class="card-heading"><h3 id="roseTitle" data-ui>G-force plot</h3><span id="roseUnit"></span></div>
+                <div class="force-key" id="forceKey">
+                    <span><i></i><span id="currentDot" data-ui>Selected</span></span>
+                    <span id="bestDotKey" hidden><i></i><span id="bestDot"></span></span>
+                </div>
+                <canvas id="rosePlot" data-ui-aria-label aria-label="Acceleration history and current point" aria-describedby="forceKey"></canvas>
                 <dl class="load-values"><div><dt id="longDirection" data-ui>Longitudinal</dt><dd id="analysisLong">—</dd></div>
                     <div><dt id="latDirection" data-ui>Lateral</dt><dd id="analysisLat">—</dd></div></dl>
-                <p class="analysis-note" data-ui>Experimental scale</p>
+                <p id="experimentalUnit" class="analysis-note" data-ui>Experimental scale</p>
             </section>
             <section class="analysis-card slip-card" aria-labelledby="slipTitle">
                 <h3 id="slipTitle" data-ui>Body slip</h3>
@@ -201,9 +333,37 @@
                 </div>
                 <p id="slipHelp" class="analysis-note" data-ui>Angle between body and travel above 18 km/h. Hatching starts at 8°.</p>
             </section>
-        </aside>
+        </div>
+        <section class="analysis-card telemetry" aria-labelledby="signalsTitle">
+            <div class="card-heading">
+                <h3 id="signalsTitle" data-ui>Telemetry</h3>
+                <div class="channels">
+                    <button id="toggleSpeed" type="button" aria-pressed="true"><i></i><span data-ui>Speed</span> <b id="graphSpeed">—</b><span id="bestSpeed"></span></button>
+                    <button id="toggleGas" type="button" aria-pressed="true"><i></i><span data-ui>Throttle</span> <b><span id="analysisGas">—</span>%</b><span id="bestGas"></span></button>
+                    <button id="toggleBrake" type="button" aria-pressed="true"><i></i><span data-ui>Brake</span> <b><span id="analysisBrake">—</span>%</b><span id="bestBrake"></span></button>
+                </div>
+                <div id="seriesKey" hidden><span id="solidSeries"></span><span id="dashedSeries"></span></div>
+                <div class="map-width"><div role="group" data-ui-aria-label aria-label="Chart range">
+                    <button id="scopeAll" type="button" aria-pressed="false" data-ui>Full lap</button>
+                    <button id="scopeLocal" type="button" aria-pressed="true"></button>
+                </div></div>
+            </div>
+            <div id="speedFrame" class="plot-frame speed-frame">
+                <canvas id="speedPlot" data-ui-aria-label aria-label="Speed in the selected range"></canvas>
+                <span id="speedCursor" class="chart-marker" hidden></span>
+            </div>
+            <div id="pedalFrame" class="plot-frame pedal-frame">
+                <canvas id="signalsPlot" data-ui-aria-label aria-label="Throttle and brake in the selected range"></canvas>
+                <span id="signalsCursor" class="chart-marker" hidden></span>
+                <i id="gasCursor" class="pedal-dot" aria-hidden="true" hidden></i>
+                <i id="brakeCursor" class="pedal-dot" aria-hidden="true" hidden></i>
+            </div>
+            <span id="pedalNotice" role="status" hidden></span>
+        </section>
     </div>
     <div class="scrubber">
+        <button type="button" id="replayToggle" aria-label="Play" data-ui-aria-label></button>
+        <button type="button" id="replayRate" aria-label="Playback speed" data-ui-aria-label>1×</button>
         <label for="analysisTime" data-ui>Recording time</label>
         <output id="analysisClock" for="analysisTime"></output>
         <input id="analysisTime" type="range" min="0" step="0.01" value="0">
