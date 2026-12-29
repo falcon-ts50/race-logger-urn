@@ -178,7 +178,7 @@ function createCockpit(callbacks) {
         needle.hidden = !Number.isFinite(longitudinal);
         el('loadSwatch').style.background = color;
         if (!needle.hidden) {
-            needle.style.left = Math.max(0, Math.min(100, (longitudinal + 2) * 100 / 3)) + '%';
+            needle.style.left = Math.max(0, Math.min(100, (1 - longitudinal) * 100 / 3)) + '%';
             needle.style.background = color;
         }
     }

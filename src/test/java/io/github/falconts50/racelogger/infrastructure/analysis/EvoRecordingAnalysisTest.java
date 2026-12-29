@@ -32,6 +32,7 @@ class EvoRecordingAnalysisTest {
             assertThat(empty.nativeWheelSpeeds()).isTrue();
             assertThat(empty.samples()).isEmpty();
             assertThat(empty.engineRpm()).isEmpty();
+            assertThat(empty.steering()).isEmpty();
             RecordingCsvFormat.EVO.write(writer, 0, new TelemetryFrame(1, 0, 1, 10, 2, 3500, .5f, 72,
                     new TelemetryFrame.WheelSpeeds(0, -10, 20, Float.NaN)));
             RecordingCsvFormat.EVO.write(writer, 10_000_000, new TelemetryFrame(2, .5f, 0, 10, 2, 3500, .5f, 70));
@@ -105,6 +106,7 @@ class EvoRecordingAnalysisTest {
         assertThat(result.samples()).hasSize(2);
         assertThat(result.samples().getFirst()).containsExactly(0, 50, 0, 0, 0);
         assertThat(result.samples().getLast()).containsExactly(.01, 50, 0, 0, 0, -.5);
+        assertThat(result.steering()).containsExactly(new AnalysisData.SteeringPoint(.01, -.5, 0));
     }
 
     @Test
@@ -135,6 +137,7 @@ class EvoRecordingAnalysisTest {
         var data = reader.overview(store.path(id), null, () -> false);
         assertThat(data.instruments()).hasSize(3);
         assertThat(data.engineRpm().getLast()).isEqualTo(new AnalysisData.EnginePoint(.2, 5000, 0));
+        assertThat(data.steering().getLast()).isEqualTo(new AnalysisData.SteeringPoint(.2, .1, 0));
         assertThat(data.evoProgress().getFirst()).containsExactly(0, .2, 100);
         assertThat(data.instruments().getFirst().pressureRaw()).containsExactly(27f, 27.3f, 26.9f, 27.2f);
         assertThat(data.instruments().getFirst().temperatureRaw()).containsExactly(87f, 88f, 86f, 89f);

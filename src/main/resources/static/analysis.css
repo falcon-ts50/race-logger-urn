@@ -60,7 +60,7 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .map-legend, .analysis-note, .steering-readout, .load-values { color: var(--muted); font-size: 12px; }
 .map-scale {
     display: flex; justify-content: space-between; gap: 6px; margin-bottom: 10px; padding-top: 5px;
-    background: linear-gradient(90deg, var(--load-decel), var(--load-neutral) 50%, var(--load-accel)) top / 100% 3px no-repeat;
+    background: linear-gradient(270deg, var(--load-decel), var(--load-neutral) 50%, var(--load-accel)) top / 100% 3px no-repeat;
 }
 .path-keys { flex-wrap: wrap; column-gap: 16px; row-gap: 5px; }
 .path-keys > span { display: inline-flex; align-items: center; gap: 5px; }
@@ -70,7 +70,12 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .slip-key { background: repeating-linear-gradient(124deg, transparent 0 3px, var(--amber) 3px 5px); }
 .analysis-note { line-height: 1.4; margin: 7px 0 0; font-size: 12px; }
 .card-heading { flex-wrap: wrap; gap: 4px 10px; }
-.steering-readout b { color: var(--ink); }
+.steering-readout b { color: var(--ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#steerDegrees { margin-inline-start: 4px; color: var(--accent); }
+#steeringSetup label { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; }
+#steeringRange { width: 7em; min-width: 0; padding: 5px 7px; color: var(--ink); background: var(--plot-bg);
+    border: 1px solid var(--rule); border-radius: 4px; font: inherit; }
+#steeringRange:invalid { border-color: var(--amber); }
 .tyre-grid {
     display: grid; grid-template-columns: minmax(0, 1fr) 46% minmax(0, 1fr);
     grid-template-rows: 1fr 1fr; grid-template-areas: "fl car fr" "rl car rr";
@@ -179,7 +184,7 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .band-key { width: 15px; height: 9px; background: color-mix(in srgb,var(--accent) 35%,transparent); border-top: 2px solid var(--accent); }
 .load-ramp {
     position: relative; margin: 8px 5px; height: 6px; border-radius: 4px;
-    background: linear-gradient(90deg, var(--braking), var(--slowing) 33.3333%, var(--easing) 51.6667%,
+    background: linear-gradient(270deg, var(--braking), var(--slowing) 33.3333%, var(--easing) 51.6667%,
         var(--coast) 66.6667%, var(--gaining) 83.3333%, var(--pulling));
 }
 #loadPin {
@@ -190,7 +195,7 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .load-ticks > span:nth-child(2),.load-ticks > span:nth-child(3) { position: absolute; transform: translateX(-50%); left: 33.333%; }
 .load-ticks > span:nth-child(3) { left: 66.667%; }
 @container trajectory (max-width:385px) {
-    .load-ticks > span:nth-child(2) { display:none; }
+    .load-ticks > span:nth-child(3) { display:none; }
     .load-labels, .distance-heading { font-size: 11px; }
     .load-labels > span { gap: 3px; }
     .map-width button { padding-inline: 6px; }

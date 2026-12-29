@@ -121,6 +121,14 @@ During a suspended capture the history/analysis cannot read the still-open CSV; 
 the run immediately, close the Race Logger app gracefully after finishing the test.
 
 
+## Steering wheel angle in v1.0.0
+
+For EVO and Rally the dashboard can estimate steering wheel rotation from centre as
+`steering_raw × lock_to_lock_degrees / 2` for linear input. The optional range is
+stored in the browser per recording and is excluded from exported files.
+The analysis series samples steering independently of pedal activity, preserving gaps.
+It does not measure physical road-wheel angles or infer a steering ratio.
+
 ## Steering display and historical group presentation (9 Dec 2026)
 
 - EVO `steering_raw` (the shared-physics `steerAngle` input) is recorded in existing

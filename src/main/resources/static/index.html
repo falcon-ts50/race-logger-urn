@@ -124,10 +124,10 @@
                         <span><i class="band-key"></i><span data-ui>Lateral</span> <b id="latReading">—</b></span>
                     </div>
                     <div class="load-ramp"><i id="loadPin" hidden></i></div>
-                    <div class="load-ticks"><span>−2 g <span data-ui>Braking</span></span><span>−1 g</span><span>0 g</span><span><span data-ui>Acceleration</span> +1 g</span></div>
+                    <div class="load-ticks"><span><span data-ui>Acceleration</span> +1 g</span><span>0 g</span><span>−1 g</span><span>−2 g <span data-ui>Braking</span></span></div>
                 </div>
                 <div id="stageScale">
-                    <div class="map-scale"><span data-ui>Braking · forward</span><span data-ui>Steady</span><span data-ui>Acceleration · rearward</span></div>
+                    <div class="map-scale"><span data-ui>Acceleration · rearward</span><span data-ui>Steady</span><span data-ui>Braking · forward</span></div>
                     <div class="path-keys">
                         <span><i class="axis-key"></i><span data-ui>Position</span></span>
                         <span><i class="load-key"></i><span data-ui>Lateral load</span></span>
@@ -299,9 +299,16 @@
                     <span id="thermalMin"></span><i></i><span id="thermalMax"></span>
                 </div>
                 <div class="wheel-caption">
-                    <span class="steering-readout"><span data-ui>Steering input</span> <b id="analysisSteer">—</b></span>
+                    <span class="steering-readout"><span data-ui>Steering input</span> <b id="analysisSteer">—</b> <b id="steerDegrees" hidden></b></span>
                     <div id="aidFlags" hidden><span id="absState">ABS</span><span id="tcState">TC</span></div>
                 </div>
+                <details class="tyre-notes" id="steeringSetup">
+                    <summary data-ui>Steering wheel angle</summary>
+                    <label for="steeringRange"><span data-ui>Lock-to-lock rotation, °</span>
+                        <input id="steeringRange" type="number" inputmode="numeric" min="1" step="1" placeholder="900" aria-describedby="steerHint">
+                    </label>
+                    <p class="analysis-note" id="steerHint" data-ui>Enter the total rotation set in the simulator for this recording. The estimate assumes linear input. Clear the field to see percentages only.</p>
+                </details>
                 <details class="tyre-notes"><summary data-ui>Wheel data</summary>
                     <p id="tyreHelp" class="analysis-note" data-ui>Colour shows temperature and blue bars show pressure within this run. An amber outline marks possible lock-up under straight braking. Units and wheel order are provisional.</p>
                 </details>

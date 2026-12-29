@@ -130,7 +130,39 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     const assessmentLabels = {candidate: 'Possible lock-up', clear: 'No lock-up signs',
         unassessed: 'Unassessed', missing: 'No wheel data'};
 
+    const steeringRange = el('steeringRange');
+    const steeringKey = key => 'race-logger.steering-range.' + key;
+    let lastSteer = null;
+
+    function lockToLock() {
+        const degrees = Number(steeringRange.value);
+        return Number.isSafeInteger(degrees) && degrees > 0 ? degrees : null;
+    }
+
+    function showSteeringAngle() {
+        const range = lockToLock(), output = el('steerDegrees');
+        output.hidden = !range || !Number.isFinite(lastSteer);
+        if (output.hidden) {
+            output.textContent = '';
+            return;
+        }
+        // The game records a normalized command. One side uses half the total rotation.
+        const degrees = Math.sign(lastSteer) * Math.round(Math.abs(lastSteer) * range / 2) || 0;
+        output.textContent = '≈ ' + (degrees > 0 ? '+' : '') + uiNumber(degrees, 0) + '°';
+    }
+
+    steeringRange.oninput = () => {
+        showSteeringAngle();
+        if (!activeKey) return;
+        try {
+            if (lockToLock()) window.localStorage.setItem(steeringKey(activeKey), steeringRange.value);
+            else window.localStorage.removeItem(steeringKey(activeKey));
+        } catch { /* The current recording can still use the entered range. */ }
+    };
+
     function updateTyres(instruments, steer) {
+        lastSteer = steer;
+        showSteeringAngle();
         const sample = wheelSample();
         el('analysisSteer').textContent = Number.isFinite(steer)
             ? (steer > 0 ? '+' : '') + uiNumber(steer * 100, 0) + '%' : '—';
@@ -463,7 +495,9 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         const rpm = valueAt(bracket(data.engineRpm || [], time, 2), 1);
         el('analysisSpeed').textContent = uiNumber(readings.speed, 1);
         el('analysisGear').textContent = primary ? gearAt(data.gearChanges || [], time) : '—';
-        updateTyres(instruments, valueAt(primary, 5));
+        // Old analysis responses carried steering only in the pedal samples.
+        const steer = data.steering ? valueAt(bracket(data.steering, time, 2), 1) : valueAt(primary, 5);
+        updateTyres(instruments, steer);
         const longitudinal = route?.longitudinal ?? valueAt(instruments, 2);
         const lateral = route?.lateral ?? valueAt(instruments, 3);
         const slip = valueAt(instruments, 4);
@@ -620,6 +654,9 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
                 resizeObserver.observe(el('mobileRoute'));
                 return;
             }
+            steeringRange.value = '';
+            try { steeringRange.value = window.localStorage.getItem(steeringKey(id)) || ''; }
+            catch { /* Optional browser storage. */ }
             const recommendedLap = prepareLapSelector();
             if (availableLaps().length) {
                 map.setRows([]);
@@ -870,7 +907,10 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     };
     function removed(row) {
         const key = history.keyOf(row);
-        try { window.localStorage.removeItem(categoryKey(key)); } catch { /* Optional browser storage. */ }
+        try {
+            window.localStorage.removeItem(categoryKey(key));
+            window.localStorage.removeItem(steeringKey(key));
+        } catch { /* Optional browser storage. */ }
         if (observed === null) return;
         selectionRevision++;
         indexRequest?.abort();
