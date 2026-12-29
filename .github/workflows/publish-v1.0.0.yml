@@ -1,0 +1,93 @@
+name: Publish v1.0.0
+
+# Single-use release job for the merged release PR. Keep it off main.
+on:
+  push:
+    branches: ['feature/2026-12-29-01-telemetry']
+    paths: ['.github/workflows/publish-v1.0.0.yml']
+
+permissions:
+  actions: read
+  pull-requests: read
+  contents: write
+
+concurrency: publish-v1.0.0
+
+jobs:
+  publish:
+    if: github.repository == 'falcon-ts50/race-logger-urn'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v1.0.0
+      ASSET: RaceLogger-v1.0.0-Windows-x64.zip
+      SHA: "42e91f6fcca3d7a7f164ba5ce04eea09d8361cb90c207a451db353a5b61f9c56"
+      RUN_ID: "52514710980"
+    steps:
+      - name: Verify the release PR, exact main tree and successful CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)" = "$SHA"
+          gh api "repos/$GH_REPO/pulls/69" | jq -e --arg sha "$SHA" '
+            .merged and .base.ref == "main" and .head.ref == "develop" and
+            .head.sha == "b5576b11eaa2f1c7ed564e849684a0ac5bd05d711c20cef24720e3596ccc6997" and .merge_commit_sha == $sha'
+          test "$(gh api "repos/$GH_REPO/git/commits/$SHA" --jq .tree.sha)" = "6471b3c02da07d94ce02b035857a892124b2e8857abca9d2b8027bd1f85a4faf"
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg sha "$SHA" --arg repo "$GH_REPO" '
+            .head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo
+            and .event == "push" and .conclusion == "success" and .workflow_id == 437514008'
+          gh api "repos/$GH_REPO/contents/pom.xml?ref=$SHA" --jq .content | base64 -d > pom.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse('pom.xml').getroot()
+          assert root.findtext('{http://maven.apache.org/POM/4.0.0}version') == '1.0.0'
+          PY
+
+      - name: Assemble and check the Windows x64 package
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --name RaceLogger-Windows-x64 --dir dist/RaceLogger --repo "$GH_REPO"
+          test -s dist/RaceLogger/RaceLogger.exe
+          test -s dist/RaceLogger/RaceLoggerDebug.exe
+          test -s dist/RaceLogger/runtime/bin/server/jvm.dll
+          test -s dist/RaceLogger/app/race-logger-1.0.0.jar
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile('dist/RaceLogger/app/race-logger-1.0.0.jar') as jar:
+              candidates = [p for p in jar.namelist() if p in (
+                  'META-INF/build-info.properties', 'BOOT-INF/classes/META-INF/build-info.properties')]
+              print('Build metadata', candidates)
+              assert len(candidates) == 1
+              version = [line for line in jar.read(candidates[0]).decode('utf-8').splitlines() if line.startswith('build.version=')]
+              print(version)
+              assert version == ['build.version=1.0.0']
+          PY
+          (cd dist && zip -qr "../$ASSET" RaceLogger)
+          unzip -tq "$ASSET"
+          sha256sum "$ASSET" | tee checksum
+          gh api "repos/$GH_REPO/contents/RELEASE-NOTES-1.0.0.md?ref=$SHA" --jq .content | base64 -d > notes.md
+          grep -Fxq '# race-logger-urn v1.0.0' notes.md
+          printf '\n\n[CI](https://github.com/%s/actions/runs/%s) · [Изменения / Changes](https://github.com/%s/compare/v0.1.6...v1.0.0)\n\nSHA-256 · %s\n' "$GH_REPO" "$RUN_ID" "$GH_REPO" "$(cut -d' ' -f1 checksum)" >> notes.md
+
+      - name: Verify the uploaded ZIP before publishing as Latest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)" = "$SHA"
+          if gh release view "$TAG" >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Release or tag already exists" >&2
+            exit 1
+          fi
+          gh release create "$TAG" "$ASSET" --draft --target "$SHA" --title "race-logger-urn $TAG" --notes-file notes.md
+          gh release download "$TAG" --pattern "$ASSET" --dir verify
+          (cd verify && sha256sum -c ../checksum)
+          test "$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)" = "$SHA"
+          gh release edit "$TAG" --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SHA"
+          gh api "repos/$GH_REPO/releases/latest" | jq -e --arg file "$ASSET" '
+            .tag_name == "v1.0.0" and .draft == false and .prerelease == false and
+            any(.assets[]; .name == $file and .size > 0 and .state == "uploaded")'
+          gh release view "$TAG" --json url,assets --jq '[.url, .assets[].url]'
