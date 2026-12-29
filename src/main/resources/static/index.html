@@ -304,10 +304,11 @@
                 </div>
                 <details class="tyre-notes" id="steeringSetup">
                     <summary data-ui>Steering wheel angle</summary>
+                    <p class="analysis-note" id="steerSource"></p>
                     <label for="steeringRange"><span data-ui>Lock-to-lock rotation, °</span>
-                        <input id="steeringRange" type="number" inputmode="numeric" min="1" step="1" placeholder="900" aria-describedby="steerHint">
+                        <input id="steeringRange" type="number" inputmode="numeric" min="1" step="1" aria-describedby="steerSource steerHint">
                     </label>
-                    <p class="analysis-note" id="steerHint" data-ui>Enter the total rotation set in the simulator for this recording. The estimate assumes linear input. Clear the field to see percentages only.</p>
+                    <p class="analysis-note" id="steerHint"></p>
                 </details>
                 <details class="tyre-notes"><summary data-ui>Wheel data</summary>
                     <p id="tyreHelp" class="analysis-note" data-ui>Colour shows temperature and blue bars show pressure within this run. An amber outline marks possible lock-up under straight braking. Units and wheel order are provisional.</p>

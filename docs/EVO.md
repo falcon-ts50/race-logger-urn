@@ -68,7 +68,7 @@ The original 9 Dec Imola recordings use a **32-column EVO_DIAGNOSTIC CSV**. They
 
 ### New capture contract
 
-New EVO captures use a new **45-column EVO_EXTENDED CSV**, while old 13-column EVO and 32-column EVO_DIAGNOSTIC files remain readable. The 13 appended fields are:
+The tyre update introduced the **45-column EVO_EXTENDED CSV**, while old 13-column EVO and 32-column EVO_DIAGNOSTIC files remain readable. The 13 appended fields are:
 
 - `evo_tyre_pressure_{fl,fr,rl,rr}_psi`: physics tyre pressure, candidate offsets 88–100 bytes, PSI.
 - `evo_tyre_core_{fl,fr,rl,rr}_c`: physics tyre carcass/core temperature, candidate offsets 152–164 bytes, °C.
@@ -121,7 +121,13 @@ During a suspended capture the history/analysis cannot read the still-open CSV; 
 the run immediately, close the Race Logger app gracefully after finishing the test.
 
 
-## Steering wheel angle in v1.0.0
+## Steering wheel angle in v1.0.1
+
+The 46-column `EVO_STEERING` format adds `evo_steer_degrees` after `evo_tc_active`.
+The original 13-, 32- and 45-column schemas are still accepted. See [field sources and validation](STEERING.md)
+and the [short test](RELEASE-1.0.1.md). A direct value has priority over the optional estimate.
+
+## Manual estimate introduced in v1.0.0
 
 For EVO and Rally the dashboard can estimate steering wheel rotation from centre as
 `steering_raw × lock_to_lock_degrees / 2` for linear input. The optional range is

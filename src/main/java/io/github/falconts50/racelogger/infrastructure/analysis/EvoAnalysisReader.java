@@ -4,7 +4,6 @@ import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.Inst
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.TrackPoint;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.EvoLap;
 import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.EvoAid;
-import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -51,9 +50,9 @@ final class EvoAnalysisReader {
         var progress = new ArrayList<double[]>();
         var aids = new ArrayList<EvoAid>();
         try (var csv = new RecordingCsv(path)) {
-            String header = csv.readLine();
-            boolean extended = RecordingCsvFormat.EVO_EXTENDED.header().equals(header);
-            if (!extended && !RecordingCsvFormat.EVO_DIAGNOSTIC.header().equals(header))
+            var format = PrimaryAnalysisRows.format(csv.readLine());
+            boolean extended = format.hasTyres();
+            if (!format.hasDiagnostics())
                 throw new IOException("Not an EVO diagnostic recording.");
             String line;
             long rows = 0;
@@ -70,7 +69,7 @@ final class EvoAnalysisReader {
             while ((line = csv.readLine()) != null) {
                 if ((++rows & 255) == 0) RallyAnalysisReader.checkCancelled(cancelled);
                 var fields = line.split(",", -1);
-                if (fields.length != (extended ? 45 : 32))
+                if (fields.length != format.columns())
                     throw new IOException("Malformed EVO diagnostic sample.");
                 if (fields[13].isEmpty()) continue;
                 int packet;

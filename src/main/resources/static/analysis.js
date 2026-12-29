@@ -134,28 +134,53 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     const steeringKey = key => 'race-logger.steering-range.' + key;
     let lastSteer = null;
 
-    function lockToLock() {
-        const degrees = Number(steeringRange.value);
+    function lockToLock(degrees) {
         return Number.isSafeInteger(degrees) && degrees > 0 ? degrees : null;
     }
 
+    function setupSteering(id) {
+        steeringRange.value = '';
+        try { steeringRange.value = window.localStorage.getItem(steeringKey(id)) || ''; }
+        catch { /* Optional browser storage. */ }
+        const recorded = lockToLock(data.steeringRangeDegrees);
+        steeringRange.placeholder = recorded ? String(recorded) : '—';
+        const hint = el('steerHint');
+        if (recorded) {
+            uiSetText(hint, 'Enter a different range for this run or clear the field to restore {range}°. Estimates (≈) assume linear input. Soft Lock can limit rotation for this car.', {range: recorded});
+        } else if (data.steeringDegrees?.length) {
+            uiSetText(hint, 'The range only applies where EVO has no angle. Clear it to disable linear estimates (≈).');
+        } else {
+            uiSetText(hint, 'Enter the full rotation to estimate the angle from centre with linear input (≈). Clear the field for percentages only.');
+        }
+    }
+
     function showSteeringAngle() {
-        const range = lockToLock(), output = el('steerDegrees');
-        output.hidden = !range || !Number.isFinite(lastSteer);
+        const output = el('steerDegrees'), source = el('steerSource');
+        // The EVO graphics channel can be present without a usable normalized physics input.
+        // Use the nearest actual display sample. Never invent a degree value between two HUD frames.
+        const pair = bracket(data.steeringDegrees || [], time, 2);
+        const direct = pair ? (pair.weight <= .5 ? pair.before : pair.after)[1] : null;
+        const manual = lockToLock(Number(steeringRange.value));
+        const range = manual ?? lockToLock(data.steeringRangeDegrees);
+        const measured = Number.isFinite(direct);
+        output.hidden = !measured && (!range || !Number.isFinite(lastSteer));
         if (output.hidden) {
             output.textContent = '';
+            uiSetText(source, 'No steering wheel angle at this point.');
             return;
         }
-        // The game records a normalized command. One side uses half the total rotation.
-        const degrees = Math.sign(lastSteer) * Math.round(Math.abs(lastSteer) * range / 2) || 0;
-        output.textContent = '≈ ' + (degrees > 0 ? '+' : '') + uiNumber(degrees, 0) + '°';
+        const angle = measured ? direct : lastSteer * range / 2;
+        const degrees = Math.sign(angle) * Math.round(Math.abs(angle)) || 0;
+        output.textContent = (measured ? '' : '≈ ') + (degrees > 0 ? '+' : '') + uiNumber(degrees, 0) + '°';
+        if (measured) uiSetText(source, 'EVO telemetry · angle from centre');
+        else uiSetText(source, manual ? 'Manual range · {range}°' : 'Rally settings · {range}°', {range});
     }
 
     steeringRange.oninput = () => {
+        if (!activeKey || data.info) return;
         showSteeringAngle();
-        if (!activeKey) return;
         try {
-            if (lockToLock()) window.localStorage.setItem(steeringKey(activeKey), steeringRange.value);
+            if (lockToLock(Number(steeringRange.value))) window.localStorage.setItem(steeringKey(activeKey), steeringRange.value);
             else window.localStorage.removeItem(steeringKey(activeKey));
         } catch { /* The current recording can still use the entered range. */ }
     };
@@ -654,9 +679,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
                 resizeObserver.observe(el('mobileRoute'));
                 return;
             }
-            steeringRange.value = '';
-            try { steeringRange.value = window.localStorage.getItem(steeringKey(id)) || ''; }
-            catch { /* Optional browser storage. */ }
+            setupSteering(id);
             const recommendedLap = prepareLapSelector();
             if (availableLaps().length) {
                 map.setRows([]);

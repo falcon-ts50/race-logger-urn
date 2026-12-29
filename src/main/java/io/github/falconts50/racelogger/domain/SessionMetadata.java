@@ -1,8 +1,21 @@
 package io.github.falconts50.racelogger.domain;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 /** Optional descriptive labels, kept separate from file-name escaping and physics samples. */
 public record SessionMetadata(String track, String car, Origin trackOrigin, Origin carOrigin,
-                              TyreLabels tyres) {
+                              TyreLabels tyres, @JsonInclude(JsonInclude.Include.NON_NULL) SteeringSettings simulatorSteering) {
+    /** Lock-to-lock range in the simulator profile at capture time. The car may have a smaller soft stop. */
+    public record SteeringSettings(int rangeDegrees, boolean softLock) {
+        public SteeringSettings {
+            if (rangeDegrees < 80 || rangeDegrees > 4000) throw new IllegalArgumentException("Invalid steering range");
+        }
+    }
+
+    public SessionMetadata withSimulatorSteering(SteeringSettings settings) {
+        return new SessionMetadata(track, car, trackOrigin, carOrigin, tyres, settings);
+    }
+
     /** Verbatim simulator designations. A generic name may describe a category only. */
     public record TyreLabels(String name, String front, String rear) {
         public TyreLabels {
@@ -15,11 +28,11 @@ public record SessionMetadata(String track, String car, Origin trackOrigin, Orig
     }
 
     public SessionMetadata(String track, String car, Origin trackOrigin, Origin carOrigin) {
-        this(track, car, trackOrigin, carOrigin, null);
+        this(track, car, trackOrigin, carOrigin, null, null);
     }
 
     public SessionMetadata withTyres(String name, String front, String rear) {
-        return new SessionMetadata(track, car, trackOrigin, carOrigin, new TyreLabels(name, front, rear));
+        return new SessionMetadata(track, car, trackOrigin, carOrigin, new TyreLabels(name, front, rear), simulatorSteering);
     }
 
     private static final int MAX_NAME_LENGTH = 128;
@@ -49,7 +62,7 @@ public record SessionMetadata(String track, String car, Origin trackOrigin, Orig
         return new SessionMetadata(suppliedTrack.isEmpty() ? this.track : suppliedTrack,
                 suppliedCar.isEmpty() ? this.car : suppliedCar,
                 suppliedTrack.isEmpty() ? trackOrigin : Origin.USER,
-                suppliedCar.isEmpty() ? carOrigin : Origin.USER, tyres);
+                suppliedCar.isEmpty() ? carOrigin : Origin.USER, tyres, simulatorSteering);
     }
 
     private static String normalize(String value) {

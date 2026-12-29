@@ -1,6 +1,7 @@
 package io.github.falconts50.racelogger.web;
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import io.github.falconts50.racelogger.domain.SessionMetadata;
 import io.github.falconts50.racelogger.domain.SessionMetadata.TyreLabels;
 import io.github.falconts50.racelogger.application.RecordingService;
 import io.github.falconts50.racelogger.application.diagnostics.CaptureDiagnostics;
@@ -181,7 +182,7 @@ public final class AnalysisController {
             @RequestParam(required = false) String source, @RequestParam double time) {
         if (!validTime(time))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid recording time");
-        return withRecording(id, source, (csv, probe, cancelled) -> reader.detail(csv, probe, time, cancelled));
+        return withRecording(id, source, (csv, probe, cancelled, metadata) -> reader.detail(csv, probe, time, cancelled));
     }
 
     @GetMapping("/sessions/{id}/analysis/pedals")
@@ -189,7 +190,7 @@ public final class AnalysisController {
             @RequestParam double from, @RequestParam double to) {
         if (!validTime(from) || !validTime(to) || to < from)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid pedal time interval");
-        return withRecording(id, source, (csv, probe, cancelled) -> reader.pedals(csv, from, to, cancelled));
+        return withRecording(id, source, (csv, probe, cancelled, metadata) -> reader.pedals(csv, from, to, cancelled));
     }
 
     private static boolean validTime(double time) {
@@ -198,7 +199,7 @@ public final class AnalysisController {
 
     @FunctionalInterface
     private interface Read<T> {
-        T read(Path csv, Path probe, BooleanSupplier cancelled) throws IOException;
+        T read(Path csv, Path probe, BooleanSupplier cancelled, SessionMetadata metadata) throws IOException;
     }
 
     private <T> T withRecording(UUID id, String source, Read<T> read) {
@@ -210,12 +211,12 @@ public final class AnalysisController {
                 var selected = library.resolve(source);
                 var recordings = selected.recordings();
                 var probes = selected.probes();
-                recordings.descriptor(id); // Resolve named and legacy UUID files after a restart.
+                var descriptor = recordings.descriptor(id); // Resolve named and legacy UUID files after a restart.
                 var startedAt = recordings.completedStart(id)
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No completed recording"));
                 var probe = probes.finalizedCsv(id, startedAt);
                 requireIdle(cancelled);
-                var data = read.read(recordings.path(id), probe, cancelled);
+                var data = read.read(recordings.path(id), probe, cancelled, descriptor.metadata());
                 requireIdle(cancelled);
                 return data;
             } catch (NoSuchFileException missing) {

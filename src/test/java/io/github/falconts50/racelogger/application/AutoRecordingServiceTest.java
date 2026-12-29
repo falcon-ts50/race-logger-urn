@@ -8,7 +8,10 @@ import io.github.falconts50.racelogger.configuration.CaptureSettings;
 import io.github.falconts50.racelogger.application.measurement.ProbeRecorder;
 import io.github.falconts50.racelogger.domain.TelemetryFrame;
 import io.github.falconts50.racelogger.domain.Simulator;
+import io.github.falconts50.racelogger.infrastructure.persistence.ProbeRecordingStore;
+import io.github.falconts50.racelogger.infrastructure.persistence.RecordingArchive;
 import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
+import io.github.falconts50.racelogger.infrastructure.persistence.RecordingLibrary;
 import io.github.falconts50.racelogger.domain.TelemetrySource;
 import io.github.falconts50.racelogger.domain.TelemetrySourceFactory;
 import io.github.falconts50.racelogger.domain.TelemetryUnavailableException;
@@ -20,6 +23,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -440,11 +445,19 @@ class AutoRecordingServiceTest {
             var evoRows = Files.readAllLines(store.path(evoId));
             assertThat(rallyRows.getFirst()).isEqualTo(RecordingCsvFormat.RALLY.header());
             assertThat(rallyRows.get(1).split(",")).hasSize(9);
-            assertThat(evoRows.getFirst()).isEqualTo(RecordingCsvFormat.EVO_EXTENDED.header());
+            assertThat(evoRows.getFirst()).isEqualTo(RecordingCsvFormat.EVO_STEERING.header());
+            assertThat(evoRows.get(1).split(",", -1)).hasSize(46).endsWith("-90");
             assertThat(evoRows.get(1)).contains(",1.0,-2.0,3.0,4.0,");
             verify(probes).open(rallyId);
             verify(probes, never()).open(evoId);
             verify(probes).skipUnsupported(evoId);
+
+            var library = new RecordingLibrary(store, new ProbeRecordingStore(store), temp.toString(), temp.toString());
+            var zip = new ByteArrayOutputStream();
+            RecordingArchive.prepare(library.resolve(null), evoId).write(zip);
+            var imported = library.archives().save(new ByteArrayInputStream(zip.toByteArray()), () -> false);
+            var copy = new CsvRecordingStore(imported.directory().toString());
+            assertThat(Files.mismatch(store.path(evoId), copy.path(evoId))).isEqualTo(-1L);
         } finally {
             automatic.shutdown();
             recordings.shutdown();
@@ -571,10 +584,12 @@ class AutoRecordingServiceTest {
                     reads.incrementAndGet();
                     Mode current = mode.get();
                     int id = current == Mode.FROZEN ? 123 : packet.incrementAndGet();
-                    return current == Mode.ZERO || current == Mode.ABSENT
-                            ? new TelemetryFrame(id, 0, 0, 0, 0, 0, 0, 0)
-                            : new TelemetryFrame(id, 0, 0, 20, 0, 1200, 0, 0, simulator == Simulator.EVO
-                                    ? new TelemetryFrame.WheelSpeeds(1, -2, 3, 4) : null);
+                    if (current == Mode.ZERO || current == Mode.ABSENT)
+                        return new TelemetryFrame(id, 0, 0, 0, 0, 0, 0, 0);
+                    if (simulator == Simulator.EVO)
+                        return new TelemetryFrame(id, 0, 0, 20, 0, 1200, -.25f, 0,
+                                new TelemetryFrame.WheelSpeeds(1, -2, 3, 4), null, null, -90);
+                    return new TelemetryFrame(id, 0, 0, 20, 0, 1200, 0, 0);
                 }
 
                 @Override public void close() throws IOException {
