@@ -8,7 +8,15 @@ import java.util.List;
 /** Times are recording-relative seconds. Primary rows end with segment and optional steering command. */
 public record AnalysisData(double durationSeconds, List<double[]> samples, List<TrackPoint> trajectory,
                            String trajectoryNotice, List<InstrumentPoint> instruments, boolean nativeWheelSpeeds, List<EvoLap> laps,
-                           List<double[]> evoProgress, List<EvoAid> evoAids, List<double[]> gearChanges) {
+                           List<double[]> evoProgress, List<EvoAid> evoAids, List<double[]> gearChanges,
+                           List<EnginePoint> engineRpm) {
+    public AnalysisData(double durationSeconds, List<double[]> samples, List<TrackPoint> trajectory,
+                        String trajectoryNotice, List<InstrumentPoint> instruments, boolean nativeWheelSpeeds,
+                        List<EvoLap> laps, List<double[]> evoProgress, List<EvoAid> evoAids, List<double[]> gearChanges) {
+        this(durationSeconds, samples, trajectory, trajectoryNotice, instruments, nativeWheelSpeeds,
+                laps, evoProgress, evoAids, gearChanges, List.of());
+    }
+
     public AnalysisData(double durationSeconds, List<double[]> samples, List<TrackPoint> trajectory,
                         String trajectoryNotice, List<InstrumentPoint> instruments, boolean nativeWheelSpeeds,
                         List<EvoLap> laps, List<double[]> evoProgress, List<EvoAid> evoAids) {
@@ -28,6 +36,11 @@ public record AnalysisData(double durationSeconds, List<double[]> samples, List<
         this(durationSeconds, samples, trajectory, trajectoryNotice, instruments, nativeWheelSpeeds,
                 laps, evoProgress, List.of());
     }
+
+    /** Engine speed from the primary CSV. A missing reading or recording gap starts a new segment. */
+    @JsonFormat(shape = JsonFormat.Shape.ARRAY)
+    @JsonPropertyOrder({"seconds", "rpm", "segment"})
+    public record EnginePoint(double seconds, int rpm, int segment) { }
 
     /** Evidence, not an assessment of how well a driver used the pedals. TC may be absent on older recordings. */
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)

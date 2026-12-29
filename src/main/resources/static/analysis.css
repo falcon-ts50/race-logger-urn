@@ -2,7 +2,7 @@
 body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .panel.analysis { background: var(--panel); padding: clamp(12px, 1.4vw, 22px); }
 .analysis *, .analysis *::before, .analysis *::after { box-sizing: border-box; }
-.analysis-heading, .card-heading, .pedal-values, .path-keys, .scrubber {
+.analysis-heading, .card-heading, .path-keys, .scrubber {
     display: flex;
     gap: 12px;
     align-items: center;
@@ -13,29 +13,23 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .quality-warning { color: var(--amber); font-size: 0.9rem; line-height: 1.4; margin: 0.5rem 0; overflow-wrap: anywhere; }
 .stage-meta { color: var(--muted); font-size: 13px; text-align: right; overflow-wrap: anywhere; }
 .analysis-plots {
-    display: grid;
-    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) minmax(140px, .48fr);
-    grid-template-areas: "path controls rail";
-    gap: 10px;
-    margin-top: 16px;
+    display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 10px; margin-top: 12px; font-variant-numeric: tabular-nums;
 }
 .analysis-card {
     min-width: 0; display: flex; flex-direction: column;
-    border: 1px solid var(--rule); border-radius: 6px; padding: clamp(12px, 1.1vw, 18px);
+    border: 1px solid var(--rule); border-radius: 10px; padding: clamp(10px, 1vw, 16px);
     background: var(--surface);
 }
 .analysis-card h3 { margin: 0; font-size: clamp(15px, 1.2vw, 19px); font-weight: 650; letter-spacing: -.025em; }
-.path-card { grid-area: path; container-type: inline-size; }
+.path-card { container: trajectory / inline-size; }
 .controls-column {
-    grid-area: controls; display: grid; min-width: 0; gap: 10px;
-    grid-template-areas: "tyres" "pedals"; grid-template-rows: minmax(max-content, 3fr) minmax(150px, 2fr);
+    display: grid; grid-template-columns: minmax(0,1.14fr) minmax(0,1fr);
+    grid-template-rows: auto 1fr auto; min-width: 0; gap: 10px;
 }
-.tyres-card { grid-area: tyres; }
-.pedals-card { grid-area: pedals; }
-.instrument-rail { grid-area: rail; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .plot-frame { position: relative; }
 .map-frame {
-    flex: 1; min-height: 240px; margin: 12px 0 14px;
+    flex: 1; min-height: 240px; margin: 10px 0;
     background: var(--plot-bg);
     border-radius: 5px; overflow: hidden;
 }
@@ -63,7 +57,7 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 }
 .map-marker[data-lateral="left"] .cursor-load { transform: rotate(180deg); left: calc(50% - var(--car-half-width, 0px)); }
 .map-marker[data-lateral="right"] .cursor-load { left: calc(50% + var(--car-half-width, 0px)); }
-.map-legend, .analysis-note, .steering-readout, .pedal-values, .load-values { color: var(--muted); font-size: 12px; }
+.map-legend, .analysis-note, .steering-readout, .load-values { color: var(--muted); font-size: 12px; }
 .map-scale {
     display: flex; justify-content: space-between; gap: 6px; margin-bottom: 10px; padding-top: 5px;
     background: linear-gradient(90deg, var(--load-decel), var(--load-neutral) 50%, var(--load-accel)) top / 100% 3px no-repeat;
@@ -78,14 +72,13 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .card-heading { flex-wrap: wrap; gap: 4px 10px; }
 .steering-readout b { color: var(--ink); }
 .tyre-grid {
-    display: grid; grid-template-columns: minmax(0, 1fr) clamp(94px, 10.8vw, 165px) minmax(0, 1fr);
+    display: grid; grid-template-columns: minmax(0, 1fr) 46% minmax(0, 1fr);
     grid-template-rows: 1fr 1fr; grid-template-areas: "fl car fr" "rl car rr";
-    margin-block: auto; align-items: center; column-gap: 4px; row-gap: 8px; padding: 12px 0;
+    margin-block: auto; align-items: center; gap: 8px 2px; padding: 10px 0;
 }
-.tyre-reading { display: flex; flex-direction: column; line-height: 1.18; }
+.tyre-reading { display: flex; flex-direction: column; line-height: 1.18; min-width: 0; gap: 4px; overflow-wrap: anywhere; }
 .tyre-reading.fl { grid-area: fl; } .tyre-reading.fr { grid-area: fr; }
 .tyre-reading.rl { grid-area: rl; } .tyre-reading.rr { grid-area: rr; }
-.tyre-reading:is(.fl,.rl) { align-items: flex-end; text-align: right; }
 .wheel-label { font-size: 12px; color: var(--muted); margin-bottom: 3px; }
 .tyre-temp { font-size: 12px; color: var(--ink); }
 .tyre-temp strong { font-size: clamp(19px, 1.5vw, 22px); font-weight: 650; }
@@ -94,44 +87,12 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .tyre-rpm { margin-top: 2px; max-width: 100%; font-size: clamp(11px, 2.8vw, 13px); color: var(--muted); overflow-wrap: anywhere; }
 .lock-state { margin-top: 2px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .lock-state[data-assessment="candidate"] { color: var(--amber); font-weight: 650; }
-.tyre[data-assessment="candidate"] { outline: 3px solid var(--amber); outline-offset: 2px; }
-.chassis { grid-area: car; position: relative; justify-self: center; width: 88%; aspect-ratio: 0.76; }
-.shell {
-    position: absolute; inset: 0 25%; background: var(--shell); border: 1px solid var(--axle);
-    border-radius: 44% 44% 30% 30% / 21% 21% 12% 12%;
-}
-.shell::before {
-    content: ""; position: absolute; inset: 25% 12% 23%; border: 1px solid var(--axle); border-width: 6px 1px 4px;
-    border-radius: 45% 45% 24% 24% / 30% 30% 20% 20%; background: var(--glass);
-}
-.axle { position: absolute; left: 10%; right: 10%; height: 3px; background: var(--axle); }
-.axle.front { top: 20%; } .axle.rear { bottom: 20%; }
-.tyre {
-    --heat: var(--wheel-idle);
-    position: absolute; width: 18%; height: 29%; border: 1px solid var(--axle); border-radius: 4px;
-    background: repeating-linear-gradient(0deg, transparent 0 3px, #162d1c30 3px 4px), var(--heat);
-}
-.tyre.fl, .tyre.fr { top: 6%; } .tyre.rl, .tyre.rr { bottom: 6%; }
-.tyre.fl, .tyre.rl { left: 2%; } .tyre.fr, .tyre.rr { right: 2%; }
-.pedal-values { flex-wrap: wrap; font-size: 11px; gap: 3px 10px; }
-.pedal-values > span { white-space: nowrap; }
-.pedal-values i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
-.gas-value i { background: var(--gas); } .brake-value i { background: var(--brake); }
-.gas-value b { color: var(--gas); } .brake-value b { color: var(--brake); }
-.pedal-frame { min-height: 110px; margin-top: 10px; flex: 1; }
+.pedal-frame { height: clamp(95px,8vw,130px); }
 #pedalNotice { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
 .chart-marker { top: 8px; bottom: 23px; width: 1px; background: var(--control-rule); }
-.speed-heading, .gear-reading { display: flex; align-items: center; gap: 4px; }
-.speed-heading { flex-wrap: wrap; justify-content: space-between; margin-bottom: 4px; }
-.speed-heading h3 { margin: 0; }
-.gear-reading { color: var(--muted); font-size: 12px; }
-.gear-reading strong { min-width: 1.5em; text-align: center; font-size: 19px; line-height: 1.4;
-    border: 1px solid var(--accent); border-radius: 6px; color: var(--ink); }
 .speed-reading, .slip-reading { display: flex; align-items: baseline; gap: 4px; color: var(--muted); }
 .speed-reading strong { font-size: clamp(30px, 3.2vw, 49px); line-height: 1.15; font-weight: 700; color: var(--ink); letter-spacing: -.04em; }
 .speed-reading span { font-size: 12px; }
-.rose-card { flex: 1; }
-#rosePlot { display: block; width: 100%; max-width: 200px; height: clamp(100px, 8.7vw, 140px); margin: 4px auto; }
 .load-values { display: grid; gap: 3px; margin: 0; }
 .load-values div { display: flex; gap: 4px; justify-content: space-between; }
 .load-values dd { margin: 0; color: var(--ink); }
@@ -146,8 +107,6 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 #analysisNotice { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
 #analysisNotice:empty { display: none; }
 #analysisRetry { margin-top: 10px; }
-.speed-frame { height: 29px; margin-top: 4px; }
-.speed-frame .chart-marker { top: 0; bottom: 0; }
 .pedal-dot {
     width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--surface);
     position: absolute; pointer-events: none; transform: translate(-50%, -50%);
@@ -158,10 +117,10 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
     display: inline-block; width: 17px; height: 4px; border-radius: 1px;
     background: linear-gradient(to right, var(--chart-speed) var(--fill, 0%), var(--rule) var(--fill, 0%));
 }
-.map-width, .map-width > div, .distance-heading, .overview-heading, .distance-controls {
+.map-width, .map-width > div, .distance-heading, .distance-controls {
     display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
 }
-.map-width, .distance-heading, .overview-heading, #detailFallback { color: var(--muted); font-size: 12px; }
+.map-width, .distance-heading, #detailFallback { color: var(--muted); font-size: 12px; }
 .map-width > div { gap: 0; padding: 2px; border: 1px solid var(--rule); border-radius: 6px; background: var(--plot-bg); }
 .map-width button, .distance-controls button, #detailRetry {
     margin: 0; color: var(--ink); font: inherit; padding: 5px 9px; border: 1px solid var(--rule);
@@ -170,39 +129,233 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 .map-width button { border: 0; background: transparent; }
 .map-width button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 #mapNavigation { border-top: 1px solid var(--rule); margin-top: 10px; padding-top: 10px; }
-.distance-heading, .overview-heading { justify-content: space-between; }
-.distance-heading output, .overview-heading h4 { color: var(--ink); font-weight: 600; }
-.distance-controls { flex-wrap: nowrap; gap: 8px; margin: 5px 0 10px; }
+.distance-heading { justify-content: space-between; }
+.distance-heading output { color: var(--ink); font-weight: 600; }
+.distance-controls { flex-wrap: nowrap; gap: 8px; margin: 5px 0 0; }
 .distance-controls input { flex: 1; min-width: 45px; accent-color: var(--accent); }
-.overview-heading h4 { margin: 0; font-size: 13px; }
-.overview-frame { height: clamp(96px, 11vw, 156px); margin-top: 6px; background: var(--plot-bg); border-radius: 5px; }
 #trajectoryOverview { cursor: crosshair; touch-action: none; }
 .map-clock {
-    position: absolute; top: 8px; right: 8px; padding: 3px 7px;
-    color: var(--muted); background: var(--surface); border: 1px solid var(--rule);
-    border-radius: 4px; font-size: 12px; pointer-events: none;
+    position: absolute; top: 9px; left: 10px; padding: 4px; display: grid; gap: 2px;
+    color: var(--muted); background: var(--plot-bg); border-radius: 4px; font-size: 12px; pointer-events: none;
 }
-.map-clock b { color: var(--ink); }
+.map-clock b { color: var(--ink); font-size: 16px; }
 #detailFallback { margin-top: 6px; }
 @media (pointer: coarse) {
     .map-width button, .distance-controls button, .distance-controls input, #detailRetry { min-height: 44px; }
 }
-@media (max-width: 880px) {
-    .analysis-plots { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-template-areas: "path controls" "rail rail"; }
-    .instrument-rail { display: grid; grid-template-columns: .8fr 1.15fr 1fr; }
-    #rosePlot { height: 96px; }
-}
-@media (max-width: 600px) {
+@media (max-width: 630px) {
     .analysis-heading { flex-wrap: wrap; }
     .stage-meta { width: 100%; text-align: left; }
-    .analysis-plots { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: "path" "tyres" "pedals" "rail"; }
-    .controls-column { display: contents; }
-    .map-frame { min-height: 260px; }
-    .instrument-rail { grid-template-columns: minmax(0,.85fr) minmax(0,1.15fr); }
-    .rose-card { grid-column: 2; grid-row: 1 / span 2; }
-    #rosePlot { height: 115px; }
     .scrubber { flex-wrap: wrap; gap: 8px; }
     .scrubber label { flex-basis: 100%; }
+}
+
+/* One acceleration scale for every EVO lap. Rally uses the original instrument scale. */
+:root {
+    --braking: #244ebb; --slowing: #0074b6; --easing: #008a94;
+    --coast: #47911f; --gaining: #b96d06; --pulling: #d22e20;
+}
+:root[data-theme="dark"] {
+    --braking: #487eff; --slowing: #53baff; --easing: #66e2e4;
+    --coast: #b7ef96; --gaining: #ffb75d; --pulling: #ff5e54;
+}
+#analysisPanel { container: review / inline-size; }
+#simulatorPlots .analysis-card { min-width: 0; }
+#simulatorPlots :is(.drive,.slip-card,.telemetry,.lap-group) { grid-column: 1/-1; }
+#simulatorPlots button, .scrubber button { margin: 0; font-size: 12px; }
+#simulatorPlots button:hover:not(:disabled), .scrubber button:hover { filter: brightness(1.12); }
+#simulatorPlots button:disabled { cursor: default; }
+.overview-frame {
+    position: absolute; top: 5px; right: 6px; width: clamp(102px,30%,196px); aspect-ratio: 5/3;
+    background: var(--plot-bg); border-radius: 5px;
+}
+.map-frame { min-height: clamp(296px,64cqw,430px); border: 1px solid var(--rule); border-radius: 8px; }
+.load-labels,.load-labels > span,.wheel-caption,.force-key,.force-key > span,.channels,.channels button,#seriesKey {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.load-labels,.wheel-caption { justify-content: space-between; }
+.load-labels b { color: var(--ink); }
+#loadSwatch { width: 15px; height: 5px; border-radius: 4px; }
+.band-key { width: 15px; height: 9px; background: color-mix(in srgb,var(--accent) 35%,transparent); border-top: 2px solid var(--accent); }
+.load-ramp {
+    position: relative; margin: 8px 5px; height: 6px; border-radius: 4px;
+    background: linear-gradient(90deg, var(--braking), var(--slowing) 33.3333%, var(--easing) 51.6667%,
+        var(--coast) 66.6667%, var(--gaining) 83.3333%, var(--pulling));
+}
+#loadPin {
+    position: absolute; height: 13px; width: 13px; border-radius: 50%; border: 2px solid var(--ink);
+    box-shadow: 0 0 0 1.5px var(--plot-bg); top: 50%; transform: translate(-50%,-50%);
+}
+.load-ticks { position: relative; display: flex; justify-content: space-between; margin-inline: 5px; font-size: 11px; }
+.load-ticks > span:nth-child(2),.load-ticks > span:nth-child(3) { position: absolute; transform: translateX(-50%); left: 33.333%; }
+.load-ticks > span:nth-child(3) { left: 66.667%; }
+@container trajectory (max-width:385px) {
+    .load-ticks > span:nth-child(2) { display:none; }
+    .load-labels, .distance-heading { font-size: 11px; }
+    .load-labels > span { gap: 3px; }
+    .map-width button { padding-inline: 6px; }
+}
+@container trajectory (max-width:305px) {
+    .load-ticks > span > span { display: none; }
+    .map-clock { left: 4px; font-size: 11px; }
+    .load-labels i { display: none; }
+}
+
+/* Lap summary and selection */
+#evoLapGroup {
+    display: grid; grid-template-columns: minmax(230px,1.5fr) repeat(3,minmax(0,1fr)) auto;
+    align-items: center; gap: 12px; color: var(--muted); font-size: 12px; text-align: center;
+}
+.lap-selection { min-width: 0; }
+.lap-summary { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 6px; }
+.lap-summary > span { white-space: nowrap; }
+.lap-summary b { color: var(--ink); }
+#lapsValid, #lapBest, #lapBest strong { color: var(--accent); }
+.lap-picker { display: flex; align-items: center; margin-top: 6px; }
+#evoLapLabel { position: absolute; clip-path: inset(50%); }
+.lap-picker select,.lap-picker button,#replayRate {
+    min-height: 32px; padding: 4px 6px; background: var(--plot-bg); color: var(--ink);
+    border: 1px solid var(--rule); border-radius: 5px; cursor: pointer; font: inherit;
+}
+.lap-picker select { flex: 1; min-width: 0; border-radius: 0; font-weight: 600; }
+.lap-picker button { min-width: 30px; }
+#lapPrevious { border-radius: 5px 0 0 5px; border-right: 0; }
+#lapNext { border-radius: 0 5px 5px 0; border-left: 0; }
+.lap-stat, #lapCompare { padding: 2px; border: 0; background: none; }
+.lap-stat { display: grid; gap: 4px; justify-items: center; }
+.lap-stat strong { font-size: clamp(18px,1.9vw,30px); letter-spacing: -.025em; color: var(--ink); }
+#lapBest:disabled { opacity: 1; }
+#lapDelta { color: var(--amber); }
+#lapCompare { display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--ink); }
+#lapCompare i { flex: none; width: 30px; height: 17px; border-radius: 18px; padding: 3px; background: var(--rule); }
+#lapCompare i::before { content:''; display: block; width: 11px; height: 11px; border-radius: 50%; background: var(--surface); }
+#lapCompare[aria-pressed=true] i { background: var(--accent); }
+#lapCompare[aria-pressed=true] i::before { margin-left: auto; background: var(--on-accent); }
+
+/* Speed, gear and engine RPM are independent channels. */
+.drive { display: grid; grid-template-columns: auto auto minmax(100px,1fr); align-items: center; gap: 16px; }
+.drive, .drive h3, .tach-scale, #roseUnit, #tyreModel, .force-key { color: var(--muted); font-size: 12px; font-weight: 400; }
+.gear-reading { text-align: center; border-inline: 1px solid var(--rule); padding: 0 14px; }
+.gear-reading strong { display: block; color: var(--accent); }
+.drive strong { font-size: clamp(26px,2.7vw,42px); line-height: 1.15; font-weight: 700; }
+.tachometer > div { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+.tachometer b { font-size: 17px; color: var(--ink); }
+.tach-track { height: 10px; margin: 7px 2px; background: var(--rule); transform: skewX(-10deg);
+    mask: repeating-linear-gradient(to right,#000 0 3%,transparent 3% 4%); }
+#rpmBar { height: 100%; background: var(--accent); }
+.tach-scale { font-size: 11px; }
+
+/* Oversized tyres leave the temperature visible through steering changes. */
+.tyres-card { container: wheels / inline-size; }
+#tyreModel { max-width: 64%; overflow-wrap: anywhere; }
+.chassis { grid-area: car; align-self: center; }
+.chassis svg { display: block; width: 100%; overflow: visible; }
+.chassis .tyre { transform-box: fill-box; transform-origin: center; }
+.tread { fill: var(--heat,var(--wheel-idle)); stroke: var(--plot-bg); stroke-width: 2px; }
+.tyre[data-assessment="candidate"] .tread { stroke: var(--amber); stroke-width: 5px; }
+.tyre-temp strong, .tyre-rpm strong { white-space: nowrap; }
+.tyre-reading:is(.fl,.rl) { align-items: flex-start; text-align: left; }
+.tyre-reading:is(.fr,.rr) { align-items: flex-end; text-align: right; }
+.wheel-label { position: absolute; clip-path: inset(50%); }
+.lock-state:not([data-assessment="candidate"]) { position: absolute; clip-path: inset(50%); }
+.tyre-temp strong { font-size: clamp(15px,6.6cqw,22px); }
+.tyre-pressure, .tyre-rpm { font-size: clamp(11px,4.6cqw,13px); flex-wrap: wrap; }
+#thermalScale { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; margin: 2px 0 10px; }
+#thermalScale i { flex: 1; height: 6px; border-radius: 4px;
+    background: linear-gradient(90deg, hsl(214 68% var(--tyre-lightness)),hsl(160 68% var(--tyre-lightness)),
+       hsl(108 68% var(--tyre-lightness)),hsl(55 68% var(--tyre-lightness)),hsl(3 68% var(--tyre-lightness))); }
+.wheel-caption,.load-values { padding-top: 8px; border-top: 1px solid var(--rule); }
+#aidFlags { display: flex; gap: 5px; font-size: 11px; color: var(--muted); }
+#aidFlags span { padding: 2px 5px; background: var(--plot-bg); border-radius: 4px; }
+#aidFlags [data-state="true"] { color: var(--on-accent); background: var(--accent); }
+#aidFlags [data-state="unknown"] { text-decoration: line-through; }
+.tyre-notes { margin-top: 7px; font-size: 11px; color: var(--muted); }
+.tyre-notes summary { font: inherit; margin: 0; cursor: pointer; }
+@container wheels (max-width: 289px) {
+    .pressure-bar { display:none; }
+    .tyre-pressure { gap: 2px; }
+    .tyre-rpm { display: flex; flex-direction: column; line-height: 1.25; }
+}
+@container wheels (max-width: 224px) {
+    .tyre-grid { grid-template-columns: minmax(0,1fr) 41% minmax(0,1fr); }
+    .tyre-temp strong { font-size: 14px; }
+    .tyre-temp,.tyre-pressure,.tyre-rpm { font-size: 11px; }
+}
+
+/* The outline always refers to the same lap as the dashed traces. */
+.force-key { row-gap: 4px; margin-top: 8px; justify-content: space-between; font-size: 11px; }
+.force-key i { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+#bestDotKey i { background: var(--surface); border: 2px solid var(--chart-axis); }
+#rosePlot { width: 100%; min-width: 0; height: 185px; flex: 1; margin: 5px auto; }
+.slip-card { display: flex; flex-flow: row wrap; gap: 5px 10px; align-items: center; }
+.slip-card h3 { font-size: 13px; }
+.evo-grip { display: contents; }
+.evo-grip[data-severity=aid] strong { color: var(--amber); }
+#evoGripEvidence,.slip-card .analysis-note { font-size: 11px; color: var(--muted); margin: 0; }
+.slip-reading strong { font-size: 16px; }
+
+.channels { gap: 4px 12px; }
+.channels button { background: transparent; padding: 4px 0; border: none; color: var(--muted); gap: 4px; }
+.channels button[aria-pressed=false] { text-decoration: line-through; opacity: .7; }
+.channels button:disabled { opacity: 1; }
+.channels i { width: 12px; height: 3px; border-radius: 3px; }
+.channels b { color: var(--ink); }
+#toggleSpeed i { background: var(--chart-speed); }
+#toggleGas i { background: var(--gas); }
+#toggleBrake i { background: var(--brake); }
+#seriesKey { font-size: 11px; color: var(--muted); }
+#seriesKey span::before { content:''; display: inline-block; vertical-align: middle; width: 14px; border-top: 2px solid var(--ink); margin-right: 4px; }
+#dashedSeries::before { border-top-style: dashed !important; }
+.speed-frame { height: clamp(86px,7vw,125px); margin-top: 8px; }
+.speed-frame .chart-marker { bottom: 5px; }
+#speedPlot { touch-action: none; cursor: crosshair; }
+#replayToggle { display: grid; place-items: center; border-radius: 50%; width: 34px; height: 34px; flex: none; padding: 0; }
+#replayToggle::before { content: ''; width: 10px; height: 12px; background: currentColor;
+    clip-path: polygon(8% 0,100% 50%,8% 100%); }
+#replayToggle[data-playing=true]::before { clip-path: none; background: linear-gradient(90deg,currentColor 35%,transparent 35% 65%,currentColor 65%); }
+#replayRate { min-width: 45px; }
+@container review (max-width: 880px) {
+    #evoLapGroup { grid-template-columns: minmax(210px,1.3fr) repeat(3,minmax(0,1fr)) auto; gap: 6px; }
+    #lapCompare { flex-direction: column; max-width: 95px; }
+    .drive { gap: 8px; }
+    .drive strong { font-size: 24px; }
+    .gear-reading { padding-inline: 8px; }
+    .tachometer b { font-size: 14px; }
+    .telemetry .card-heading { justify-content: flex-start; }
+    .telemetry .map-width { margin-left: auto; }
+}
+@container review (max-width: 740px) {
+    .analysis-plots { grid-template-columns: minmax(0,1fr); }
+    #evoLapGroup { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+    .lap-selection { grid-column: 1/3; }
+    #lapCompare { grid-column: 3; grid-row: 1; max-width: none; }
+    .lap-stat strong { font-size: clamp(14px,4.9cqw,20px); }
+    .lap-stat { font-size: 11px; }
+    .speed-frame { height: 110px; }
+    .channels { order: 3; width: 100%; }
+}
+@container review (max-width: 470px) {
+    .controls-column { grid-template-columns: minmax(0,1fr); grid-template-rows: auto; }
+    .drive { grid-template-columns: auto auto minmax(0,1fr); }
+    .drive strong { font-size: 21px; }
+    .gear-reading { padding-inline: 5px; }
+    .speed-reading { flex-wrap: wrap; gap: 0 3px; }
+    .speed-reading span { font-size: 11px; }
+    .tachometer > div { font-size: 11px; }
+    .scrubber input { order: 5; flex-basis: 100%; }
+    .scrubber label { position: absolute; clip-path: inset(50%); }
+    .scrubber { justify-content: space-between; }
+    .lap-summary { font-size: 11px; }
+    #evoLapGroup { gap: 8px 4px; }
+    .lap-selection { grid-column: 1/-1; }
+    #lapCompare { grid-column: 1/-1; grid-row: 3; flex-direction: row; }
+    .lap-stat { align-self: stretch; grid-template-rows: 1fr auto; }
+    .load-values div { justify-content: space-between; }
+    #rosePlot { height: 230px; }
+    #seriesKey { order: 4; }
+}
+@media (pointer:coarse) {
+    #simulatorPlots button, .lap-picker select, .scrubber button { min-height: 44px; }
 }
 
 #analysisHistory p:empty { display: none; }
@@ -290,22 +443,6 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
     .history-files :is(a, button) { min-height: 24px; min-width: 24px; }
 }
 
-/* EVO lap-aware navigation: overlays never draw all laps as a single pass. */
-.lap-group { display: grid; gap: 5px; max-width: 100%; color: var(--muted); font-size: 12px; }
-.lap-group:not([hidden]) + .map-width { flex-direction: column; gap: 5px; }
-.lap-summary { text-align: center; }
-.lap-summary > span { white-space: nowrap; }
-.lap-summary b { color: var(--ink); }
-#lapsValid { color: var(--accent); }
-.lap-picker { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.lap-picker select {
-    flex: 1; min-width: 0; min-height: 33px; background: var(--plot-bg); color: var(--ink);
-    border: 1px solid var(--rule); border-radius: 5px; padding: 5px 8px; cursor: pointer;
-}
-@container (max-width: 550px) {
-    .lap-group { order: 2; width: 100%; margin-top: 6px; }
-}
-
 #analysisHistoryTable .history-session-group th {
     padding: 6px 12px 6px 20px;
     background: var(--selected-bg);
@@ -315,14 +452,6 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
     font-weight: 600;
     letter-spacing: .012em;
 }
-
-/* EVO driver's aids: factual intervention states, never an uncalibrated driving score. */
-.evo-grip {display:flex;flex-direction:column;gap:8px;margin-top:12px;line-height:1.35;}
-.evo-grip strong {font-size:clamp(17px,1.4vw,23px);font-weight:680;letter-spacing:-.02em;color:var(--ink);}
-.evo-grip span {font-size:12px;color:var(--muted);}
-.evo-grip[data-severity="aid"] strong {color:var(--amber);}
-.evo-grip[hidden],.tyre-reading .tyre-pressure[hidden],.tyre-reading .tyre-temp[hidden],
-.slip-reading[hidden] {display:none!important;}
 
 /* Mobile archive review shares the time scrubber, never simulator-specific controls. */
 #mobileNotice:empty { display: none; }

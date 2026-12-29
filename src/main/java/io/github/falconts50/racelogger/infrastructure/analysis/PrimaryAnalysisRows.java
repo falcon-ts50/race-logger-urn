@@ -1,5 +1,6 @@
 package io.github.falconts50.racelogger.infrastructure.analysis;
 
+import io.github.falconts50.racelogger.infrastructure.analysis.AnalysisData.EnginePoint;
 import io.github.falconts50.racelogger.infrastructure.persistence.RecordingCsvFormat;
 
 import java.io.IOException;
@@ -29,7 +30,7 @@ final class PrimaryAnalysisRows {
     private record Checkpoint(long offset, double[] previous) {}
 
     record Index(double duration, long count, List<double[]> overview, List<Checkpoint> checkpoints,
-                 RecordingCsvFormat format, List<double[]> gearChanges) {
+                 RecordingCsvFormat format, List<double[]> gearChanges, List<EnginePoint> engineRpm) {
         private Checkpoint checkpointBefore(double time) {
             var start = checkpoints.getFirst();
             for (var candidate : checkpoints) {
@@ -166,6 +167,7 @@ final class PrimaryAnalysisRows {
         double duration = lastTimestamp(path);
         var buckets = new Buckets(0, duration);
         var gears = new ArrayList<double[]>();
+        var engine = new EngineSeries(duration);
         var checkpoints = new ArrayList<Checkpoint>();
         long stride = Math.max(64 * 1024L, 1 + size / MAX_CHECKPOINTS);
         long count = 0;
@@ -182,12 +184,13 @@ final class PrimaryAnalysisRows {
                 String line = csv.readLine();
                 if (line == null) break;
                 if ((count++ & 127) == 0) checkCancelled(cancelled);
-                previous = parse(line, previous, duration, format, gears);
+                previous = parse(line, previous, duration, format, gears, engine);
                 buckets.add(previous);
             }
         }
         checkCancelled(cancelled);
-        return new Index(duration, count, buckets.finish(), List.copyOf(checkpoints), format, List.copyOf(gears));
+        return new Index(duration, count, buckets.finish(), List.copyOf(checkpoints), format,
+                List.copyOf(gears), engine.finish());
     }
 
     private static RecordingCsvFormat format(String header) throws IOException {
@@ -198,11 +201,11 @@ final class PrimaryAnalysisRows {
     }
 
     private static double[] parse(String line, double[] previous, double duration, RecordingCsvFormat format) throws IOException {
-        return parse(line, previous, duration, format, null);
+        return parse(line, previous, duration, format, null, null);
     }
 
     private static double[] parse(String line, double[] previous, double duration, RecordingCsvFormat format,
-                                  List<double[]> gears) throws IOException {
+                                  List<double[]> gears, EngineSeries engine) throws IOException {
         String[] fields = line.split(",", -1);
         if (fields.length != (format == RecordingCsvFormat.EVO_EXTENDED ? 45 : format == RecordingCsvFormat.EVO_DIAGNOSTIC ? 32 : format == RecordingCsvFormat.EVO ? 13 : 9)) throw new IOException("Invalid main recording CSV row.");
         double time = elapsed(fields[0]);
@@ -217,10 +220,57 @@ final class PrimaryAnalysisRows {
             // Normalized steering input is available in both Rally and EVO recordings.
             double steer = steeringCommand(fields[7]);
             if (gears != null) recordGear(gears, time, fields, speed, gas, brake);
+            if (engine != null) engine.add(time, fields[6]);
             return Double.isFinite(steer) ? new double[]{time, speed, gas, brake, segment, steer}
                     : new double[]{time, speed, gas, brake, segment};
         } catch (NumberFormatException e) {
             throw new IOException("Invalid number in main recording CSV.", e);
+        }
+    }
+
+    // Sample native RPM independently of the pedal envelope, which can retain very few rows at full throttle.
+    // Keep the boundaries of each uninterrupted span and limit even pathological imported streams.
+    private static final class EngineSeries {
+        private static final int MAX_POINTS = 65_536;
+        private final ArrayList<EnginePoint> points = new ArrayList<>();
+        private final double interval;
+        private double lastTime = -1;
+        private int lastRpm, segment;
+
+        EngineSeries(double duration) {
+            interval = Math.max(.1, duration / 36_000);
+        }
+
+        void add(double time, String field) {
+            if (points.size() >= MAX_POINTS) return;
+            int rpm;
+            try {
+                rpm = Integer.parseInt(field);
+            } catch (NumberFormatException unavailable) {
+                rpm = -1;
+            }
+            if (rpm < 0 || time - lastTime > GAP_SECONDS) closeSpan();
+            if (rpm < 0) return;
+            boolean first = lastTime < 0;
+            lastTime = time;
+            lastRpm = rpm;
+            if (first || time - points.getLast().seconds() >= interval) emit();
+        }
+
+        private void emit() {
+            if (points.size() < MAX_POINTS) points.add(new EnginePoint(lastTime, lastRpm, segment));
+        }
+
+        private void closeSpan() {
+            if (lastTime < 0) return;
+            if (points.getLast().seconds() < lastTime) emit();
+            lastTime = -1;
+            segment++;
+        }
+
+        List<EnginePoint> finish() {
+            closeSpan();
+            return List.copyOf(points);
         }
     }
 
