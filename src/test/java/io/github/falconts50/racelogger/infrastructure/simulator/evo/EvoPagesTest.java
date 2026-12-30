@@ -268,6 +268,8 @@ class EvoPagesTest {
             page.set(INT, 20, 7);
             assertThat(EvoPages.metadata(null, page))
                     .isEqualTo(SessionMetadata.fromSimulator("", "Porsche").withNickname("Гонщик Семь"));
+            page.set(INT, 8, 0);
+            page.set(INT, 24, 0); // Matching high halves alone form a nonzero player UID.
             page.setString(3020, "");
             assertThat(EvoPages.metadata(null, page).nickname()).isEqualTo("Семь");
             page.setString(3020, "a".repeat(32));

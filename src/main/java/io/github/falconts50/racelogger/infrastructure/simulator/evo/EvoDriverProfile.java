@@ -41,9 +41,9 @@ final class EvoDriverProfile {
             Path folder = home.resolve("Saved Games").resolve("ACE");
             // Do not fall back to a potentially stale identity after the game migrated its folder.
             if (Files.notExists(folder)) folder = home.resolve("Documents").resolve("ACE");
-            Path profile = folder.resolve("local.driverdescriptor.json");
-            if (!Files.isRegularFile(profile, LinkOption.NOFOLLOW_LINKS)) return "";
-            try (var input = Files.newInputStream(profile, LinkOption.NOFOLLOW_LINKS)) {
+            Path file = folder.resolve("local.driverdescriptor.json");
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return "";
+            try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
                 byte[] bytes = input.readNBytes(MAX_BYTES + 1);
                 if (bytes.length > MAX_BYTES) return "";
                 var profile = JSON.readTree(bytes);
