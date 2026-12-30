@@ -6,7 +6,7 @@
 
 **RU** · Race Logger URN записывает телеметрию **Assetto Corsa Rally** и **Assetto Corsa EVO** на Windows x64 и сохраняет её в CSV. Импортируй архив ZIP из [Race Logger URN Mobile](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/blob/main/mobile/README.md#русский), чтобы разбирать заезды с телефона и из симуляторов в одной истории. Во время заезда локальная панель в браузере показывает статус записи. После финиша можно изучать данные на общей шкале времени.
 
-[**v1.0.1** · Release notes and quick test / Что нового и короткий план проверки](docs/RELEASE-1.0.1.md)
+[**v1.0.2** · Release notes and quick test / Что нового и короткий план проверки](docs/RELEASE-1.0.2.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-analysis-dark.png">
