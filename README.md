@@ -86,14 +86,15 @@ For a phone recording, the optional `metadata.tyreModel` comes from the vehicle 
 
 The dashboard opens the latest completed recording. Select an older run in **Recording history**. Press **▶** to replay it, change playback speed with **1×** or drag the timeline to inspect one instant. Returning to a recording in the same tab restores its cursor. Speed, gear, engine RPM, pedals and steering come from the primary CSV when present. A dash indicates missing data.
 
-**EVO laps.** The summary counts all laps, complete laps and valid laps. Select another complete lap to compare it automatically with the fastest valid lap in this recording. The app matches the same position along the circuit. You can compare braking points even when you reach the corner at different times.
+**EVO laps.** The summary counts all laps, complete laps and valid laps. By default the comparison uses the fastest valid lap of the open recording. Click its time to jump to it.
 
-- The solid lines and the filled mint dot with a short trail follow the selected lap. The faint cloud shows acceleration samples from that lap within the plot's scale.
-- The dashed lines and hollow dot show the best lap. Turn comparison off to hide them. A gap in position data can interrupt the comparison.
+- To compare another driver's run, import their ZIP and open your own run. Under **Reference recording**, choose an EVO run from **Imported** or **My recordings** with the same track name. You can compare different cars. Select **This recording** to compare laps within your session.
+- Under **Reference lap**, choose a complete timed lap. You can select one marked **invalid** without changing the official best or valid lap count. Pit laps and partial laps are excluded. The difference is your selected lap time minus the reference time.
+- The solid lines and filled dot follow your selected lap. The dashed lines and hollow dot follow the reference at the same position on the circuit. Turn comparison off to hide them. A gap in position data can interrupt the comparison.
 
 **Trajectory.** Click or drag on the mini-map to jump to a corner. Choose **50 m**, **100 m** or **200 m** for the close-up. In EVO, the line changes continuously with longitudinal acceleration. Blue means deceleration, green is near zero, and yellow through red means increasing acceleration. The scale runs from **+1 g on the left** to **−2 g on the right** across all laps. Colours saturate at the ends, while the numeric reading shows the actual value. The mint ribbon shows the direction and magnitude of lateral acceleration. A label identifies positions estimated from another lap.
 
-**Telemetry.** Switch the charts between the whole lap and the selected window without changing the map. Toggle speed, throttle and brake by clicking their names. Throttle is red and brake is blue, both on a 0–100% scale. Use **−5 m / +5 m** to step along the path or the timeline to inspect a standstill. With the distance slider focused, the arrow keys step 5 m and Shift + arrow steps 25 m.
+**Telemetry.** Switch the charts between the whole lap and the selected window without changing the map. Toggle speed, throttle and brake by clicking their names. Throttle is green and brake is red, both on a 0–100% scale. Use **−5 m / +5 m** to step along the path or the timeline to inspect a standstill. With the distance slider focused, the arrow keys step 5 m and Shift + arrow steps 25 m.
 
 **Rally.** The stage view keeps its fixed orientation, original load scale and separate start and finish markers. The reference car measures **4.5 × 2 m** at every zoom level. Hatching indicates a body slip angle of at least 8° at 18 km/h or more. The angle describes travel relative to the car's longitudinal axis. Map and load data require a standard channel file or a legacy Channels capture. Without positions, use the recording timeline.
 
@@ -101,7 +102,7 @@ The tyre widget shows wheel RPM at the cursor. An amber outline marks sustained 
 
 **Steering wheel angle.** Open **Tyres → Steering wheel angle** to check the source. New EVO recordings use the game's signed angle when available. For Rally the logger tries to read the wheel range from the local game settings once at the start of the recording. It stores the range and Soft Lock flag with the run. The game save stays on your PC.
 
-**≈** indicates a linear estimate. A car's soft stop can affect the result. Enter a manual lock-to-lock range for that run to override the Rally setting or to use an older recording. Clear the field to restore automatic behaviour. The browser keeps manual overrides locally. A ZIP carries the recorded data. Open new EVO archives with version 1.0.1 or later.
+**≈** indicates a linear estimate. A car's soft stop can affect the result. Enter a manual lock-to-lock range for that run to override the Rally setting or to use an older recording. Clear the field to restore automatic behaviour. The browser keeps manual overrides locally. A ZIP carries the recorded data. Open EVO archives containing a nickname with 1.0.2 or later.
 
 The four wheels are deliberately oversized. The colour scale shows the minimum and maximum tyre temperatures in this recording. It is not a target operating range. The front wheel drawing follows the steering command. Tyre colours run from cooler to warmer within the recording, and a blue bar at each wheel shows relative pressure. The temperature and pressure units and the FL/FR/RL/RR wheel assignments are provisional for Rally 0.7. Missing samples and gaps have no reading.
 
@@ -179,11 +180,13 @@ The debug switch enables local development controls. It does not create an admin
 
 ### Recording file names
 
-New recordings follow the pattern `YYYY-MM-DD_NNN_track_car.csv`. The diagnostics share the same base name.
+When a nickname is available, new files use `YYYY-MM-DD_NNN_nickname_track_car` for the CSV, diagnostics and shared ZIP. Without one, the nickname and its separator are omitted. Use **1.0.2 or newer** to import a ZIP with a nickname. Existing files still work.
+
+Before each recording the logger looks for the local EVO profile's `nickname` or Rally's `playerNick`. Availability depends on the game version and profile. It never substitutes a first name, surname or account ID. To choose a public nickname, enter up to 32 characters under **Driver nickname and recording names**. This override survives restarts in the recording folder. Clear it to use the game again. Check the nickname before sharing a ZIP. Imported recordings retain their original labels.
 
 ```text
-2026-12-03_001_Stage-1_Test-Car.csv
-2026-12-03_001_Stage-1_Test-Car-diagnostics.json
+2026-12-03_001_Pilot7_Stage-1_Test-Car.csv
+2026-12-03_001_Pilot7_Stage-1_Test-Car-diagnostics.json
 2026-12-03_002_Stage-1_Test-Car.csv
 ```
 
@@ -191,7 +194,7 @@ The date is the recording request's date in the computer's local time zone. The 
 
 Track and car labels are read once before capture from the optional AC-compatible static-memory prefix. Rally may leave either label empty, and these fields can contain internal IDs rather than localized display names. Missing, invalid or unstable names become `unknown-track` or `unknown-car`. Metadata failure does not stop physics recording. The Rally metadata interface is still experimental. See the [published AC fields](https://labs.assettocorsa.jp/documents/reference/shared_memory).
 
-The dashboard's **Recording names** section accepts optional track/car overrides. **Apply to next recordings** takes effect for recordings requested after that action. A blank field uses simulator metadata. Overrides are explicit user labels, apply only to the current app instance, and reset when the app restarts. They do not rename an active or older recording. Per-field origins (`SIMULATOR`, `USER`, `UNKNOWN`) and raw labels are saved with the recording.
+The same section accepts optional track and car overrides. **Apply to next recordings** takes effect for recordings requested after that action. A blank field uses simulator metadata. Track and car overrides reset when the app restarts. They do not rename an active or older recording. Per-field origins (`SIMULATOR`, `USER`, `UNKNOWN`) and raw labels are saved with the recording.
 
 UUIDs remain stable internal/API identities. The storage folder contains an internal `.sessions` directory that reserves daily numbers and maps those identities to readable files before telemetry is written. Keep the whole recording directory when backing it up or moving it. Existing UUID-named files are still listed and exported under their original names.
 
@@ -337,14 +340,15 @@ Chrome может заблокировать скачивание ZIP-архив
 
 Панель открывает последнюю завершённую запись. Другой заезд можно выбрать в **«Истории заездов»**. Нажми **▶** для воспроизведения, **1×** для смены темпа или передвинь ползунок к нужному моменту. При возврате к записи в той же вкладке курсор останется на месте. Скорость, передача, обороты двигателя, педали и положение руля берутся из основного CSV. Прочерк означает, что данных нет.
 
-**Круги EVO.** Сводка показывает, сколько всего кругов в записи, сколько полных и сколько зачётных. Выбери любой другой полный круг, и логгер автоматически сравнит его с лучшим зачётным кругом этого заезда. Логгер сопоставляет точки по положению на трассе. Даже если ты подъехал к повороту в разное время, видно, где на каждом круге началось торможение.
+**Круги EVO.** Сводка показывает, сколько всего кругов в записи, сколько полных и сколько зачётных. По умолчанию сравнение идёт с лучшим зачётным кругом открытого заезда. Нажми на его время, чтобы перейти к нему.
 
-- Сплошные линии и мятная точка с коротким следом показывают выбранный круг. Бледные точки образуют облако измерений перегрузок этого круга в пределах шкалы.
-- Пунктир и контурная точка показывают лучший круг. При отключении сравнения они исчезнут. Если в данных о положении есть разрыв, сравнение на этом участке может прерваться.
+- Для сравнения с другим пилотом загрузи его ZIP и открой свой заезд. В поле **«Заезд для сравнения»** выбери запись EVO из «Загруженных» или «Моих» с тем же названием трассы. Машины могут быть разными. Для сравнения внутри одной записи выбери **«Этот заезд»**.
+- В поле **«Круг для сравнения»** выбери полный круг с временем, в том числе **вне зачёта**. Лучший зачётный круг и статистика останутся прежними. Неполные круги и круги с заездом в боксы исключены. Разница — время текущего круга за вычетом времени выбранного для сравнения круга.
+- Сплошные линии и закрашенная точка показывают текущий круг. Пунктир и контурная точка показывают второй круг в том же месте трассы. При отключении сравнения они исчезнут. Если в данных о положении есть разрыв, сравнение на этом участке может прерваться.
 
 **Траектория.** Мини-карта показывает, где находится машина. Чтобы перейти к другому повороту, нажми на него или перетащи метку вдоль трассы. Для крупного плана выбери **50, 100 или 200 м**. В EVO цвет линии плавно меняется с продольным ускорением. Синий означает замедление, зелёный — ускорение около нуля, а переход от жёлтого к красному — усиление разгона. На всех кругах слева **разгон до +1 g**, справа **торможение до −2 g**. За её пределами цвет остаётся крайним, а число показывает фактическое значение. Ширина и сторона мятной ленты передают величину и направление бокового ускорения. Если положение оценено по другому кругу, рядом с картой есть пояснение.
 
-**Телеметрия.** Переключай графики между всем кругом и выбранным участком. Масштаб карты сохранится. Нажимай на названия каналов, чтобы скрыть или вернуть скорость, газ и тормоз. Красная линия показывает нажатие газа, синяя — тормоза, обе от 0 до 100%. Для точного перемещения используй **−5 м / +5 м**, для разбора остановки — шкалу времени. На ползунке пути стрелки перемещают курсор на 5 м, а Shift со стрелкой — на 25 м.
+**Телеметрия.** Переключай графики между всем кругом и выбранным участком. Масштаб карты сохранится. Нажимай на названия каналов, чтобы скрыть или вернуть скорость, газ и тормоз. Зелёная линия показывает нажатие газа, красная — тормоза, обе от 0 до 100%. Для точного перемещения используй **−5 м / +5 м**, для разбора остановки — шкалу времени. На ползунке пути стрелки перемещают курсор на 5 м, а Shift со стрелкой — на 25 м.
 
 **Rally.** Карта спецучастка сохраняет ориентацию, прежнюю шкалу нагрузок и отдельные метки старта и финиша. Кузов условного автомобиля размером **4,5 × 2 м** масштабируется вместе с трассой. Штриховка отмечает угол между продольной осью кузова и направлением движения от 8° при скорости от 18 км/ч. Для карты и перегрузок нужен файл каналов штатной записи или старого профиля Channels. Если координат нет, пользуйся шкалой времени.
 
@@ -352,7 +356,7 @@ Chrome может заблокировать скачивание ZIP-архив
 
 **Угол руля.** Открой **«Шины → Угол руля»**, чтобы увидеть источник. В новых записях EVO логгер показывает угол от центра, когда игра его передаёт. В Rally он пробует прочитать настройки руля один раз перед записью. Вместе с заездом сохраняются диапазон и признак Soft Lock. Сам файл игры остаётся на компьютере.
 
-**≈** означает расчёт по линейной шкале. Ограничитель конкретной машины может повлиять на результат. Для старого заезда или поправки в Rally введи полный диапазон от упора до упора. Чтобы вернуть автоматический режим, очисти поле. Браузер запоминает ручную поправку отдельно для каждого заезда. В ZIP передаются записанные данные. Новые архивы EVO открывай в версии 1.0.1 или новее.
+**≈** означает расчёт по линейной шкале. Ограничитель конкретной машины может повлиять на результат. Для старого заезда или поправки в Rally введи полный диапазон от упора до упора. Чтобы вернуть автоматический режим, очисти поле. Браузер запоминает ручную поправку отдельно для каждого заезда. В ZIP передаются записанные данные. Архивы EVO с ником открывай в версии 1.0.2 или новее.
 
 Все четыре колеса увеличены для наглядности. Границы цветовой шкалы соответствуют минимальной и максимальной температуре шин в этой записи. По ним нельзя судить об оптимальном рабочем диапазоне резины. Передние колёса на схеме поворачиваются вслед за рулём. Цвета шин показывают изменение температуры в пределах заезда, синие полосы — относительное давление. Для Rally 0.7 единицы измерения температуры и давления и привязка FL/FR/RL/RR к колёсам ещё требуют проверки. В местах пропусков показаний нет.
 
@@ -426,11 +430,13 @@ Chrome может заблокировать скачивание ZIP-архив
 
 ### Имена файлов
 
-Имя новой записи имеет вид `YYYY-MM-DD_NNN_track_car.csv`. У файла диагностики та же основа имени.
+Если известен ник, файлы CSV, диагностики и архив ZIP получают общую основу `YYYY-MM-DD_NNN_ник_трасса_машина`. Без ника остаётся прежняя схема. Для импорта ZIP с ником нужна версия **1.0.2 или новее**. Старые записи по-прежнему открываются.
+
+Перед каждым заездом логгер ищет `nickname` в локальном профиле EVO или `playerNick` в телеметрии Rally. Доступность зависит от версии игры и профиля. Имя, фамилию и идентификатор аккаунта логгер не подставляет. В разделе **«Ник пилота и названия записей»** можно задать свой ник до 32 символов. Он сохраняется в папке записей и после перезапуска. Очисти поле, чтобы снова брать ник из игры. Перед отправкой ZIP проверь, какой ник указан. У загруженных записей остаются исходные подписи.
 
 ```text
-2026-12-03_001_Stage-1_Test-Car.csv
-2026-12-03_001_Stage-1_Test-Car-diagnostics.json
+2026-12-03_001_Pilot7_Stage-1_Test-Car.csv
+2026-12-03_001_Pilot7_Stage-1_Test-Car-diagnostics.json
 2026-12-03_002_Stage-1_Test-Car.csv
 ```
 
@@ -438,7 +444,7 @@ Chrome может заблокировать скачивание ZIP-архив
 
 Перед стартом логгер один раз читает названия трассы и машины из начальной части совместимой с AC области статических данных. В Rally поля могут оказаться пустыми или содержать внутренние идентификаторы. При отсутствии, нестабильности или ошибке чтения имени логгер подставляет `unknown-track` или `unknown-car` и продолжает запись физики. Интерфейс метаданных Rally пока экспериментальный. [Описание полей AC](https://labs.assettocorsa.jp/documents/reference/shared_memory)
 
-В разделе **«Названия записей»** можно указать свои названия трассы и машины. Нажми **«Применить к следующим записям»**. Для пустого поля используются данные симулятора. Введённые названия действуют до перезапуска, текущие и прежние записи сохраняют свои имена. Вместе с записью сохраняются исходные значения полей и их происхождение (`SIMULATOR`, `USER`, `UNKNOWN`).
+Здесь же можно указать свои названия трассы и машины. Нажми **«Применить к следующим записям»**. Для пустого поля используются данные симулятора. Введённые названия действуют до перезапуска, текущие и прежние записи сохраняют свои имена. Вместе с записью сохраняются исходные значения полей и их происхождение (`SIMULATOR`, `USER`, `UNKNOWN`).
 
 Внутри программы и в API идентификатором остаётся UUID. До начала записи логгер резервирует номер и связывает UUID с именем файла в каталоге `.sessions`. Для переноса или резервного копирования сохрани папку записей целиком. Старые файлы с UUID в имени остаются в списке и скачиваются под прежними именами.
 
@@ -547,7 +553,7 @@ JSON диагностики версии 2 содержит UUID записи, �
 | `GET /api/application` | Desktop/debug settings, connected page count and shutdown state | Настройки приложения и отладки, число подключённых страниц и состояние завершения работы |
 | `WS /api/application/presence` | Same-origin page lifetime connection and shutdown notification | Соединение WebSocket между панелью и её сервером для контроля времени работы и уведомления о выходе |
 | `POST /api/recording/auto/{true\|false}` | Enable/pause detection. Current capture continues | Включить или приостановить автопоиск. Текущая запись продолжится |
-| `GET /api/recording/labels`, `POST /api/recording/labels` | Read/apply optional track/car overrides for future recordings | Прочитать или задать названия трассы и машины для следующих записей |
+| `GET /api/recording/labels`, `POST /api/recording/labels` | Read or set track, car and nickname overrides for future recordings. Omit `nickname` to keep it or send `""` to clear it | Прочитать или задать трассу, машину и ник для следующих записей. Без `nickname` сохранится текущая настройка, `""` вернёт выбор игре |
 | `POST /api/recording/start`, `POST /api/recording/stop` | Manual start and stop in debug mode | Ручной запуск и остановка в режиме отладки |
 | `POST /api/recordings/{id}/finish` | Finish the current recording by ID and pause automation | Завершить текущую запись по идентификатору и приостановить автозапись |
 | `POST /api/application/shutdown` | Acknowledge graceful application exit with HTTP 202 | Запросить штатное завершение приложения и получить подтверждение HTTP 202 |

@@ -138,7 +138,7 @@ function createMobileReview(surface, seek, clock) {
         if (!pos) return;
         ctx.beginPath();
         ctx.arc(x(pos), y(pos), 5, 0, 2 * Math.PI);
-        ctx.fillStyle = palette.gas;
+        ctx.fillStyle = palette['load-accel'];
         ctx.fill();
     }
 
@@ -181,7 +181,7 @@ function createMobileReview(surface, seek, clock) {
             last = level;
         }
         ctx.stroke();
-        ctx.beginPath(); ctx.lineWidth = 1.4; ctx.strokeStyle = palette.gas;
+        ctx.beginPath(); ctx.lineWidth = 1.4; ctx.strokeStyle = palette['load-accel'];
         ctx.moveTo(x(t), 5); ctx.lineTo(x(t), y(0)); ctx.stroke();
     }
 

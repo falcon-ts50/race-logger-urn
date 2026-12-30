@@ -53,7 +53,7 @@ function createPedalChart(callbacks) {
     let url = null, cache = null, native = null, overviewWithNative = null, pending = null, failure = null;
     const allChannels = new Set(['speed', 'gas', 'brake']);
     let axis = null, speedAxis = null, drag = null, seekEnd = 0, previous = {};
-    let envelope = null, matched = null;
+    let envelopes = new WeakMap(), matched = null;
 
     function cancelPending() {
         if (!pending) return;
@@ -65,7 +65,8 @@ function createPedalChart(callbacks) {
     function reset(nextUrl = null) {
         cancelPending();
         url = nextUrl;
-        axis = speedAxis = drag = cache = native = overviewWithNative = failure = envelope = matched = null;
+        axis = speedAxis = drag = cache = native = overviewWithNative = failure = matched = null;
+        envelopes = new WeakMap();
         previous = {};
         notice.hidden = true;
     }
@@ -123,8 +124,10 @@ function createPedalChart(callbacks) {
     // Graphics observations fill in long recordings between the primary
     // envelope extrema. Keep the CSV segments so native detail can replace them.
     function overview(data) {
-        if (envelope) return envelope;
         if (!data.evoAids?.length) return data.samples;
+        // The current and comparison recordings have independent clocks and CSV segments.
+        const cached = envelopes.get(data);
+        if (cached) return cached;
         const extra = [];
         const speeds = new Map((data.evoProgress || []).map(([time, , speed]) => [time, speed]));
         for (const aid of data.evoAids) {
@@ -133,20 +136,28 @@ function createPedalChart(callbacks) {
             if (!pair || pair.before === pair.after) continue;
             extra.push([aid[0], speeds.get(aid[0]) ?? valueAt(pair, 1), aid[5], aid[6], pair.before[4]]);
         }
-        envelope = data.samples.concat(extra).sort((a, b) => a[0] - b[0]);
+        const envelope = data.samples.concat(extra).sort((a, b) => a[0] - b[0]);
+        envelopes.set(data, envelope);
         return envelope;
     }
 
-    // Re-time each best-lap observation once per pair of laps. Both cursors
-    // and both dashed lines use that same position correspondence.
-    function comparison(data, lap, best) {
-        if (!lap?.complete || lap.pit || !best?.complete || !best.valid || best.pit
-                || !Number.isFinite(best.lapTimeMs) || best.lapTimeMs <= 0 || best.number === lap.number) return null;
-        if (matched?.data === data && matched.lap === lap && matched.best === best) return matched;
-        const current = lapProgress(data, lap, bracket), target = lapProgress(data, best, bracket);
+    // The automatic choice is ranked upstream. A manually selected timed lap may be invalid.
+    // Re-time the reference onto the current clock once for all dashed lines and markers.
+    function comparison(data, lap, best, referenceData) {
+        const source = referenceData ?? data;
+        if (!lap?.complete || lap.pit || !best?.complete || best.pit
+                || !Number.isFinite(best.lapTimeMs) || best.lapTimeMs <= 0
+                || (source === data && best.number === lap.number)
+                || !source.samples?.length || !source.evoProgress?.length || !data.evoProgress?.length) {
+            matched = null;
+            return null;
+        }
+        if (matched?.data === data && matched.source === source && matched.lap === lap && matched.best === best) return matched;
+        const current = lapProgress(data, lap, bracket), target = lapProgress(source, best, bracket);
+        const samples = overview(source);
         const rows = [];
-        for (const row of overview(data)) {
-            if (row[0] < best.startSeconds) continue;
+        for (let i = lowerBound(samples, best.startSeconds); i < samples.length; i++) {
+            const row = samples[i];
             if (row[0] >= best.endSeconds) break;
             const position = target.atTime(row[0]);
             const mapped = position && current.atPosition(position.value);
@@ -154,18 +165,19 @@ function createPedalChart(callbacks) {
             const group = [row[4], position.run, mapped.run].join('/');
             rows.push([mapped.value, row[1], row[2], row[3], group]);
         }
-        matched = {data, lap, best, rows, current, target};
+        matched = {data, lap, source, best, samples, rows, current, target};
         return matched;
     }
 
-    function reference(data, lap, best, time) {
-        const aligned = comparison(data, lap, best);
+    function reference(data, lap, best, time, referenceData) {
+        const aligned = comparison(data, lap, best, referenceData);
         const position = aligned?.current.atTime(time);
         const hit = position && aligned.target.atPosition(position.value);
         if (!hit || !bracket(data.samples, time, 4)) return null;
-        const primary = bracket(overview(data), hit.value, 4);
+        const primary = bracket(aligned.samples, hit.value, 4);
         if (!primary || primary.before[0] < best.startSeconds || primary.after[0] >= best.endSeconds) return null;
-        const instruments = bracket(data.instruments || [], hit.value, 1);
+        const pair = bracket(aligned.source.instruments || [], hit.value, 1);
+        const instruments = pair && pair.before[0] >= best.startSeconds && pair.after[0] < best.endSeconds ? pair : null;
         return {time: hit.value, speed: valueAt(primary, 1), gas: valueAt(primary, 2), brake: valueAt(primary, 3),
             longitudinal: valueAt(instruments, 2), lateral: valueAt(instruments, 3)};
     }
@@ -343,7 +355,7 @@ function createPedalChart(callbacks) {
         overviewWithNative ??= withNative(overview(data));
         const samples = covers(native, axis) ? native.samples : covers(cache, axis) ? cache.samples : overviewWithNative;
         const primary = bracket(samples, time, 4);
-        const ghost = comparison(data, lap, best)?.rows;
+        const ghost = comparison(data, lap, best, options.referenceData)?.rows;
         draw('signalsPlot', axis, samples, ghost, local, palette, channels, lap);
         draw('speedPlot', speedAxis, overview(data), ghost, local && !!axis, palette, channels, lap);
         const status = !axis ? 'No position at this time.' : covers(failure, axis) ? 'Showing overview samples.' : '';

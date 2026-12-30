@@ -1,21 +1,32 @@
 # Race Logger 1.0.2 · Windows x64
 
-## Быстрые перекладки руля
+## Сравнение кругов и быстрые перекладки руля
 
 На длинных заездах панель могла пропустить короткую коррекцию руля или показать следующий угол раньше времени. В 1.0.2 исправлено воспроизведение записанных углов EVO и уточнено отображение положения руля для обеих игр. Повторять заезд не нужно.
 
 ### Быстрая проверка
 
-1. Открой длинный заезд EVO, записанный в версии 1.0.1 или новее. Найди быструю перекладку и поставь воспроизведение на паузу. В «Шинах» проверь источник «Телеметрия EVO» и угол без знака ≈.
-2. Выбери ползунок времени и пройди перекладку стрелками вперёд и назад. В одной и той же точке угол должен совпадать в обоих направлениях.
-3. Открой Rally или старый заезд EVO. Проверь, что процент поворота руля меняется вместе с колёсами на схеме. Если известен диапазон, расчётный угол отмечен знаком ≈.
+1. Загрузи ZIP заезда EVO на той же трассе. Открой свой заезд, выбери полный круг и в поле «Заезд для сравнения» выбери загруженный. Проверь пунктир на графиках и вторую точку перегрузок в повороте. Газ зелёный, тормоз красный.
+2. Выбери «Этот заезд» и другой полный круг вне зачёта. Проверь разницу во времени и неизменность лучшего зачётного круга. Верни «Лучший зачётный».
+3. Открой длинный заезд EVO, записанный в версии 1.0.1 или новее. Найди быструю перекладку и поставь воспроизведение на паузу. В «Шинах» проверь источник «Телеметрия EVO» и угол без знака ≈. Выбери ползунок времени и пройди перекладку стрелками вперёд и назад. В одной и той же точке угол должен совпадать в обоих направлениях.
+4. Открой Rally или старый заезд EVO. Проверь, что процент поворота руля меняется вместе с колёсами на схеме. Если известен диапазон, расчётный угол отмечен знаком ≈.
+5. Оставь поле «Ник пилота» пустым и запиши короткий заезд. Сверь ник в игре, истории и имени скачанного ZIP. Если игра не передала ник, задай его вручную для следующего заезда. Получателю ZIP с ником нужна версия 1.0.2 или новее.
 
-## Fast steering corrections
+## Lap comparison and fast steering corrections
 
 On long runs the dashboard could miss a brief correction or display the next steering angle too early. Version 1.0.2 updates playback of recorded EVO angles and improves steering input fidelity for both games. Existing recordings work without a new drive.
 
 ### Quick check
 
-1. Open a long EVO run recorded in 1.0.1 or later. Find a quick steering reversal and pause playback. Under **Tyres**, check for the EVO telemetry source and a steering angle without ≈.
-2. Focus the time slider and use the arrow keys to step forward and back through the reversal. The angle at the same instant should match in both directions.
-3. Open a Rally or older EVO run. Check that the input percentage follows the front wheel drawing. If a wheel range is available, the estimated angle is marked with ≈.
+1. Import an EVO ZIP from the same circuit. Open your own run, select a complete lap and choose the imported run under **Reference recording**. Check the dashed traces and hollow G-force dot in a corner. Throttle is green and brake is red.
+2. Choose **This recording** and another complete lap marked invalid. Verify the time difference and that the official best is unchanged. Switch back to **Best valid**.
+3. Open a long EVO run recorded in 1.0.1 or later. Find a quick steering reversal and pause playback. Under **Tyres**, check for the EVO telemetry source and a steering angle without ≈. Focus the time slider and use the arrow keys to step forward and back through the reversal. The angle at the same instant should match in both directions.
+4. Open a Rally or older EVO run. Check that the input percentage follows the front wheel drawing. If a wheel range is available, the estimated angle is marked with ≈.
+5. Leave **Driver nickname** empty and record a short run. Check the game nickname against the history and downloaded ZIP name. If the game provides no nickname, enter an override for the next run. ZIPs with nicknames require 1.0.2 or newer.
+
+### Источники данных о нике / Nickname sources
+
+Чтение ника экспериментальное. Его нужно проверить на конкретной версии игры в Windows. Логгер не использует имя и фамилию для названия заезда.
+
+- EVO uses the top-level `nickname` from [the local driver descriptor](https://steamcommunity.com/app/3058630/discussions/0/756141976595810946/). Check `Saved Games/ACE/local.driverdescriptor.json` first and the former `Documents/ACE` location only if the new folder is absent. See [the 0.5.2 folder migration](https://support.505games.com/hc/en/assetto-corsa-evo/articles/assetto-corsa-evo-0-5-2-update-steam-34). Availability in current profiles needs live validation.
+- Rally tries the [AC-compatible static layout](https://labs.assettocorsa.jp/documents/reference/shared_memory) for `playerNick[33]` at byte 332. The preceding fields for personal names are skipped. This layout is provisional until confirmed in a live Rally session.

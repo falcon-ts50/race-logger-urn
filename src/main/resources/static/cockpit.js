@@ -1,7 +1,14 @@
+function cockpitLapTime(ms) {
+    if (!Number.isFinite(ms)) return '—';
+    const s = String(Math.floor(ms / 1000) % 60).padStart(2, '0');
+    const fraction = String(ms % 1000).padStart(3, '0');
+    return Math.floor(ms / 60000) + ':' + s + (uiLocale() === 'ru' ? ',' : '.') + fraction;
+}
+
 // Display state for the shared replay cursor. No measurements or session metadata are persisted here.
 function createCockpit(callbacks) {
     'use strict';
-    const {seek, seekSamePlace, getTime, getWidth} = callbacks;
+    const {seek, seekSamePlace, getTime, getWidth, comparison} = callbacks;
     const el = id => document.getElementById(id);
     const channels = new Set(['speed', 'gas', 'brake']);
     const toggles = {speed: 'toggleSpeed', gas: 'toggleGas', brake: 'toggleBrake'};
@@ -13,13 +20,6 @@ function createCockpit(callbacks) {
     const lapLabel = n => uiText('Lap №{n}', {n});
     const sign = n => n > 0 ? '+' : n < 0 ? '−' : '';
     const g = n => Number.isFinite(n) ? sign(n) + uiNumber(Math.abs(n), 2) + ' g' : '—';
-
-    function lapTime(ms) {
-        if (!Number.isFinite(ms)) return '—';
-        const s = String(Math.floor(ms / 1000) % 60).padStart(2, '0');
-        const fraction = String(ms % 1000).padStart(3, '0');
-        return Math.floor(ms / 60000) + ':' + s + (uiLocale() === 'ru' ? ',' : '.') + fraction;
-    }
 
     function playLabel() {
         el('replayToggle').setAttribute('aria-label', uiText(frame == null ? 'Play' : 'Pause'));
@@ -85,20 +85,17 @@ function createCockpit(callbacks) {
         rpmMax = Math.max(10000, Math.ceil(max / 2000) * 2000);
         set('rpmMiddle', String(rpmMax / 2));
         set('rpmMax', String(rpmMax));
-        best = (data.laps || []).filter(l => l.complete && l.valid && !l.pit && l.lapTimeMs > 0)
-            .sort((a, b) => a.lapTimeMs - b.lapTimeMs)[0] || null;
+        best = fastestValidLap(data.laps || []);
         language();
     }
 
     function language() {
-        set('lapBestTime', lapTime(best?.lapTimeMs));
+        set('lapBestTime', cockpitLapTime(best?.lapTimeMs));
         if (!data) return;
         playLabel();
         uiSetText(el('distanceLabel'), data.laps?.length ? 'Distance on lap' : 'Distance from first position');
         uiSetText(el('scopeAll'), data.laps?.length ? 'Full lap' : 'Full recording');
         uiSetText(el('lapBestLabel'), best ? 'Best · №{n}' : 'Best valid lap', {n: best?.number});
-        uiSetText(el('lapCompareLabel'), best ? 'Compare with №{n}' : 'Compare', {n: best?.number});
-        uiSetText(el('bestDot'), 'Best · №{n}', {n: best?.number});
         el('rosePlot').setAttribute('aria-label', uiText('Acceleration history and current point'));
         setLap(lap);
     }
@@ -110,16 +107,30 @@ function createCockpit(callbacks) {
         el('lapPrevious').disabled = index <= 0;
         el('lapNext').disabled = index < 0 || index >= entries.length - 1;
         el('lapBest').disabled = !best || best === lap;
-        el('lapCompare').disabled = !(best && lap && best !== lap && lap.complete &&
-            !lap.pit && data.evoProgress?.length && entries.length > 1);
-        set('currentDot', lap ? lapLabel(lap.number) : uiText('Selected'));
+        const ref = comparison.current();
+        const target = ref ? ref.lap : best;
+        el('lapCompare').disabled = !(ref && target && target !== lap && lap?.complete && !lap.pit);
+        uiSetText(el('lapCompareLabel'), target ? 'Compare with №{n}' : 'Compare', {n: target?.number});
+        const external = ref?.category ? (ref.nickname || uiText(ref.category)) + ' · ' : '';
+        const driver = ref?.category && ref.primaryNickname ? ref.primaryNickname + ' · ' : '';
+        const number = target ? '№' + target.number : '';
+        set('dashedSeries', target ? external + number : '');
+        const dot = ref?.automatic ? 'Best · №{n}' : 'Reference · №{n}';
+        set('bestDot', !target ? '' : external ? external + number : uiText(dot, {n: target.number}));
+        uiSetText(el('lapDeltaLabel'), target && target !== best ? 'Difference to №{n}' : 'Difference', {n: target?.number});
+        comparison.explain(lap);
+        set('currentDot', lap ? driver + lapLabel(lap.number) : uiText('Selected'));
         if (!lap) return;
         uiSetText(el('lapStatus'), !lap.complete ? 'Partial lap' : lap.valid ? 'Lap time' : 'Invalid lap');
-        set('lapTime', lapTime(lap.lapTimeMs));
-        const delta = best && Number.isFinite(lap.lapTimeMs) ? lap.lapTimeMs - best.lapTimeMs : null;
+        set('lapTime', cockpitLapTime(lap.lapTimeMs));
+        const delta = target && timedLap(lap) ? lap.lapTimeMs - target.lapTimeMs : null;
         set('lapDelta', delta == null ? '—' : sign(delta) + uiNumber(Math.abs(delta) / 1000, 3));
-        set('solidSeries', '№' + lap.number);
-        set('dashedSeries', best ? '№' + best.number : '');
+        set('solidSeries', driver + '№' + lap.number);
+    }
+
+    function referenceChanged(enable) {
+        if (enable) compare = true;
+        setLap(lap);
     }
 
     function jump(to) {
@@ -159,7 +170,8 @@ function createCockpit(callbacks) {
         set('scopeLocal', uiText('Window {width} m', {width}));
         el('lapCompare').setAttribute('aria-pressed', String(compareNow));
         el('seriesKey').hidden = !compareNow;
-        return {lap, best: compareNow ? best : null, whole: all, width, channels};
+        const ref = compareNow ? comparison.current() : null;
+        return {lap, best: ref?.lap, referenceData: ref?.data, whole: all, width, channels};
     }
 
     function display(rpm, speed, longitudinal, lateral, ghost, color) {
@@ -183,5 +195,5 @@ function createCockpit(callbacks) {
         }
     }
 
-    return {open, reset, pause, language, options, display, setLap};
+    return {open, reset, pause, language, options, display, setLap, referenceChanged};
 }

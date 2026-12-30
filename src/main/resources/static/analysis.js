@@ -32,7 +32,14 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
 
     const map = createLoadMap();
     const mobile = createMobileReview(surface, seek, clock);
-    const cockpit = createCockpit({seek, seekSamePlace, getTime: () => time, getWidth: () => mapWidth});
+    const comparison = createLapComparison({
+        request, keyOf: history.keyOf, isImported,
+        changed() {
+            cockpit.referenceChanged(true);
+            seek(time, false);
+        }
+    });
+    const cockpit = createCockpit({seek, seekSamePlace, comparison, getTime: () => time, getWidth: () => mapWidth});
     const widths = [50, 100, 200];
     let mapWidth = 100, startFinish = null;
     let detailUrl = null, detailWindow = null, detailPending = null, failedDetailBlock = null;
@@ -513,7 +520,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         if (loadDetails) requestDetail();
         const route = updateMap();
         const options = cockpit.options();
-        const ghost = pedals.reference(data, options.lap, options.best, time);
+        const ghost = pedals.reference(data, options.lap, options.best, time, options.referenceData);
         const readings = pedals.update(data, time, route ? map.visiblePass() : null, palette, loadDetails, options);
         const primary = bracket(data.samples, time, 4);
         const instruments = bracket(data.instruments || [], time, 1);
@@ -555,6 +562,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         if (!data) return;
         if (!data.info) {
             refreshEvoLabels();
+            comparison.language();
             cockpit.language();
         }
         seek(time, false);
@@ -575,6 +583,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
         mobile.clear();
         el('mobilePlots').hidden = true;
         el('simulatorPlots').hidden = false;
+        comparison.reset();
         cockpit.reset();
         map.setForces([], false);
         pedals.reset();
@@ -708,6 +717,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
                 (row[5] || []).some(Number.isFinite) || (row[6] || []).some(Number.isFinite));
             pressureRange = wheelRange(instruments, 5);
             temperatureRange = wheelRange(instruments, 6);
+            comparison.open(data, id, catalogueRows);
             cockpit.open(data, selected.tyres, temperatureRange);
             refreshEvoLabels();
             uiSetText(el('analysisNotice'), data.samples.length ? '' : 'This recording has no usable speed or pedal samples.');
@@ -777,7 +787,12 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
                 ? 'No imported recordings yet' : 'Analysis will appear here after a recording finishes.');
             return;
         }
-        if (data && !data.info) history.verified(activeKey, data);
+        if (data && !data.info) {
+            history.verified(activeKey, data);
+            comparison.refresh(catalogueRows);
+            cockpit.referenceChanged(false);
+            seek(time, false);
+        }
         openRecording(canAnalyse(preferred) ? preferred : history.keyOf(first));
     }
 
@@ -839,7 +854,7 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
             el('libraryWarnings').textContent = catalogue.warnings.map(serverMessage).join('\n');
             const rows = capturing ? catalogue.recordings.map(({source, directory, recording, startedAt, analysisAvailable, diagnosticsAvailable, imported}) => ({
                 ...recording, source, directory, imported, startedAt: startedAt ?? recording.createdAt, track: recording.metadata?.track,
-                car: recording.metadata?.car, tyres: recording.metadata?.tyres, analysisAvailable, diagnosticsAvailable
+                car: recording.metadata?.car, nickname: recording.metadata?.nickname, tyres: recording.metadata?.tyres, analysisAvailable, diagnosticsAvailable
             })) : catalogue.recordings;
             catalogueRows = rows;
             const requested = revision === selectionRevision && (preferred || folderSource)

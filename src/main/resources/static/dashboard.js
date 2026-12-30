@@ -9,6 +9,7 @@
     let presence = null, reconnectDelay = 500;
     let exitPhase = 'none', shutdownPostPending = false, shutdownMonitor = null;
     let labelsLoaded = false, labelsPending = false, labelsRevision = 0, labelsController;
+    const labelFields = ['nickname', 'track', 'car'];
     const dirtyLabelFields = new Set();
     let folderPending = false;
     let versionLoaded = false, versionPending = false;
@@ -38,8 +39,7 @@
         uiSetText(el('exit'), exitPhase === 'uncertain' ? 'Retry exit' : 'Exit application');
         el('downloadDiagnostics').disabled = exitPhase !== 'none' || !['COMPLETED', 'FAILED'].includes(state);
         const editLabels = available && labelsLoaded && !labelsPending;
-        el('trackLabel').disabled = !editLabels;
-        el('carLabel').disabled = !editLabels;
+        for (const name of labelFields) el(name + 'Label').disabled = !editLabels;
         el('applyLabels').disabled = !editLabels;
         el('retryLabels').disabled = !available || labelsPending;
         el('importShared').disabled = el('importMobile').disabled = !available || active || folderPending;
@@ -264,7 +264,7 @@
         try {
             const labels = await request('/api/recording/labels', 'GET', labelsController.signal);
             if (!pageAvailable || exitPhase !== 'none' || revision !== labelsRevision) return;
-            for (const name of ['track', 'car']) {
+            for (const name of labelFields) {
                 if (!dirtyLabelFields.has(name)) el(name + 'Label').value = labels[name] || '';
             }
             labelsLoaded = true;
@@ -287,13 +287,20 @@
             uiSetText(el('labelsNotice'), 'Track and car must each contain at most 128 characters.');
             return;
         }
+        // A tab editing only the track or car must not overwrite a newer nickname from another tab.
+        if (dirtyLabelFields.has('nickname')) {
+            labels.nickname = el('nicknameLabel').value;
+            if (labels.nickname.length > 32) {
+                uiSetText(el('labelsNotice'), 'Use at most 32 characters for the driver nickname.');
+                return;
+            }
+        }
         return mutate('/api/recording/labels', saved => {
-            el('trackLabel').value = saved.track;
-            el('carLabel').value = saved.car;
+            for (const name of labelFields) el(name + 'Label').value = saved[name] || '';
             dirtyLabelFields.clear();
             uiSetText(el('labelsNotice'), 'Applied to future recordings. Current and saved recordings keep their names.');
         }, {body: labels, noticeId: 'labelsNotice', errorText: error => error.status === 400
-            ? 'Use at most 128 printable characters for each name, or leave it blank.'
+            ? 'Use printable characters only. The nickname allows 32 characters and the track and car allow 128 each.'
             : 'Could not apply recording names: {reason}'});
     }
 
@@ -708,7 +715,7 @@
     el('recordingNames').ontoggle = () => { if (el('recordingNames').open) loadLabels(); };
     el('retryLabels').onclick = loadLabels;
     el('labelsForm').onsubmit = event => { event.preventDefault(); return saveLabels(); };
-    for (const name of ['track', 'car']) el(name + 'Label').oninput = () => {
+    for (const name of labelFields) el(name + 'Label').oninput = () => {
         if (!pageAvailable || exitPhase !== 'none') return;
         dirtyLabelFields.add(name);
         uiSetText(el('labelsNotice'), 'Changes are not applied yet.');

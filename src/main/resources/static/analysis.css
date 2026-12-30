@@ -309,7 +309,10 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 #toggleSpeed i { background: var(--chart-speed); }
 #toggleGas i { background: var(--gas); }
 #toggleBrake i { background: var(--brake); }
+#toggleGas b, #bestGas { color: var(--gas); }
+#toggleBrake b, #bestBrake { color: var(--brake); }
 #seriesKey { font-size: 11px; color: var(--muted); }
+#seriesKey span, #currentDot, #bestDot { overflow-wrap: anywhere; min-width: 0; }
 #seriesKey span::before { content:''; display: inline-block; vertical-align: middle; width: 14px; border-top: 2px solid var(--ink); margin-right: 4px; }
 #dashedSeries::before { border-top-style: dashed !important; }
 .speed-frame { height: clamp(86px,7vw,125px); margin-top: 8px; }
@@ -478,4 +481,31 @@ body:has(#analysisPanel:not([hidden])) { max-width: 1500px; }
 @media (max-width: 760px) {
     .mobile-charts { grid-template-columns: minmax(0, 1fr); }
     #mobileChannels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* The primary lap and its record stay above the two independent comparison selectors. */
+#comparisonPicker {
+    grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 0 18px; border-top: 1px solid var(--rule); padding-top: 10px; text-align: left;
+}
+#comparisonPicker label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#comparisonPicker label span { flex: none; }
+#comparisonPicker select {
+    min-height: 34px; min-width: 0; width: 100%; padding: 5px 8px;
+    background: var(--plot-bg); color: var(--ink); font: inherit; font-size: 13px;
+    border: 1px solid var(--control-rule); border-radius: 5px; cursor: pointer; text-overflow: ellipsis;
+}
+#comparisonPicker select:disabled { cursor: default; color: var(--muted); }
+.comparison-message { grid-column: 1 / -1; }
+#comparisonNote { display: inline-block; margin-top: 8px; }
+#comparisonRetry { background: none; color: var(--accent); padding: 4px; text-decoration: underline; }
+@container review (max-width: 930px) {
+    #comparisonPicker label { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
+}
+@container review (max-width: 610px) {
+    #comparisonPicker { grid-template-columns: minmax(0, 1fr); }
+    #comparisonPicker label + label { margin-top: 8px; }
+}
+@media (pointer:coarse) {
+    #comparisonPicker select { min-height: 44px; }
 }

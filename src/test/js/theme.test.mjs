@@ -5,6 +5,21 @@ import vm from 'node:vm';
 
 const script = readFileSync(new URL('../../main/resources/static/theme.js', import.meta.url), 'utf8');
 
+test('both themes use green for throttle and red for braking independently of the load scale', () => {
+    const css = readFileSync(new URL('../../main/resources/static/dashboard.css', import.meta.url), 'utf8');
+    for (const selector of [':root', ':root[data-theme="dark"]']) {
+        const rules = css.split(selector + ' {')[1].split('}')[0];
+        const colour = name => {
+            const value = rules.match(new RegExp('--' + name + ':\\s*#([0-9a-f]{6});', 'i'));
+            assert.ok(value, selector + ' needs its own ' + name + ' colour');
+            return Array.from(Buffer.from(value[1], 'hex'));
+        };
+        const gas = colour('gas'), brake = colour('brake');
+        assert.ok(gas[1] > Math.max(gas[0], gas[2]));
+        assert.ok(brake[0] > Math.max(brake[1], brake[2]));
+    }
+});
+
 function page(saved, dark = false, blocked = false) {
     const root = {dataset: {}};
     const choices = ['auto', 'light', 'dark'].map(value => ({value, checked: value === 'auto'}));

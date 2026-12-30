@@ -640,6 +640,52 @@ test('labels are loaded only on demand and Apply sends Unicode JSON without chan
     assert.equal(p.el('state').textContent, 'RECORDING');
 });
 
+test('driver nickname loads, validates, saves and clears without stale tabs overwriting it', async () => {
+    assert.match(html, /id="nicknameLabel"[^>]+maxlength="32"[^>]+placeholder="Use game nickname"/);
+    const p = page({languages: ['ru']});
+    await p.ready();
+    p.openLabels();
+    const nickname = p.el('nicknameLabel');
+    assert.equal(nickname.disabled, true);
+    await p.respond(p.take('/api/recording/labels'), {nickname: 'Алекс', track: '', car: 'GT3'});
+    assert.equal(nickname.disabled, false);
+    assert.equal(nickname.value, 'Алекс');
+    nickname.value = '🏁'.repeat(16) + '!';
+    nickname.oninput();
+    await p.submitLabels();
+    assert.match(p.el('labelsNotice').textContent, /Ник пилота.*32/);
+    assert.equal(p.requests.some(request => request.method === 'POST'), false);
+
+    nickname.value = '  Пилот 27  ';
+    nickname.oninput();
+    const apply = p.submitLabels();
+    const request = p.take('/api/recording/labels', 'POST');
+    assert.deepEqual(JSON.parse(request.body), {nickname: '  Пилот 27  ', track: '', car: 'GT3'});
+    assert.equal(nickname.disabled, true);
+    await p.respond(request, {nickname: 'Пилот 27', track: '', car: 'GT3'});
+    await apply;
+    assert.equal(nickname.value, 'Пилот 27');
+
+    p.el('trackLabel').value = 'Imola';
+    p.el('trackLabel').oninput();
+    const changeTrack = p.submitLabels();
+    const trackRequest = p.take('/api/recording/labels', 'POST');
+    assert.deepEqual(JSON.parse(trackRequest.body), {track: 'Imola', car: 'GT3'});
+    await p.respond(trackRequest, {nickname: 'Другой ник', track: 'Imola', car: 'GT3'});
+    await changeTrack;
+    assert.equal(nickname.value, 'Другой ник');
+
+    nickname.value = '';
+    nickname.oninput();
+    const clear = p.submitLabels();
+    const clearRequest = p.take('/api/recording/labels', 'POST');
+    assert.deepEqual(JSON.parse(clearRequest.body), {nickname: '', track: 'Imola', car: 'GT3'});
+    await p.respond(clearRequest, {nickname: '', track: 'Imola', car: 'GT3'});
+    await clear;
+    assert.equal(nickname.value, '');
+    assert.equal(nickname.disabled, false);
+});
+
 test('a late labels GET cannot overwrite edited fields and reopening preserves an unsaved draft', async () => {
     const p = page();
     await p.ready();
@@ -2213,4 +2259,151 @@ test('EVO chart controls retain the chosen lap and cursor across zoom, scope, ch
     assert.equal(p.el('analysisTime').value, '0.1');
     assert.equal(p.el('analysisLap').value, '1');
     assert.equal(p.el('toggleBrake').disabled, true);
+});
+
+function chooseReference(p, field, value) {
+    const select = p.el(field);
+    assert.ok(select.children.some(item => item.value === value && !item.disabled), value);
+    select.value = value;
+    select.onchange({target: select});
+}
+
+test('complete invalid laps are selectable without changing the official best, cursor or valid count', async () => {
+    const p = page();
+    await openComparison(p);
+    const choices = p.el('referenceLap');
+    assert.equal(choices.children.length, 4); // auto + three complete laps
+    assert.match(choices.children[0].textContent, /Best valid · №2/);
+    assert.match(choices.children[3].textContent, /invalid/);
+    await p.click('lapCompare');
+    chooseReference(p, 'referenceLap', '3');
+    assert.equal(p.el('lapCompare')['aria-pressed'], 'true');
+    assert.equal(p.el('bestGas').textContent, ' / 80%');
+    assert.equal(p.el('bestDot').textContent, 'Reference · №3');
+    assert.equal(p.el('lapBestTime').textContent, '0:09.998');
+    assert.equal(p.el('lapDelta').textContent, '+0.244');
+    assert.equal(p.el('analysisTime').value, '0.1');
+    assert.equal(String(p.el('lapsValid').textContent), '2');
+    p.selectLanguage('ru');
+    assert.equal(choices.value, '3');
+    assert.match(choices.children[3].textContent, /вне зачёта/);
+    timeAt(p, 20.1);
+    assert.equal(p.el('lapCompare').disabled, true);
+    assert.equal(p.el('bestGas').textContent, '');
+    assert.match(p.el('comparisonNote').textContent, /один и тот же/);
+    chooseReference(p, 'referenceLap', '');
+    assert.equal(p.el('bestDot').textContent, 'Лучший · №2');
+    assert.equal(p.el('lapCompare').disabled, false);
+    assert.equal(p.el('bestGas').textContent, ' / 50%');
+});
+
+function comparisonRecording(start, speed, valid) {
+    const samples = [[start, speed, .2, .5, 0], [start + .2, speed + 10, .8, .1, 0]];
+    return {
+        durationSeconds: start + 10, nativeWheelSpeeds: true, trajectory: [], samples,
+        instruments: [[start, 0, -.2, .3], [start + .2, 0, -.5, .4]],
+        evoProgress: [[start, .11], [start + .2, .12]],
+        laps: [{number: 1, startSeconds: start, endSeconds: start + 10, complete: true, valid,
+            pit: false, lapTimeMs: valid ? 10000 : 9400}]
+    };
+}
+
+async function openTwoRuns(p) {
+    const main = descriptor('same', {source: 'mine', track: 'Imola', nativeWheelSpeeds: true, car: 'Porsche'});
+    const other = {...main, source: 'friend 1', imported: true, car: 'Mercedes', track: '  IMOLA '};
+    await p.ready({recording: status('IDLE')});
+    await p.history([main, other, {...other, source: 'other', track: 'Imola Short'},
+        {...other, source: 'rally', nativeWheelSpeeds: false}, {...other, source: 'bad', analysisAvailable: false}]);
+    await p.respond(p.take('/api/sessions/same/analysis?source=mine'), comparisonRecording(0, 100, true));
+    timeAt(p, .1);
+    return {main, other};
+}
+
+test('an imported lap with the same UUID and lap number stays independent of the primary run', async () => {
+    const p = page();
+    const {main} = await openTwoRuns(p);
+    const sources = p.el('referenceRecording');
+    assert.deepEqual(sources.children.map(o => o.value), ['mine/same', 'friend 1/same']);
+    assert.match(sources.children[1].textContent, /Imported.*Mercedes/);
+    assert.equal(p.requests.filter(r => r.url.includes('friend')).length, 0);
+    chooseReference(p, 'referenceRecording', 'friend 1/same');
+    const remote = comparisonRecording(70, 180, false);
+    remote.laps.push({...remote.laps[0], number: 2, valid: true, pit: true});
+    await p.respond(p.take('/api/sessions/same/analysis?source=friend%201'), remote);
+    assert.equal(p.el('referenceLap').children.length, 2);
+    assert.match(p.el('comparisonNote').textContent, /No valid laps/);
+    assert.equal(p.el('lapCompare').disabled, true);
+    chooseReference(p, 'referenceLap', '1');
+    assert.equal(activeKey(p), 'mine/same');
+    assert.equal(p.el('historyMine')['aria-pressed'], 'true');
+    assert.equal(p.el('lapCompare')['aria-pressed'], 'true');
+    assert.equal(p.el('bestSpeed').textContent, ' / 185 km/h');
+    assert.equal(p.el('lapDelta').textContent, '+0.600');
+    assert.equal(p.el('dashedSeries').textContent, 'Imported · №1');
+    assert.equal(p.el('lapBest').disabled, true);
+    await p.click('scopeAll');
+    await p.click('mapWidth200');
+    p.selectLanguage('ru');
+    assert.equal(p.el('bestDot').textContent, 'Загруженные · №1');
+    assert.equal(sources.value, 'friend 1/same');
+    assert.equal(p.el('analysisTime').value, '0.1');
+    await p.click('lapCompare');
+    assert.equal(p.el('bestSpeed').textContent, '');
+    await p.click('lapCompare');
+    assert.equal(p.el('bestSpeed').textContent, ' / 185 км/ч');
+    const refresh = p.click('refreshLibrary');
+    await p.history([main]);
+    await refresh;
+    assert.equal(sources.value, 'mine/same');
+    assert.equal(p.el('bestSpeed').textContent, '');
+    assert.equal(p.el('seriesKey').hidden, true);
+});
+
+test('failed and late reference loads never replace the active recording or resurrect a stale overlay', async () => {
+    const p = page({honorAbort: false});
+    await openTwoRuns(p);
+    const url = '/api/sessions/same/analysis?source=friend%201';
+    chooseReference(p, 'referenceRecording', 'friend 1/same');
+    await p.respond(p.take(url), {}, 404);
+    assert.equal(p.el('comparisonRetry').hidden, false);
+    assert.equal(activeKey(p), 'mine/same');
+    const retry = p.click('comparisonRetry');
+    const late = p.take(url);
+    chooseReference(p, 'referenceRecording', 'mine/same');
+    assert.equal(late.signal.aborted, true);
+    await p.respond(late, comparisonRecording(70, 210, true));
+    await retry;
+    assert.equal(p.el('referenceRecording').value, 'mine/same');
+    assert.equal(p.el('bestSpeed').textContent, '');
+    chooseReference(p, 'referenceRecording', 'friend 1/same');
+    await p.respond(p.take(url), comparisonRecording(70, 210, true));
+    assert.equal(p.el('bestSpeed').textContent, ' / 215 km/h');
+    chooseReference(p, 'referenceRecording', 'mine/same');
+    chooseReference(p, 'referenceRecording', 'friend 1/same');
+    const pending = p.take(url);
+    await p.fresh(status('RECORDING'));
+    assert.equal(pending.signal.aborted, true);
+    await p.respond(pending, comparisonRecording(70, 220, true));
+    assert.equal(p.el('comparisonPicker').hidden, true);
+});
+
+test('two drivers in the same car and lap retain their labels across categories and language changes', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    const main = descriptor('p1', {source: 'mine', track: 'Imola', nativeWheelSpeeds: true, car: 'Porsche', nickname: 'urn'});
+    const other = {...main, id: 'p2', source: 'peer', imported: true, nickname: 'Пилот <7>'};
+    await p.history([main, other]);
+    await p.respond(p.take('/api/sessions/p1/analysis?source=mine'), comparisonRecording(0, 100, true));
+    assert.equal(historyRows(p)[0].children[1].children[1].textContent, 'urn');
+    const choices = p.el('referenceRecording').children;
+    assert.match(choices[0].textContent, /urn/);
+    assert.match(choices[1].textContent, /Imported.*Пилот <7>.*Porsche/);
+    chooseReference(p, 'referenceRecording', 'peer/p2');
+    await p.respond(p.take('/api/sessions/p2/analysis?source=peer'), comparisonRecording(70, 180, true));
+    p.selectLanguage('ru');
+    assert.equal(p.el('solidSeries').textContent, 'urn · №1');
+    assert.equal(p.el('dashedSeries').textContent, 'Пилот <7> · №1');
+    assert.equal(p.el('bestDot').textContent, 'Пилот <7> · №1');
+    assert.match(p.el('currentDot').textContent, /urn.*№1/);
+    assert.equal(activeKey(p), 'mine/p1');
 });
