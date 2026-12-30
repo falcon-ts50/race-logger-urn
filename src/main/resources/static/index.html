@@ -40,6 +40,16 @@
 </header>
 <p id="applicationMessage" class="muted" data-ui>Connecting to the application.</p><p id="presenceMessage" role="status"></p>
 <section id="shutdownPanel" class="panel" hidden aria-live="polite"><h2 id="shutdownTitle" data-ui>Closing application</h2><p id="shutdownMessage"></p></section>
+<p id="restartHint" role="status" hidden></p>
+<dialog id="recordingAlert" role="alertdialog" aria-labelledby="recordingAlertTitle" aria-describedby="recordingAlertHelp">
+    <h2 id="recordingAlertTitle"></h2>
+    <p id="recordingAlertHelp"></p>
+    <p id="alertResumeError" role="alert"></p>
+    <div class="recording-alert-actions">
+        <button id="dismissRecordingAlert" type="button" autofocus data-ui>Got it</button>
+        <button id="alertResume" type="button" hidden disabled data-ui>Enable automatic recording</button>
+    </div>
+</dialog>
 <section id="recordingLimit" hidden aria-labelledby="limitTitle">
     <div role="status" aria-atomic="true">
         <strong id="limitTitle"></strong>

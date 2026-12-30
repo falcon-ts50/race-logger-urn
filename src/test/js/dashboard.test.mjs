@@ -272,10 +272,103 @@ test('time limit offers one explicit retry and clears the notice while waiting w
     assert.equal(p.el('recordingLimit')['data-warning'], 'false');
 });
 
+test('the hourly dialog appears once per saved recording and resumes only on explicit request', async () => {
+    assert.match(html, /<dialog id="recordingAlert"[^>]*role="alertdialog"/);
+    const p = page();
+    const saved = {...status('COMPLETED', false), timeLimitReached: true};
+    await p.ready({recording: saved});
+    const dialog = p.el('recordingAlert');
+    assert.equal(dialog.open, true);
+    assert.equal(p.el('alertResume').hidden, false);
+    const title = p.el('recordingAlertTitle').textContent;
+    assert.match(title, /1-hour/i);
+    p.selectLanguage('ru');
+    assert.match(p.el('recordingAlertTitle').textContent, /1 час/);
+    assert.match(p.el('recordingAlertHelp').textContent, /автозапис|новый файл|новом файле/i);
+    p.click('dismissRecordingAlert');
+    await p.fresh(saved);
+    assert.equal(dialog.open, false, 'polling must not reopen an acknowledged alert');
+    assert.equal(p.el('resumeAfterLimit').disabled, false);
+
+    await p.fresh(status());
+    await p.fresh({...saved, recording: {...saved.recording, recordingId: 'second-hour'}});
+    assert.equal(dialog.open, true);
+    assert.equal(p.requests.some(request => request.method === 'POST'), false);
+    const resume = p.click('alertResume');
+    assert.equal(p.el('alertResume').disabled, true);
+    assert.equal(p.el('resumeAfterLimit').disabled, true);
+    await p.respond(p.take('/api/recording/auto/true', 'POST'), {enabled: true, message: 'Waiting for simulator telemetry'});
+    await resume;
+    assert.equal(dialog.open, false);
+    assert.equal(p.requests.filter(request => request.method === 'POST').length, 1);
+});
+
+test('hung status polls expire and prompt a restart without claiming the last recording was saved', async () => {
+    const p = page({languages: ['ru']});
+    const live = status();
+    live.recording.elapsedSeconds = 3599.8;
+    await p.ready({recording: live});
+    await p.advance(200);
+    const hung = p.take('/api/status');
+    await p.advance(4999);
+    assert.equal(hung.signal.aborted, false);
+    await p.advance(1);
+    assert.equal(hung.signal.aborted, true);
+    const dialog = p.el('recordingAlert'), hint = p.el('restartHint');
+    assert.equal(dialog.open, false, 'allow a transient outage to recover');
+    await p.advance(9000);
+    assert.equal(dialog.open, false, 'wait for sustained loss of status');
+    await p.advance(2000);
+    assert.equal(dialog.open, true);
+    assert.equal(p.el('alertResume').hidden, true);
+    assert.equal(hint.hidden, false);
+    assert.match(hint.textContent, /RaceLogger\.exe/);
+    const help = p.el('recordingAlertHelp');
+    assert.match(help.textContent, /RaceLogger\.exe/);
+    assert.match(help.textContent, /[а-я]/i);
+    assert.doesNotMatch(p.el('recordingAlertTitle').textContent + help.textContent, /сохранена/i);
+    p.selectLanguage('en');
+    assert.match(help.textContent, /RaceLogger\.exe/);
+    assert.doesNotMatch(p.el('recordingAlertTitle').textContent + help.textContent, /[а-я]|was saved/i);
+    p.click('dismissRecordingAlert');
+    await p.advance(11_000);
+    assert.equal(dialog.open, false);
+    assert.equal(hint.hidden, false);
+    await p.fresh(status('IDLE'));
+    assert.equal(hint.hidden, true);
+    await p.advance(16_000);
+    assert.equal(dialog.open, true, 'a new outage should trigger its own warning');
+    await p.fresh(status('IDLE'));
+    assert.equal(hint.hidden, true);
+    assert.equal(dialog.open, false);
+    assert.equal(p.requests.some(request => request.method === 'POST'), false);
+});
+
+test('a brief status outage and a lost presence socket alone do not request a restart', async () => {
+    const p = page();
+    await p.ready();
+    await p.advance(200);
+    p.take('/api/status').reject(new Error('Brief status outage'));
+    await settle();
+    assert.equal(p.el('recordingAlert').open, false);
+    await p.fresh(status());
+    p.sockets[0].fail();
+    for (let i = 0; i < 55; i++) await p.fresh(status());
+    assert.equal(p.el('recordingAlert').open, false);
+    assert.equal(p.el('restartHint').hidden, true);
+});
+
 test('time limit distinguishes failed retries, ordinary stops, failed saves and unsupported capture', async () => {
     const p = page();
     const saved = {...status('COMPLETED', false), timeLimitReached: true};
     await p.ready({recording: saved});
+    const fromDialog = p.click('alertResume');
+    await p.respond(p.take('/api/recording/auto/true', 'POST'), {}, 409);
+    await fromDialog;
+    assert.match(p.el('alertResumeError').textContent, /Try again/);
+    assert.equal(p.el('recordingAlert').open, true);
+    assert.equal(p.el('alertResume').disabled, false);
+    p.click('dismissRecordingAlert');
     const retry = p.click('resumeAfterLimit');
     await p.respond(p.take('/api/recording/auto/true', 'POST'), {}, 409);
     await retry;
@@ -286,6 +379,7 @@ test('time limit distinguishes failed retries, ordinary stops, failed saves and 
         data.recording.elapsedSeconds = 3600;
         await p.fresh(data);
         assert.equal(p.el('recordingLimit').hidden, true);
+        assert.equal(p.el('recordingAlert').open, false);
         assert.equal(p.el('resumeAfterLimit').disabled, true);
         assert.equal(p.el('limitError').textContent, '');
     }
@@ -423,7 +517,8 @@ test('Exit displays a terminal state only after the server finishes, including w
     assert.equal(p.el('shutdownMessage').textContent, 'You can close this tab.');
     assert.equal(p.el('toggleAuto').disabled, true);
     const requestsAfterClose = p.requests.length;
-    await p.advance(10_000);
+    await p.advance(16_000);
+    assert.equal(p.el('recordingAlert').open, false);
     assert.equal(p.requests.length, requestsAfterClose);
     assert.equal(p.sockets.length, 1);
     assert.equal(p.closeCalls, 0);

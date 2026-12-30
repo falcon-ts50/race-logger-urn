@@ -106,7 +106,19 @@ h2, summary { font-size: 17px; font-weight: 650; }
 #limitTime { display: block; color: var(--ink); font-size: 22px; line-height: 1.2; text-align: end; }
 #resumeAfterLimit { margin: 0; }
 #limitError { flex-basis: 100%; }
-#limitError:empty { display: none; }
+#limitError:empty, #alertResumeError:empty { display: none; }
+#recordingAlert, #restartHint {
+    background: var(--surface); color: var(--ink); border: 1px solid var(--rule);
+    border-inline-start: 4px solid var(--amber); border-radius: 8px; line-height: 1.5;
+}
+#restartHint { padding: 12px 16px; }
+#recordingAlert { box-sizing: border-box; width: min(460px, 92vw); max-height: 85vh; padding: 22px; overflow-wrap: anywhere; }
+#recordingAlert::backdrop { background: rgb(0 0 0 / 48%); }
+#recordingAlertTitle { margin: 0; font-size: 20px; }
+#alertResumeError { color: var(--amber); }
+.recording-alert-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+.recording-alert-actions button { margin: 0; }
+#dismissRecordingAlert { color: var(--ink); background: transparent; border: 1px solid var(--control-rule); }
 .panel { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 20px; margin-top: 16px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 12px; }
 .metric { padding: 14px; background: var(--plot-bg); border-radius: 5px; }

@@ -28,7 +28,9 @@
 
 You can switch back to the game or minimize the browser. Closing the last race-logger-urn tab finishes the recording and exits the app after a short delay.
 
-**Each recording lasts up to 1 hour, including pauses.** The dashboard shows the time remaining and highlights the last five minutes. At the limit, Race Logger stops, saves the recording and pauses automatic recording. Select **Enable automatic recording** in the notice to start a new file when the game sends telemetry. You can stay in the same session. Data from the gap between files cannot be recovered.
+**Each recording lasts up to 1 hour, including pauses.** The dashboard highlights the last five minutes. At the limit, automatic recording pauses. Once Race Logger confirms the file was saved, a dialog opens. Select **Enable automatic recording** to start a new file when the game sends telemetry. Data from the gap between files cannot be recovered.
+
+**If the dashboard stops responding**, the current tab keeps trying to reconnect. If the logger stays offline, a separate dialog prompts you to restart `RaceLogger.exe` and use the newly opened tab. You can leave the game running. If you missed the save confirmation, check **Recording history** for the last run.
 
 If a recording is still open when you finish driving, select **Finish current recording** to close the file and keep the dashboard open. Choose **Enable automatic recording** when you're ready for the next run.
 
@@ -284,7 +286,9 @@ Real-game tests have exercised automatic start and capture near 333 Hz. Rally 0.
 
 Можно переключаться в игру и сворачивать браузер. Если закрыть последнюю вкладку race-logger-urn, программа допишет запись и завершится после небольшой паузы.
 
-**Одна запись длится до 1 часа с учётом пауз.** Панель показывает, сколько времени осталось, и выделяет последние пять минут. Через час логгер остановит запись, сохранит файл и приостановит автозапись. Нажми **«Включить автозапись»** в предупреждении. Когда игра передаст данные, начнётся запись в новый файл. Выходить из заезда и перезапускать логгер не нужно. Данные за время перерыва восстановить нельзя.
+**Одна запись длится до 1 часа с учётом пауз.** Панель выделяет последние пять минут. Через час автозапись приостановится. Когда логгер подтвердит сохранение файла, откроется окно. Нажми **«Включить автозапись»**. Как только игра передаст данные, начнётся запись в новый файл. Данные за время перерыва восстановить нельзя.
+
+**Если панель перестала отвечать**, вкладка продолжит попытки подключиться к логгеру. Если связь долго не восстанавливается, отдельное окно предложит перезапустить `RaceLogger.exe` и перейти в открывшуюся вкладку. Игру закрывать не нужно. Если подтверждения сохранения не было, проверь последний заезд в **«Истории заездов»**.
 
 Если после финиша запись ещё идёт, нажми **«Завершить текущую запись»**. Логгер закроет файл и оставит панель открытой. Перед следующим заездом нажми **«Включить автозапись»**.
 
