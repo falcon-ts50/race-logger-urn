@@ -1504,6 +1504,8 @@ test('EVO angles have priority even at zero or without input, with estimates onl
     timeAt(p, .1);
     assert.equal(angle.textContent, '0°');
     timeAt(p, .15);
+    assert.equal(angle.textContent, '0°');
+    timeAt(p, .2);
     assert.equal(angle.textContent, '-91°');
     assert.equal(p.el('analysisSteer').textContent, '+50%');
     assert.equal(p.el('wheel-fl').style.transform, 'rotate(14deg)');
@@ -1525,6 +1527,27 @@ test('EVO angles have priority even at zero or without input, with estimates onl
     assert.equal(angle.textContent, '+92°');
     timeAt(p, .2);
     assert.equal(angle.textContent, '-91°');
+});
+
+test('EVO replays a quick reversal at the recorded times, including backwards seeks and gaps', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('evo-reversal')]);
+    await p.respond(p.take('/api/sessions/evo-reversal/analysis'), {
+        durationSeconds: 3600, nativeWheelSpeeds: true, trajectory: [], instruments: [],
+        samples: [[0, 100, 0, 0, 0], [3600, 100, 0, 0, 0]],
+        steeringDegrees: [[0, -7, 0], [10.012, 0, 0], [10.028, 22, 0], [10.044, -7, 0],
+            [10.050, -7, 0], [10.120, 32, 1], [3600, 32, 1]]
+    });
+    const angle = p.el('steerDegrees');
+    for (const [seconds, expected] of [[10.011, '-7°'], [10.012, '0°'], [10.027, '0°'],
+        [10.028, '+22°'], [10.044, '-7°'], [10.050, '-7°'], [10.120, '+32°'],
+        [10.042, '+22°'], [10.015, '0°']]) {
+        timeAt(p, seconds);
+        assert.equal(angle.textContent, expected);
+    }
+    timeAt(p, 10.051);
+    assert.equal(angle.hidden, true);
 });
 
 test('Rally uses the recorded range until overridden, and each recording keeps its own settings', async () => {

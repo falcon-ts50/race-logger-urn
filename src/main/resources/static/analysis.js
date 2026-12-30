@@ -157,9 +157,9 @@ function createRecordingAnalysis(request, recordingUrl, downloadDiagnostics, ask
     function showSteeringAngle() {
         const output = el('steerDegrees'), source = el('steerSource');
         // The EVO graphics channel can be present without a usable normalized physics input.
-        // Use the nearest actual display sample. Never invent a degree value between two HUD frames.
+        // HUD values are timestamped changes. Never show a later turn early or hold across a gap.
         const pair = bracket(data.steeringDegrees || [], time, 2);
-        const direct = pair ? (pair.weight <= .5 ? pair.before : pair.after)[1] : null;
+        const direct = pair ? pair.before[1] : null;
         const manual = lockToLock(Number(steeringRange.value));
         const range = manual ?? lockToLock(data.steeringRangeDegrees);
         const measured = Number.isFinite(direct);
