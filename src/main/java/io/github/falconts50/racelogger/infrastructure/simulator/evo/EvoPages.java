@@ -36,6 +36,8 @@ final class EvoPages {
     private static final int TYRE_STRIDE = 256;
     private static final int FRONT_NAME = 36;
     private static final int REAR_NAME = 69;
+    // graphics.driver_name and driver_surname are consecutive UTF-8 char[33] fields.
+    private static final int DRIVER_NAME = 3020, DRIVER_SURNAME = 3053, DRIVER_BYTES = 33;
     private static final int CAR_MODEL_OFFSET = 3086; // graphics.char[33] immediately before pit flags
     private static final int CAR_MODEL_BYTES = 33;
     private static final int TRACK_OFFSET = 136;
@@ -151,13 +153,29 @@ final class EvoPages {
             return trackOnly;
         int packet = graphics.get(INT, 0);
         // Keep the stricter identity check for persistent labels.
-        if (graphics.asSlice(FOCUS_ID, ID_BYTES).mismatch(graphics.asSlice(PLAYER_ID, ID_BYTES)) != -1) return trackOnly;
+        long low = graphics.get(LONG, PLAYER_ID), high = graphics.get(LONG, PLAYER_ID + 8);
+        if (!sameDriver(graphics, low, high)) return trackOnly;
+        String driver = identifiedDriver(graphics, low, high)
+                ? EvoDriverProfile.displayName(text(graphics, DRIVER_NAME, DRIVER_BYTES),
+                        text(graphics, DRIVER_SURNAME, DRIVER_BYTES)) : "";
         String car = text(graphics, CAR_MODEL_OFFSET, CAR_MODEL_BYTES);
         String front = axleName(graphics, FRONT_NAME);
         String rear = axleName(graphics, REAR_NAME);
         VarHandle.fullFence();
-        if (!live(graphics) || graphics.get(INT, 0) != packet) return trackOnly;
-        return SessionMetadata.fromSimulator(track, car).withTyres("", front, rear);
+        if (!live(graphics) || graphics.get(INT, 0) != packet || !sameDriver(graphics, low, high)) return trackOnly;
+        var labels = SessionMetadata.fromSimulator(track, car).withTyres("", front, rear);
+        return identifiedDriver(graphics, low, high) ? labels.withNickname(driver) : labels;
+    }
+
+    private static boolean sameDriver(MemorySegment graphics, long low, long high) {
+        return graphics.get(LONG, PLAYER_ID) == low && graphics.get(LONG, PLAYER_ID + 8) == high
+                && graphics.get(LONG, FOCUS_ID) == low && graphics.get(LONG, FOCUS_ID + 8) == high;
+    }
+
+    private static boolean identifiedDriver(MemorySegment graphics, long low, long high) {
+        // With two empty UIDs, a HUD label is attributable only in a confirmed single-car session.
+        return low != 0 || high != 0 || (graphics.byteSize() > ACTIVE_CARS
+                && graphics.get(ValueLayout.JAVA_BYTE, ACTIVE_CARS) == 1);
     }
 
     private static String axleName(MemorySegment graphics, int field) {

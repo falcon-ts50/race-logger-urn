@@ -14,6 +14,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.nio.file.Path;
 
 @Component
 @ConditionalOnProperty(name = "race-logger.auto-record.simulator", havingValue = "auto", matchIfMissing = true)
@@ -84,6 +85,12 @@ public final class EvoTelemetrySourceFactory implements TelemetrySourceFactory {
         @Override public TelemetryFrame read() { return lifetime.ended() ? null : EvoPages.read(physics.data(), graphics.data()); }
 
         @Override public SessionMetadata metadata() {
+            String home = System.getProperty("user.home");
+            var labels = vehicleMetadata();
+            return home == null || home.isBlank() ? labels : EvoDriverProfile.fillMissingDriver(labels, Path.of(home));
+        }
+
+        private SessionMetadata vehicleMetadata() {
             try (var metadata = WindowsMapping.open("Local\\acevo_pmf_static", EvoPages.STATIC_SIZE)) {
                 return EvoPages.metadata(metadata.data(), graphics.data());
             } catch (VirtualMachineError | ThreadDeath fatal) {

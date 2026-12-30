@@ -17,7 +17,7 @@ function run() {
 }
 
 function chart() {
-    const ids = {}, strokes = [], moves = [];
+    const ids = {}, strokes = [], moves = [], dashed = [];
     function getElementById(id) {
         return ids[id] ??= {style: {}, setAttribute() {}, setPointerCapture() {},
             getBoundingClientRect: () => ({width: 400, height: 110, left: 0})};
@@ -28,9 +28,14 @@ function chart() {
     const api = context.createPedalChart({
         clock: String, seek: time => moves.push(time),
         surface(id) {
-            return {ctx: {beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fillText() {},
+            let isDashed = false;
+            const point = (x, y) => { if (isDashed) dashed.push([id, x, y]); };
+            return {ctx: {beginPath() {}, moveTo: point, lineTo: point, stroke() {}, fillText() {},
                 fill() {}, createLinearGradient: () => ({addColorStop() {}}),
-                measureText: () => ({width: 44}), setLineDash: dash => strokes.push([id, dash.length])}};
+                measureText: () => ({width: 44}), setLineDash(dash) {
+                    isDashed = dash.length > 0;
+                    strokes.push([id, dash.length]);
+                }}};
         },
         bracket(rows, t, segment) {
             const i = rows.findIndex(row => row[0] >= t), a = rows[i - 1], b = rows[i];
@@ -42,7 +47,7 @@ function chart() {
             return pair ? pair.before[col] + pair.weight * (pair.after[col] - pair.before[col]) : null;
         }
     });
-    return {api, ids, strokes, moves};
+    return {api, ids, strokes, moves, dashed};
 }
 
 test('the hollow G marker and both dashed plots use progress, including on an invalid but complete current lap', () => {
@@ -78,9 +83,73 @@ test('comparison never bridges segment changes, progress drops, jumps, timing ho
     const data = run();
     assert.equal(api.reference(data, lap, best, 1), null);
     assert.equal(api.reference(data, best, best, 1.2), null);
-    assert.equal(api.reference(data, lap, {...best, valid: false}, .1), null);
+    assert.equal(api.reference(data, lap, {...best, valid: false}, .1).speed, 95);
+    assert.equal(api.reference(data, lap, {...best, complete: false}, .1), null);
+    assert.equal(api.reference(data, lap, {...best, lapTimeMs: null}, .1), null);
     assert.equal(api.reference(data, lap, {...best, pit: true}, .1), null);
     assert.equal(api.reference(data, {...lap, complete: false}, best, .1), null);
+});
+
+test('external laps with the same number use their own controls, G forces and clock on both plots', () => {
+    const {api, dashed} = chart(), data = run(), other = run();
+    const selected = {...best, number: lap.number, valid: false};
+    data.samples = [data.samples[0], data.samples.at(-1)];
+    data.evoAids = [[.1, 0, false, false, null, .4, .75]];
+    data.evoProgress[1].push(78);
+    other.samples = [other.samples[3], other.samples[6]];
+    other.evoAids = [[1.2, 0, false, false, null, .22, .58]];
+    other.evoProgress[5].push(185);
+    other.instruments[5] = [1.2, 0, -1.4, .7];
+
+    const ref = api.reference(data, lap, selected, .1, other);
+    assert.equal(ref.time, 1.2);
+    assert.equal(ref.speed, 185);
+    assert.equal(ref.gas, .22);
+    assert.equal(ref.brake, .58);
+    assert.equal(ref.longitudinal, -1.4);
+    assert.equal(ref.lateral, .7);
+
+    const current = api.update(data, .1, null, {}, false,
+        {lap, best: selected, referenceData: other, whole: true});
+    assert.equal(current.speed, 78);
+    assert.equal(current.gas, .4);
+    assert.equal(current.brake, .75);
+    // At 10% of the current time axis, the other driver's 1.2 s point belongs at 0.1 s.
+    const aligned = dashed.filter(([, x]) => Math.abs(x - (34 + 357 * .1)) < 1e-8);
+    assert.deepEqual(aligned.map(([id]) => id), ['signalsPlot', 'signalsPlot', 'speedPlot']);
+    assert.ok(Math.abs(aligned[0][2] - (87 - 79 * .22)) < 1e-8);
+    assert.ok(Math.abs(aligned[1][2] - (87 - 79 * .58)) < 1e-8);
+
+    // Reusing a lap descriptor after switching sources must not reuse the previous driver's data.
+    const next = run();
+    next.samples[5][1] = 123;
+    assert.equal(api.reference(data, lap, selected, .1, next).speed, 123);
+    assert.equal(api.reference(data, lap, selected, .1, other).speed, 185);
+    assert.equal(api.reference(data, lap, selected, .1), null);
+});
+
+test('external overlays never substitute local readings or bridge holes in either source', () => {
+    const {api} = chart(), data = run();
+    for (const change of [
+        d => d.samples[6][4]++,
+        d => d.instruments[6][1]++,
+        d => d.evoProgress[6][1] = .105,
+        d => d.evoProgress = [],
+        d => d.samples = []
+    ]) {
+        const other = run();
+        change(other);
+        assert.equal(api.reference(data, lap, best, .15, other), null);
+    }
+    const other = run();
+    other.instruments = [];
+    const ref = api.reference(data, lap, best, .1, other);
+    assert.equal(ref.speed, 95);
+    assert.equal(ref.longitudinal, null);
+    assert.equal(ref.lateral, null);
+    const gap = run();
+    gap.instruments[2][1]++;
+    assert.equal(api.reference(gap, lap, best, .15, other), null);
 });
 
 test('zoom, whole lap and dragging on either channel keep the same clock and never step into the next lap', () => {

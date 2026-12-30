@@ -13,6 +13,7 @@
 <script src="/pedal-chart.js" defer></script>
 <script src="/history-table.js" defer></script>
 <script src="/mobile-review.js" defer></script>
+<script src="/lap-comparison.js" defer></script>
 <script src="/cockpit.js" defer></script>
 <script src="/analysis.js" defer></script>
 <script src="/dashboard.js" defer></script>
@@ -39,6 +40,16 @@
 </header>
 <p id="applicationMessage" class="muted" data-ui>Connecting to the application.</p><p id="presenceMessage" role="status"></p>
 <section id="shutdownPanel" class="panel" hidden aria-live="polite"><h2 id="shutdownTitle" data-ui>Closing application</h2><p id="shutdownMessage"></p></section>
+<p id="restartHint" role="status" hidden></p>
+<dialog id="recordingAlert" role="alertdialog" aria-labelledby="recordingAlertTitle" aria-describedby="recordingAlertHelp">
+    <h2 id="recordingAlertTitle"></h2>
+    <p id="recordingAlertHelp"></p>
+    <p id="alertResumeError" role="alert"></p>
+    <div class="recording-alert-actions">
+        <button id="dismissRecordingAlert" type="button" autofocus data-ui>Got it</button>
+        <button id="alertResume" type="button" hidden disabled data-ui>Enable automatic recording</button>
+    </div>
+</dialog>
 <section id="recordingLimit" hidden aria-labelledby="limitTitle">
     <div role="status" aria-atomic="true">
         <strong id="limitTitle"></strong>
@@ -92,8 +103,20 @@
             </div>
             <div class="lap-stat"><span id="lapStatus" data-ui>Lap time</span><strong id="lapTime">—</strong></div>
             <button type="button" id="lapBest" class="lap-stat"><span id="lapBestLabel" data-ui>Best valid lap</span><strong id="lapBestTime">—</strong></button>
-            <div class="lap-stat"><span data-ui>Difference</span><strong id="lapDelta">—</strong></div>
+            <div class="lap-stat"><span id="lapDeltaLabel" data-ui>Difference</span><strong id="lapDelta">—</strong></div>
             <button type="button" id="lapCompare" aria-pressed="false"><i aria-hidden="true"></i><span id="lapCompareLabel" data-ui>Compare</span></button>
+            <div id="comparisonPicker" hidden>
+                <label for="referenceRecording"><span data-ui>Reference recording</span>
+                    <select id="referenceRecording" aria-describedby="comparisonNote"></select>
+                </label>
+                <label for="referenceLap"><span data-ui>Reference lap</span>
+                    <select id="referenceLap" aria-describedby="comparisonNote"></select>
+                </label>
+                <div class="comparison-message">
+                    <span id="comparisonNote" role="status" hidden></span>
+                    <button id="comparisonRetry" type="button" data-ui hidden>Retry analysis</button>
+                </div>
+            </div>
         </div>
         <section class="analysis-card path-card" aria-labelledby="trajectoryTitle">
             <div class="card-heading map-heading"><h3 id="trajectoryTitle" data-ui>Trajectory</h3>
@@ -435,9 +458,14 @@
 <p id="message" aria-live="polite" data-ui>Contacting the local server.</p><p id="notice" role="alert"></p>
 <div class="grid"><div class="metric"><span data-ui>CSV samples</span><strong id="samples">0</strong></div><div class="metric"><span data-ui>CSV rate (Hz)</span><strong id="rate">0</strong></div><div class="metric"><span data-ui>Capture (Hz)</span><strong id="captureRate">—</strong></div></div>
 </section>
-<details id="recordingNames" class="panel"><summary data-ui>Recording names (optional)</summary>
-<p id="labelsHelp" class="muted" data-ui>Manual overrides for new recordings. Leave a field blank to use its simulator name when available; missing names appear as unknown-track or unknown-car. These overrides reset when the application restarts. Current and saved recordings keep their names.</p>
-<form id="labelsForm"><div class="label-fields"><label for="trackLabel"><span data-ui>Track</span> <input id="trackLabel" name="track" type="text" maxlength="128" autocomplete="off" data-ui-placeholder placeholder="Use simulator track" aria-describedby="labelsHelp" disabled></label><label for="carLabel"><span data-ui>Car</span> <input id="carLabel" name="car" type="text" maxlength="128" autocomplete="off" data-ui-placeholder placeholder="Use simulator car" aria-describedby="labelsHelp" disabled></label></div>
+<details id="recordingNames" class="panel"><summary data-ui>Driver nickname and recording names</summary>
+<p id="nicknameHelp" class="muted" data-ui>Leave this blank to use the driver’s first and last name from EVO or the nickname from Rally when available. This label is visible in file names and shared ZIPs. A nickname entered here (up to 32 characters) replaces the game label and is saved across restarts.</p>
+<p id="labelsHelp" class="muted" data-ui>Leave track and car blank to use simulator names when available. Track and car overrides reset when the application restarts. Current and saved recordings keep their names.</p>
+<form id="labelsForm"><div class="label-fields">
+    <label for="nicknameLabel"><span data-ui>Driver nickname</span> <input id="nicknameLabel" name="nickname" type="text" maxlength="32" autocomplete="off" spellcheck="false" data-ui-placeholder placeholder="Use game nickname" aria-describedby="nicknameHelp" disabled></label>
+    <label for="trackLabel"><span data-ui>Track</span> <input id="trackLabel" name="track" type="text" maxlength="128" autocomplete="off" data-ui-placeholder placeholder="Use simulator track" aria-describedby="labelsHelp" disabled></label>
+    <label for="carLabel"><span data-ui>Car</span> <input id="carLabel" name="car" type="text" maxlength="128" autocomplete="off" data-ui-placeholder placeholder="Use simulator car" aria-describedby="labelsHelp" disabled></label>
+</div>
 <button id="applyLabels" type="submit" disabled data-ui>Apply to next recordings</button><button id="retryLabels" type="button" hidden data-ui>Retry loading names</button><p id="labelsNotice" role="status"></p></form>
 </details>
 <section id="debugControls" class="panel" hidden><h2 data-ui>Debug controls</h2><p class="muted" data-ui>Manual controls pause automatic recording. Enable automation again to resume session detection.</p><button id="start" disabled data-ui>Start recording</button><button id="stop" disabled data-ui>Stop recording</button></section>

@@ -43,7 +43,14 @@ public final class AnalysisController {
 
     public record Session(UUID id, String fileName, Instant startedAt, String source, String directory,
                           String track, String car, Double durationSeconds, Boolean hasTrajectory, boolean nativeWheelSpeeds,
-                          TyreLabels tyres, Quality quality) {
+                          TyreLabels tyres, Quality quality, String nickname) {
+        public Session(UUID id, String fileName, Instant startedAt, String source, String directory, String track,
+                       String car, Double durationSeconds, Boolean hasTrajectory, boolean nativeWheelSpeeds,
+                       TyreLabels tyres, Quality quality) {
+            this(id, fileName, startedAt, source, directory, track, car, durationSeconds, hasTrajectory,
+                    nativeWheelSpeeds, tyres, quality, "");
+        }
+
         public Session(UUID id, String fileName, Instant startedAt, String source, String directory, String track,
                        String car, Double durationSeconds, Boolean hasTrajectory, boolean nativeWheelSpeeds, TyreLabels tyres) {
             this(id, fileName, startedAt, source, directory, track, car, durationSeconds, hasTrajectory, nativeWheelSpeeds, tyres, null);
@@ -107,7 +114,7 @@ public final class AnalysisController {
                 }
                 var session = new Session(id, descriptor.fileName(), startedAt, source.id(), source.directory().toString(),
                         labels.track(), labels.car(), duration, channels.hasTrajectory(), channels.nativeWheelSpeeds(), labels.tyres(),
-                        completed == null ? null : Quality.warnings(completed.recording().diagnostics()));
+                        completed == null ? null : Quality.warnings(completed.recording().diagnostics()), labels.nickname());
                 boolean hasDiagnostics = completed != null || Files.isRegularFile(source.recordings().diagnosticsPath(id),
                         LinkOption.NOFOLLOW_LINKS);
                 entries.add(new HistoryEntry(session, completed != null, hasDiagnostics,
@@ -163,6 +170,7 @@ public final class AnalysisController {
                 // outing as newer diagnostic 32-column segments. Native wheel fields identify EVO.
                 || !a.source().equals(b.source()) || a.track() == null || a.track().isBlank()
                 || !a.track().equalsIgnoreCase(b.track())
+                || !java.util.Objects.equals(a.nickname(), b.nickname())
                 || !java.util.Objects.equals(a.tyres(), b.tyres())
                 || a.car() != null && b.car() != null && !a.car().isBlank() && !b.car().isBlank()
                     && !a.car().equalsIgnoreCase(b.car())) return false;

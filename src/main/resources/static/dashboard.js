@@ -7,8 +7,11 @@
     let refreshTimer, applicationTimer, reconnectTimer;
     let refreshController, applicationController;
     let presence = null, reconnectDelay = 500;
+    let disconnectTimer = null, alertKind = null, notifiedLimitId;
+    const restartHelp = 'Restart RaceLogger.exe and use the new tab. You can leave the game open. Check the last recording in History.';
     let exitPhase = 'none', shutdownPostPending = false, shutdownMonitor = null;
     let labelsLoaded = false, labelsPending = false, labelsRevision = 0, labelsController;
+    const labelFields = ['nickname', 'track', 'car'];
     const dirtyLabelFields = new Set();
     let folderPending = false;
     let versionLoaded = false, versionPending = false;
@@ -38,8 +41,7 @@
         uiSetText(el('exit'), exitPhase === 'uncertain' ? 'Retry exit' : 'Exit application');
         el('downloadDiagnostics').disabled = exitPhase !== 'none' || !['COMPLETED', 'FAILED'].includes(state);
         const editLabels = available && labelsLoaded && !labelsPending;
-        el('trackLabel').disabled = !editLabels;
-        el('carLabel').disabled = !editLabels;
+        for (const name of labelFields) el(name + 'Label').disabled = !editLabels;
         el('applyLabels').disabled = !editLabels;
         el('retryLabels').disabled = !available || labelsPending;
         el('importShared').disabled = el('importMobile').disabled = !available || active || folderPending;
@@ -53,6 +55,45 @@
         }
     }
 
+    function closeRecordingAlert() {
+        const dialog = el('recordingAlert');
+        if (dialog.open) dialog.close();
+        alertKind = null;
+    }
+
+    function showRecordingAlert(kind) {
+        const dialog = el('recordingAlert');
+        const offline = kind === 'offline';
+        alertKind = kind;
+        uiSetText(el('recordingAlertTitle'), offline ? 'Race Logger is not responding'
+            : 'Recording stopped and was saved at the 1-hour limit.');
+        uiSetText(el('recordingAlertHelp'), offline ? restartHelp
+            : 'Enable automatic recording to continue in a new file. If the logger stops responding, restart RaceLogger.exe.');
+        uiSetText(el('alertResumeError'), '');
+        el('alertResume').hidden = offline;
+        if (!dialog.open) dialog.showModal();
+    }
+
+    function lostConnection() {
+        // The server may disappear before it can report the end of a capture.
+        // Do not infer either the reason or a successful save from the browser clock.
+        if (disconnectTimer !== null) return;
+        disconnectTimer = setTimeout(() => {
+            if (!pageAvailable || exitPhase !== 'none') return;
+            uiSetText(el('restartHint'), restartHelp);
+            el('restartHint').hidden = false;
+            showRecordingAlert('offline');
+        }, 10000);
+    }
+
+    function clearDisconnect() {
+        if (disconnectTimer === null) return;
+        clearTimeout(disconnectTimer);
+        disconnectTimer = null;
+        el('restartHint').hidden = true;
+        if (alertKind === 'offline') closeRecordingAlert();
+    }
+
     function renderRecordingLimit() {
         const panel = el('recordingLimit');
         const resume = el('resumeAfterLimit');
@@ -61,6 +102,11 @@
         panel.hidden = !supported || (!stopped && !['IDLE', 'STARTING', 'RECORDING'].includes(state));
         resume.hidden = !stopped;
         resume.disabled = !stopped || el('toggleAuto').disabled;
+        el('alertResume').disabled = resume.disabled;
+        if (stopped && notifiedLimitId !== recordingId && pageAvailable && exitPhase === 'none') {
+            notifiedLimitId = recordingId;
+            showRecordingAlert('limit');
+        } else if (!stopped && alertKind === 'limit') closeRecordingAlert();
         if (!stopped) uiSetText(el('limitError'), '');
         if (panel.hidden) return;
 
@@ -106,6 +152,16 @@
         return (await response(path, method, signal, body)).json();
     }
 
+    // Bound only short control requests, never analysis, downloads, file finalization or shutdown.
+    async function controlRequest(path, controller, method = 'GET') {
+        const timeout = setTimeout(() => controller.abort(), 5000);
+        try {
+            return await request(path, method, controller.signal);
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+
     async function loadVersion() {
         if (!pageAvailable || versionLoaded || versionPending) return;
         versionPending = true;
@@ -141,7 +197,7 @@
         applicationPending = true;
         applicationController = new AbortController();
         try {
-            const value = await request('/api/application', 'GET', applicationController.signal);
+            const value = await controlRequest('/api/application', applicationController);
             if (pageAvailable) applyApplication(value);
         } catch (error) {
             if (pageAvailable && exitPhase === 'none' && !application) {
@@ -264,7 +320,7 @@
         try {
             const labels = await request('/api/recording/labels', 'GET', labelsController.signal);
             if (!pageAvailable || exitPhase !== 'none' || revision !== labelsRevision) return;
-            for (const name of ['track', 'car']) {
+            for (const name of labelFields) {
                 if (!dirtyLabelFields.has(name)) el(name + 'Label').value = labels[name] || '';
             }
             labelsLoaded = true;
@@ -287,13 +343,20 @@
             uiSetText(el('labelsNotice'), 'Track and car must each contain at most 128 characters.');
             return;
         }
+        // A tab editing only the track or car must not overwrite a newer nickname from another tab.
+        if (dirtyLabelFields.has('nickname')) {
+            labels.nickname = el('nicknameLabel').value;
+            if (labels.nickname.length > 32) {
+                uiSetText(el('labelsNotice'), 'Use at most 32 characters for the driver nickname.');
+                return;
+            }
+        }
         return mutate('/api/recording/labels', saved => {
-            el('trackLabel').value = saved.track;
-            el('carLabel').value = saved.car;
+            for (const name of labelFields) el(name + 'Label').value = saved[name] || '';
             dirtyLabelFields.clear();
             uiSetText(el('labelsNotice'), 'Applied to future recordings. Current and saved recordings keep their names.');
         }, {body: labels, noticeId: 'labelsNotice', errorText: error => error.status === 400
-            ? 'Use at most 128 printable characters for each name, or leave it blank.'
+            ? 'Use printable characters only. The nickname allows 32 characters and the track and car allow 128 each.'
             : 'Could not apply recording names: {reason}'});
     }
 
@@ -362,25 +425,34 @@
         refreshController = new AbortController();
         try {
             if (pendingCommand !== null) return;
-            const data = await request('/api/status', 'GET', refreshController.signal);
+            let data;
+            try {
+                data = await controlRequest('/api/status', refreshController);
+            } catch {
+                if (!currentRefresh(revision)) return;
+                lostConnection();
+                supported = false;
+                state = 'OFFLINE';
+                analysis.hide();
+                uiSetText(el('state'), state);
+                uiSetText(el('message'), 'No connection to the local server. Reconnecting…');
+                buttons();
+                return;
+            }
             if (!currentRefresh(revision)) return;
+            clearDisconnect();
             renderRecording(data);
-
         } catch (error) {
-            if (!currentRefresh(revision)) return;
-            supported = false;
-            state = 'OFFLINE';
-            analysis.hide();
-            uiSetText(el('state'), state);
-            uiSetText(el('message'), 'No connection to the local server. Reconnecting…');
-            buttons();
+            // A rendering failure does not mean that the application has stopped.
+            console.error(error);
+            uiSetText(el('message'), 'The dashboard could not display the recording status. Reload this tab.');
         } finally {
             refreshPending = false;
             scheduleRefresh();
         }
     }
 
-    async function mutate(path, apply, {debug = false, body, noticeId = 'notice', errorText = () => '{reason}'} = {}) {
+    async function mutate(path, apply, {debug = false, quick = false, body, noticeId = 'notice', errorText = () => '{reason}'} = {}) {
         if (!pageAvailable || exitPhase !== 'none' || pendingCommand !== null
                 || (debug && application?.debugControls !== true)) return;
         const revision = ++commandRevision;
@@ -389,7 +461,8 @@
         buttons();
         uiSetText(el(noticeId), '');
         try {
-            const result = await request(path, 'POST', undefined, body);
+            const result = quick ? await controlRequest(path, new AbortController(), 'POST')
+                : await request(path, 'POST', undefined, body);
             if (pageAvailable && exitPhase === 'none' && revision === commandRevision) apply(result);
         } catch (error) {
             if (pageAvailable && exitPhase === 'none' && revision === commandRevision) {
@@ -429,6 +502,8 @@
     }
 
     function stopReadRequests() {
+        clearDisconnect();
+        closeRecordingAlert();
         analysis.hide();
         clearTimeout(refreshTimer);
         clearTimeout(applicationTimer);
@@ -615,12 +690,15 @@
                 ? 'Wait for the recording to finish before enabling automatic recording' : '{reason}'
         });
     };
-    el('resumeAfterLimit').onclick = () => {
+    function resumeAfterLimit(noticeId) {
         if (el('resumeAfterLimit').disabled) return;
         return mutate('/api/recording/auto/true', automation, {
-            noticeId: 'limitError', errorText: () => 'Could not enable automatic recording. Try again.'
+            quick: true, noticeId, errorText: () => 'Could not enable automatic recording. Try again.'
         });
-    };
+    }
+    el('resumeAfterLimit').onclick = () => resumeAfterLimit('limitError');
+    el('alertResume').onclick = () => resumeAfterLimit('alertResumeError');
+    el('dismissRecordingAlert').onclick = closeRecordingAlert;
     el('exit').onclick = exitApplication;
     el('importShared').onclick = () => el('sharedFile').click();
     el('sharedFile').onchange = async event => {
@@ -708,7 +786,7 @@
     el('recordingNames').ontoggle = () => { if (el('recordingNames').open) loadLabels(); };
     el('retryLabels').onclick = loadLabels;
     el('labelsForm').onsubmit = event => { event.preventDefault(); return saveLabels(); };
-    for (const name of ['track', 'car']) el(name + 'Label').oninput = () => {
+    for (const name of labelFields) el(name + 'Label').oninput = () => {
         if (!pageAvailable || exitPhase !== 'none') return;
         dirtyLabelFields.add(name);
         uiSetText(el('labelsNotice'), 'Changes are not applied yet.');

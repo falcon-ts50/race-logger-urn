@@ -177,6 +177,7 @@ public final class RecordingService {
                 run.timer(timer);
                 if (!stopRequested) {
                     var metadata = metadata(source).withOverrides(namingLabels.track(), namingLabels.car());
+                    if (!namingLabels.nickname().isEmpty()) metadata = metadata.withNickname(namingLabels.nickname());
                     var format = switch (acquired.simulator()) {
                         case RALLY -> RecordingCsvFormat.RALLY;
                         case EVO -> RecordingCsvFormat.EVO_STEERING;

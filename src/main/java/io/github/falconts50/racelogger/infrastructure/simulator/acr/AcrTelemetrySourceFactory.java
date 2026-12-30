@@ -50,9 +50,18 @@ public final class AcrTelemetrySourceFactory implements TelemetrySourceFactory {
             }
         }
 
+        private static WindowsMapping openStaticMapping() throws Throwable {
+            try {
+                return WindowsMapping.open("Local\\acpmf_static", StaticMetadataPrefix.SIZE_WITH_NICKNAME);
+            } catch (IOException unavailable) {
+                // Older or shorter pages may still expose the track and car prefix.
+                return WindowsMapping.open("Local\\acpmf_static", StaticMetadataPrefix.SIZE);
+            }
+        }
+
         private SessionMetadata staticLabels() {
             // Optional and owner-thread-only: do not retain this mapping or touch it in read().
-            try (WindowsMapping metadata = WindowsMapping.open("Local\\acpmf_static", StaticMetadataPrefix.SIZE)) {
+            try (WindowsMapping metadata = openStaticMapping()) {
                 SessionMetadata labels = StaticMetadataPrefix.read(metadata.data());
                 if (labels.track().isEmpty() || labels.car().isEmpty())
                     log.debug("AC Rally static labels are absent, incomplete or invalid; using configured labels or unknown");

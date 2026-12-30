@@ -272,10 +272,103 @@ test('time limit offers one explicit retry and clears the notice while waiting w
     assert.equal(p.el('recordingLimit')['data-warning'], 'false');
 });
 
+test('the hourly dialog appears once per saved recording and resumes only on explicit request', async () => {
+    assert.match(html, /<dialog id="recordingAlert"[^>]*role="alertdialog"/);
+    const p = page();
+    const saved = {...status('COMPLETED', false), timeLimitReached: true};
+    await p.ready({recording: saved});
+    const dialog = p.el('recordingAlert');
+    assert.equal(dialog.open, true);
+    assert.equal(p.el('alertResume').hidden, false);
+    const title = p.el('recordingAlertTitle').textContent;
+    assert.match(title, /1-hour/i);
+    p.selectLanguage('ru');
+    assert.match(p.el('recordingAlertTitle').textContent, /1 час/);
+    assert.match(p.el('recordingAlertHelp').textContent, /автозапис|новый файл|новом файле/i);
+    p.click('dismissRecordingAlert');
+    await p.fresh(saved);
+    assert.equal(dialog.open, false, 'polling must not reopen an acknowledged alert');
+    assert.equal(p.el('resumeAfterLimit').disabled, false);
+
+    await p.fresh(status());
+    await p.fresh({...saved, recording: {...saved.recording, recordingId: 'second-hour'}});
+    assert.equal(dialog.open, true);
+    assert.equal(p.requests.some(request => request.method === 'POST'), false);
+    const resume = p.click('alertResume');
+    assert.equal(p.el('alertResume').disabled, true);
+    assert.equal(p.el('resumeAfterLimit').disabled, true);
+    await p.respond(p.take('/api/recording/auto/true', 'POST'), {enabled: true, message: 'Waiting for simulator telemetry'});
+    await resume;
+    assert.equal(dialog.open, false);
+    assert.equal(p.requests.filter(request => request.method === 'POST').length, 1);
+});
+
+test('hung status polls expire and prompt a restart without claiming the last recording was saved', async () => {
+    const p = page({languages: ['ru']});
+    const live = status();
+    live.recording.elapsedSeconds = 3599.8;
+    await p.ready({recording: live});
+    await p.advance(200);
+    const hung = p.take('/api/status');
+    await p.advance(4999);
+    assert.equal(hung.signal.aborted, false);
+    await p.advance(1);
+    assert.equal(hung.signal.aborted, true);
+    const dialog = p.el('recordingAlert'), hint = p.el('restartHint');
+    assert.equal(dialog.open, false, 'allow a transient outage to recover');
+    await p.advance(9000);
+    assert.equal(dialog.open, false, 'wait for sustained loss of status');
+    await p.advance(2000);
+    assert.equal(dialog.open, true);
+    assert.equal(p.el('alertResume').hidden, true);
+    assert.equal(hint.hidden, false);
+    assert.match(hint.textContent, /RaceLogger\.exe/);
+    const help = p.el('recordingAlertHelp');
+    assert.match(help.textContent, /RaceLogger\.exe/);
+    assert.match(help.textContent, /[а-я]/i);
+    assert.doesNotMatch(p.el('recordingAlertTitle').textContent + help.textContent, /сохранена/i);
+    p.selectLanguage('en');
+    assert.match(help.textContent, /RaceLogger\.exe/);
+    assert.doesNotMatch(p.el('recordingAlertTitle').textContent + help.textContent, /[а-я]|was saved/i);
+    p.click('dismissRecordingAlert');
+    await p.advance(11_000);
+    assert.equal(dialog.open, false);
+    assert.equal(hint.hidden, false);
+    await p.fresh(status('IDLE'));
+    assert.equal(hint.hidden, true);
+    await p.advance(16_000);
+    assert.equal(dialog.open, true, 'a new outage should trigger its own warning');
+    await p.fresh(status('IDLE'));
+    assert.equal(hint.hidden, true);
+    assert.equal(dialog.open, false);
+    assert.equal(p.requests.some(request => request.method === 'POST'), false);
+});
+
+test('a brief status outage and a lost presence socket alone do not request a restart', async () => {
+    const p = page();
+    await p.ready();
+    await p.advance(200);
+    p.take('/api/status').reject(new Error('Brief status outage'));
+    await settle();
+    assert.equal(p.el('recordingAlert').open, false);
+    await p.fresh(status());
+    p.sockets[0].fail();
+    for (let i = 0; i < 55; i++) await p.fresh(status());
+    assert.equal(p.el('recordingAlert').open, false);
+    assert.equal(p.el('restartHint').hidden, true);
+});
+
 test('time limit distinguishes failed retries, ordinary stops, failed saves and unsupported capture', async () => {
     const p = page();
     const saved = {...status('COMPLETED', false), timeLimitReached: true};
     await p.ready({recording: saved});
+    const fromDialog = p.click('alertResume');
+    await p.respond(p.take('/api/recording/auto/true', 'POST'), {}, 409);
+    await fromDialog;
+    assert.match(p.el('alertResumeError').textContent, /Try again/);
+    assert.equal(p.el('recordingAlert').open, true);
+    assert.equal(p.el('alertResume').disabled, false);
+    p.click('dismissRecordingAlert');
     const retry = p.click('resumeAfterLimit');
     await p.respond(p.take('/api/recording/auto/true', 'POST'), {}, 409);
     await retry;
@@ -286,6 +379,7 @@ test('time limit distinguishes failed retries, ordinary stops, failed saves and 
         data.recording.elapsedSeconds = 3600;
         await p.fresh(data);
         assert.equal(p.el('recordingLimit').hidden, true);
+        assert.equal(p.el('recordingAlert').open, false);
         assert.equal(p.el('resumeAfterLimit').disabled, true);
         assert.equal(p.el('limitError').textContent, '');
     }
@@ -423,7 +517,8 @@ test('Exit displays a terminal state only after the server finishes, including w
     assert.equal(p.el('shutdownMessage').textContent, 'You can close this tab.');
     assert.equal(p.el('toggleAuto').disabled, true);
     const requestsAfterClose = p.requests.length;
-    await p.advance(10_000);
+    await p.advance(16_000);
+    assert.equal(p.el('recordingAlert').open, false);
     assert.equal(p.requests.length, requestsAfterClose);
     assert.equal(p.sockets.length, 1);
     assert.equal(p.closeCalls, 0);
@@ -638,6 +733,52 @@ test('labels are loaded only on demand and Apply sends Unicode JSON without chan
     await p.respond(cleared, {track: '', car: ''});
     await clear;
     assert.equal(p.el('state').textContent, 'RECORDING');
+});
+
+test('driver nickname loads, validates, saves and clears without stale tabs overwriting it', async () => {
+    assert.match(html, /id="nicknameLabel"[^>]+maxlength="32"[^>]+placeholder="Use game nickname"/);
+    const p = page({languages: ['ru']});
+    await p.ready();
+    p.openLabels();
+    const nickname = p.el('nicknameLabel');
+    assert.equal(nickname.disabled, true);
+    await p.respond(p.take('/api/recording/labels'), {nickname: 'Алекс', track: '', car: 'GT3'});
+    assert.equal(nickname.disabled, false);
+    assert.equal(nickname.value, 'Алекс');
+    nickname.value = '🏁'.repeat(16) + '!';
+    nickname.oninput();
+    await p.submitLabels();
+    assert.match(p.el('labelsNotice').textContent, /Ник пилота.*32/);
+    assert.equal(p.requests.some(request => request.method === 'POST'), false);
+
+    nickname.value = '  Пилот 27  ';
+    nickname.oninput();
+    const apply = p.submitLabels();
+    const request = p.take('/api/recording/labels', 'POST');
+    assert.deepEqual(JSON.parse(request.body), {nickname: '  Пилот 27  ', track: '', car: 'GT3'});
+    assert.equal(nickname.disabled, true);
+    await p.respond(request, {nickname: 'Пилот 27', track: '', car: 'GT3'});
+    await apply;
+    assert.equal(nickname.value, 'Пилот 27');
+
+    p.el('trackLabel').value = 'Imola';
+    p.el('trackLabel').oninput();
+    const changeTrack = p.submitLabels();
+    const trackRequest = p.take('/api/recording/labels', 'POST');
+    assert.deepEqual(JSON.parse(trackRequest.body), {track: 'Imola', car: 'GT3'});
+    await p.respond(trackRequest, {nickname: 'Другой ник', track: 'Imola', car: 'GT3'});
+    await changeTrack;
+    assert.equal(nickname.value, 'Другой ник');
+
+    nickname.value = '';
+    nickname.oninput();
+    const clear = p.submitLabels();
+    const clearRequest = p.take('/api/recording/labels', 'POST');
+    assert.deepEqual(JSON.parse(clearRequest.body), {nickname: '', track: 'Imola', car: 'GT3'});
+    await p.respond(clearRequest, {nickname: '', track: 'Imola', car: 'GT3'});
+    await clear;
+    assert.equal(nickname.value, '');
+    assert.equal(nickname.disabled, false);
 });
 
 test('a late labels GET cannot overwrite edited fields and reopening preserves an unsaved draft', async () => {
@@ -1504,6 +1645,8 @@ test('EVO angles have priority even at zero or without input, with estimates onl
     timeAt(p, .1);
     assert.equal(angle.textContent, '0°');
     timeAt(p, .15);
+    assert.equal(angle.textContent, '0°');
+    timeAt(p, .2);
     assert.equal(angle.textContent, '-91°');
     assert.equal(p.el('analysisSteer').textContent, '+50%');
     assert.equal(p.el('wheel-fl').style.transform, 'rotate(14deg)');
@@ -1525,6 +1668,27 @@ test('EVO angles have priority even at zero or without input, with estimates onl
     assert.equal(angle.textContent, '+92°');
     timeAt(p, .2);
     assert.equal(angle.textContent, '-91°');
+});
+
+test('EVO replays a quick reversal at the recorded times, including backwards seeks and gaps', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    await p.history([descriptor('evo-reversal')]);
+    await p.respond(p.take('/api/sessions/evo-reversal/analysis'), {
+        durationSeconds: 3600, nativeWheelSpeeds: true, trajectory: [], instruments: [],
+        samples: [[0, 100, 0, 0, 0], [3600, 100, 0, 0, 0]],
+        steeringDegrees: [[0, -7, 0], [10.012, 0, 0], [10.028, 22, 0], [10.044, -7, 0],
+            [10.050, -7, 0], [10.120, 32, 1], [3600, 32, 1]]
+    });
+    const angle = p.el('steerDegrees');
+    for (const [seconds, expected] of [[10.011, '-7°'], [10.012, '0°'], [10.027, '0°'],
+        [10.028, '+22°'], [10.044, '-7°'], [10.050, '-7°'], [10.120, '+32°'],
+        [10.042, '+22°'], [10.015, '0°']]) {
+        timeAt(p, seconds);
+        assert.equal(angle.textContent, expected);
+    }
+    timeAt(p, 10.051);
+    assert.equal(angle.hidden, true);
 });
 
 test('Rally uses the recorded range until overridden, and each recording keeps its own settings', async () => {
@@ -2190,4 +2354,151 @@ test('EVO chart controls retain the chosen lap and cursor across zoom, scope, ch
     assert.equal(p.el('analysisTime').value, '0.1');
     assert.equal(p.el('analysisLap').value, '1');
     assert.equal(p.el('toggleBrake').disabled, true);
+});
+
+function chooseReference(p, field, value) {
+    const select = p.el(field);
+    assert.ok(select.children.some(item => item.value === value && !item.disabled), value);
+    select.value = value;
+    select.onchange({target: select});
+}
+
+test('complete invalid laps are selectable without changing the official best, cursor or valid count', async () => {
+    const p = page();
+    await openComparison(p);
+    const choices = p.el('referenceLap');
+    assert.equal(choices.children.length, 4); // auto + three complete laps
+    assert.match(choices.children[0].textContent, /Best valid · №2/);
+    assert.match(choices.children[3].textContent, /invalid/);
+    await p.click('lapCompare');
+    chooseReference(p, 'referenceLap', '3');
+    assert.equal(p.el('lapCompare')['aria-pressed'], 'true');
+    assert.equal(p.el('bestGas').textContent, ' / 80%');
+    assert.equal(p.el('bestDot').textContent, 'Reference · №3');
+    assert.equal(p.el('lapBestTime').textContent, '0:09.998');
+    assert.equal(p.el('lapDelta').textContent, '+0.244');
+    assert.equal(p.el('analysisTime').value, '0.1');
+    assert.equal(String(p.el('lapsValid').textContent), '2');
+    p.selectLanguage('ru');
+    assert.equal(choices.value, '3');
+    assert.match(choices.children[3].textContent, /вне зачёта/);
+    timeAt(p, 20.1);
+    assert.equal(p.el('lapCompare').disabled, true);
+    assert.equal(p.el('bestGas').textContent, '');
+    assert.match(p.el('comparisonNote').textContent, /один и тот же/);
+    chooseReference(p, 'referenceLap', '');
+    assert.equal(p.el('bestDot').textContent, 'Лучший · №2');
+    assert.equal(p.el('lapCompare').disabled, false);
+    assert.equal(p.el('bestGas').textContent, ' / 50%');
+});
+
+function comparisonRecording(start, speed, valid) {
+    const samples = [[start, speed, .2, .5, 0], [start + .2, speed + 10, .8, .1, 0]];
+    return {
+        durationSeconds: start + 10, nativeWheelSpeeds: true, trajectory: [], samples,
+        instruments: [[start, 0, -.2, .3], [start + .2, 0, -.5, .4]],
+        evoProgress: [[start, .11], [start + .2, .12]],
+        laps: [{number: 1, startSeconds: start, endSeconds: start + 10, complete: true, valid,
+            pit: false, lapTimeMs: valid ? 10000 : 9400}]
+    };
+}
+
+async function openTwoRuns(p) {
+    const main = descriptor('same', {source: 'mine', track: 'Imola', nativeWheelSpeeds: true, car: 'Porsche'});
+    const other = {...main, source: 'friend 1', imported: true, car: 'Mercedes', track: '  IMOLA '};
+    await p.ready({recording: status('IDLE')});
+    await p.history([main, other, {...other, source: 'other', track: 'Imola Short'},
+        {...other, source: 'rally', nativeWheelSpeeds: false}, {...other, source: 'bad', analysisAvailable: false}]);
+    await p.respond(p.take('/api/sessions/same/analysis?source=mine'), comparisonRecording(0, 100, true));
+    timeAt(p, .1);
+    return {main, other};
+}
+
+test('an imported lap with the same UUID and lap number stays independent of the primary run', async () => {
+    const p = page();
+    const {main} = await openTwoRuns(p);
+    const sources = p.el('referenceRecording');
+    assert.deepEqual(sources.children.map(o => o.value), ['mine/same', 'friend 1/same']);
+    assert.match(sources.children[1].textContent, /Imported.*Mercedes/);
+    assert.equal(p.requests.filter(r => r.url.includes('friend')).length, 0);
+    chooseReference(p, 'referenceRecording', 'friend 1/same');
+    const remote = comparisonRecording(70, 180, false);
+    remote.laps.push({...remote.laps[0], number: 2, valid: true, pit: true});
+    await p.respond(p.take('/api/sessions/same/analysis?source=friend%201'), remote);
+    assert.equal(p.el('referenceLap').children.length, 2);
+    assert.match(p.el('comparisonNote').textContent, /No valid laps/);
+    assert.equal(p.el('lapCompare').disabled, true);
+    chooseReference(p, 'referenceLap', '1');
+    assert.equal(activeKey(p), 'mine/same');
+    assert.equal(p.el('historyMine')['aria-pressed'], 'true');
+    assert.equal(p.el('lapCompare')['aria-pressed'], 'true');
+    assert.equal(p.el('bestSpeed').textContent, ' / 185 km/h');
+    assert.equal(p.el('lapDelta').textContent, '+0.600');
+    assert.equal(p.el('dashedSeries').textContent, 'Imported · №1');
+    assert.equal(p.el('lapBest').disabled, true);
+    await p.click('scopeAll');
+    await p.click('mapWidth200');
+    p.selectLanguage('ru');
+    assert.equal(p.el('bestDot').textContent, 'Загруженные · №1');
+    assert.equal(sources.value, 'friend 1/same');
+    assert.equal(p.el('analysisTime').value, '0.1');
+    await p.click('lapCompare');
+    assert.equal(p.el('bestSpeed').textContent, '');
+    await p.click('lapCompare');
+    assert.equal(p.el('bestSpeed').textContent, ' / 185 км/ч');
+    const refresh = p.click('refreshLibrary');
+    await p.history([main]);
+    await refresh;
+    assert.equal(sources.value, 'mine/same');
+    assert.equal(p.el('bestSpeed').textContent, '');
+    assert.equal(p.el('seriesKey').hidden, true);
+});
+
+test('failed and late reference loads never replace the active recording or resurrect a stale overlay', async () => {
+    const p = page({honorAbort: false});
+    await openTwoRuns(p);
+    const url = '/api/sessions/same/analysis?source=friend%201';
+    chooseReference(p, 'referenceRecording', 'friend 1/same');
+    await p.respond(p.take(url), {}, 404);
+    assert.equal(p.el('comparisonRetry').hidden, false);
+    assert.equal(activeKey(p), 'mine/same');
+    const retry = p.click('comparisonRetry');
+    const late = p.take(url);
+    chooseReference(p, 'referenceRecording', 'mine/same');
+    assert.equal(late.signal.aborted, true);
+    await p.respond(late, comparisonRecording(70, 210, true));
+    await retry;
+    assert.equal(p.el('referenceRecording').value, 'mine/same');
+    assert.equal(p.el('bestSpeed').textContent, '');
+    chooseReference(p, 'referenceRecording', 'friend 1/same');
+    await p.respond(p.take(url), comparisonRecording(70, 210, true));
+    assert.equal(p.el('bestSpeed').textContent, ' / 215 km/h');
+    chooseReference(p, 'referenceRecording', 'mine/same');
+    chooseReference(p, 'referenceRecording', 'friend 1/same');
+    const pending = p.take(url);
+    await p.fresh(status('RECORDING'));
+    assert.equal(pending.signal.aborted, true);
+    await p.respond(pending, comparisonRecording(70, 220, true));
+    assert.equal(p.el('comparisonPicker').hidden, true);
+});
+
+test('two drivers in the same car and lap retain their labels across categories and language changes', async () => {
+    const p = page();
+    await p.ready({recording: status('IDLE')});
+    const main = descriptor('p1', {source: 'mine', track: 'Imola', nativeWheelSpeeds: true, car: 'Porsche', nickname: 'urn'});
+    const other = {...main, id: 'p2', source: 'peer', imported: true, nickname: 'Пилот <7>'};
+    await p.history([main, other]);
+    await p.respond(p.take('/api/sessions/p1/analysis?source=mine'), comparisonRecording(0, 100, true));
+    assert.equal(historyRows(p)[0].children[1].children[1].textContent, 'urn');
+    const choices = p.el('referenceRecording').children;
+    assert.match(choices[0].textContent, /urn/);
+    assert.match(choices[1].textContent, /Imported.*Пилот <7>.*Porsche/);
+    chooseReference(p, 'referenceRecording', 'peer/p2');
+    await p.respond(p.take('/api/sessions/p2/analysis?source=peer'), comparisonRecording(70, 180, true));
+    p.selectLanguage('ru');
+    assert.equal(p.el('solidSeries').textContent, 'urn · №1');
+    assert.equal(p.el('dashedSeries').textContent, 'Пилот <7> · №1');
+    assert.equal(p.el('bestDot').textContent, 'Пилот <7> · №1');
+    assert.match(p.el('currentDot').textContent, /urn.*№1/);
+    assert.equal(activeKey(p), 'mine/p1');
 });
