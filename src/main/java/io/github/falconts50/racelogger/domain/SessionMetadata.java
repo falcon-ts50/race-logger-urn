@@ -7,6 +7,8 @@ public record SessionMetadata(String track, String car, Origin trackOrigin, Orig
                               TyreLabels tyres, @JsonInclude(JsonInclude.Include.NON_NULL) SteeringSettings simulatorSteering,
                               @JsonInclude(JsonInclude.Include.NON_EMPTY) String nickname) {
     public static final int MAX_NICKNAME_LENGTH = 32;
+    // The manual override is one field. EVO can supply two such fields separated by one space.
+    private static final int MAX_DRIVER_NAME_LENGTH = 2 * MAX_NICKNAME_LENGTH + 1;
 
     /** Lock-to-lock range in the simulator profile at capture time. The car may have a smaller soft stop. */
     public record SteeringSettings(int rangeDegrees, boolean softLock) {
@@ -58,7 +60,7 @@ public record SessionMetadata(String track, String car, Origin trackOrigin, Orig
         track = normalize(track);
         car = normalize(car);
         nickname = normalize(nickname);
-        if (nickname.length() > MAX_NICKNAME_LENGTH) nickname = "";
+        if (nickname.length() > MAX_DRIVER_NAME_LENGTH) nickname = "";
         trackOrigin = track.isEmpty() || trackOrigin == null ? Origin.UNKNOWN : trackOrigin;
         carOrigin = car.isEmpty() || carOrigin == null ? Origin.UNKNOWN : carOrigin;
     }

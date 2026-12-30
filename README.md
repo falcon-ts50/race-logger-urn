@@ -182,11 +182,11 @@ The debug switch enables local development controls. It does not create an admin
 
 When a nickname is available, new files use `YYYY-MM-DD_NNN_nickname_track_car` for the CSV, diagnostics and shared ZIP. Without one, the nickname and its separator are omitted. Use **1.0.2 or newer** to import a ZIP with a nickname. Existing files still work.
 
-Before each recording the logger looks for the local EVO profile's `nickname` or Rally's `playerNick`. Availability depends on the game version and profile. It never substitutes a first name, surname or account ID. To choose a public nickname, enter up to 32 characters under **Driver nickname and recording names**. This override survives restarts in the recording folder. Clear it to use the game again. Check the nickname before sharing a ZIP. Imported recordings retain their original labels.
+EVO uses the driver's in-game first and last name. If the HUD cannot be attributed to the player or has no name, the logger tries the local EVO profile and falls back to its `nickname`. Rally uses `playerNick`. Availability depends on the game version and profile. Account IDs are never used as labels. To choose a public nickname, enter up to 32 characters under **Driver nickname and recording names**. This override survives restarts in the recording folder. Clear it to use the game again. Check the nickname before sharing a ZIP. Imported recordings retain their original labels.
 
 ```text
-2026-12-03_001_Pilot7_Stage-1_Test-Car.csv
-2026-12-03_001_Pilot7_Stage-1_Test-Car-diagnostics.json
+2026-12-03_001_Alex-Seven_Stage-1_Test-Car.csv
+2026-12-03_001_Alex-Seven_Stage-1_Test-Car-diagnostics.json
 2026-12-03_002_Stage-1_Test-Car.csv
 ```
 
@@ -432,11 +432,11 @@ Chrome может заблокировать скачивание ZIP-архив
 
 Если известен ник, файлы CSV, диагностики и архив ZIP получают общую основу `YYYY-MM-DD_NNN_ник_трасса_машина`. Без ника остаётся прежняя схема. Для импорта ZIP с ником нужна версия **1.0.2 или новее**. Старые записи по-прежнему открываются.
 
-Перед каждым заездом логгер ищет `nickname` в локальном профиле EVO или `playerNick` в телеметрии Rally. Доступность зависит от версии игры и профиля. Имя, фамилию и идентификатор аккаунта логгер не подставляет. В разделе **«Ник пилота и названия записей»** можно задать свой ник до 32 символов. Он сохраняется в папке записей и после перезапуска. Очисти поле, чтобы снова брать ник из игры. Перед отправкой ZIP проверь, какой ник указан. У загруженных записей остаются исходные подписи.
+В EVO ником служат имя и фамилия пилота из игры. Если в телеметрии их нет или камера показывает чужую машину, логгер проверяет имя и фамилию в локальном профиле EVO, затем поле `nickname`. В Rally используется `playerNick`. Доступность зависит от версии игры и профиля. Идентификатор аккаунта в подпись не попадает. В разделе **«Ник пилота и названия записей»** можно задать свой ник до 32 символов. Он сохраняется в папке записей и после перезапуска. Очисти поле, чтобы снова брать ник из игры. Перед отправкой ZIP проверь, какой ник указан. У загруженных записей остаются исходные подписи.
 
 ```text
-2026-12-03_001_Pilot7_Stage-1_Test-Car.csv
-2026-12-03_001_Pilot7_Stage-1_Test-Car-diagnostics.json
+2026-12-03_001_Alex-Seven_Stage-1_Test-Car.csv
+2026-12-03_001_Alex-Seven_Stage-1_Test-Car-diagnostics.json
 2026-12-03_002_Stage-1_Test-Car.csv
 ```
 

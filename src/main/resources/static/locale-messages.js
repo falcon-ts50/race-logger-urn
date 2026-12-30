@@ -291,7 +291,7 @@ const uiRussian = Object.assign(Object.create(null), {
     "CSV rate (Hz)": "Частота записи CSV (Гц)",
     "Capture (Hz)": "Частота захвата (Гц)",
     "Driver nickname and recording names": "Ник пилота и названия записей",
-    "Leave the nickname blank to use the one from the game when available. A nickname you enter here (up to 32 characters) is saved across restarts. The nickname appears in new file names and shared ZIPs.": "Оставь поле пустым, чтобы взять ник из игры, если она его передаёт. Введённый вручную ник (до 32 символов) сохранится после перезапуска. Ник будет виден в именах новых файлов и в ZIP-архивах, которыми ты делишься.",
+    "Leave this blank to use the driver’s first and last name from EVO or the nickname from Rally when available. This label is visible in file names and shared ZIPs. A nickname entered here (up to 32 characters) replaces the game label and is saved across restarts.": "Если оставить поле пустым, логгер попробует взять имя и фамилию пилота из EVO или ник из Rally. Их увидит получатель ZIP. Свой ник до 32 символов заменит подпись из игры в новых файлах и сохранится после перезапуска.",
     "Leave track and car blank to use simulator names when available. Track and car overrides reset when the application restarts. Current and saved recordings keep their names.": "Оставь поля трассы и машины пустыми, чтобы взять названия из симулятора, если они доступны. После перезапуска введённые названия трассы и машины сбросятся. Имена текущей и сохранённых записей останутся прежними.",
     "Driver nickname": "Ник пилота",
     "Use game nickname": "Ник из игры",

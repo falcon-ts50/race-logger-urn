@@ -79,7 +79,9 @@ class RecordingArchiveTest {
         var store = source.recordings();
         var id = UUID.randomUUID();
         var settings = new SessionMetadata.SteeringSettings(900, true);
-        try (var writer = store.create(id, Instant.now(), SessionMetadata.unknown().withSimulatorSteering(settings))) {
+        String driver = "И".repeat(32) + " " + "Ф".repeat(32);
+        var metadata = SessionMetadata.unknown().withSimulatorSteering(settings).withNickname(driver);
+        try (var writer = store.create(id, Instant.now(), metadata)) {
             writer.write("0,1,0,0,10,2,900,0,0\n");
         }
         try (var other = store.create(UUID.randomUUID())) { other.write("unrelated"); }
@@ -115,6 +117,7 @@ class RecordingArchiveTest {
         assertThat(entry.imported()).isTrue();
         assertThat(entry.recording()).isEqualTo(store.descriptor(id));
         assertThat(entry.recording().metadata().simulatorSteering()).isEqualTo(settings);
+        assertThat(entry.recording().metadata().nickname()).isEqualTo(driver);
         var copy = restarted.resolve(entry.source());
         assertThat(Files.mismatch(copy.recordings().path(id), store.path(id))).isEqualTo(-1L);
         assertThat(Files.mismatch(copy.probes().finalizedCsv(id, now), probe)).isEqualTo(-1L);

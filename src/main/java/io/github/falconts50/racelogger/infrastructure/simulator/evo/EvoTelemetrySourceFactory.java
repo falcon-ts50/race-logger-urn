@@ -87,7 +87,7 @@ public final class EvoTelemetrySourceFactory implements TelemetrySourceFactory {
         @Override public SessionMetadata metadata() {
             String home = System.getProperty("user.home");
             var labels = vehicleMetadata();
-            return home == null || home.isBlank() ? labels : labels.withNickname(EvoDriverProfile.nickname(Path.of(home)));
+            return home == null || home.isBlank() ? labels : EvoDriverProfile.fillMissingDriver(labels, Path.of(home));
         }
 
         private SessionMetadata vehicleMetadata() {

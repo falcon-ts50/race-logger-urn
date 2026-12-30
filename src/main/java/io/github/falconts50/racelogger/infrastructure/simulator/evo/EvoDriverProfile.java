@@ -1,6 +1,8 @@
 package io.github.falconts50.racelogger.infrastructure.simulator.evo;
 
+import io.github.falconts50.racelogger.domain.SessionMetadata;
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
@@ -17,6 +19,23 @@ final class EvoDriverProfile {
 
     private EvoDriverProfile() {}
 
+    static String displayName(String first, String last) {
+        return (part(first) + " " + part(last)).strip();
+    }
+
+    private static String part(String value) {
+        return value.length() <= SessionMetadata.MAX_NICKNAME_LENGTH ? value.strip() : "";
+    }
+
+    private static String field(JsonNode profile, String key) {
+        var value = profile.get(key);
+        return value != null && value.isString() ? part(value.asString()) : "";
+    }
+
+    static SessionMetadata fillMissingDriver(SessionMetadata labels, Path home) {
+        return labels.nickname().isEmpty() ? labels.withNickname(nickname(home)) : labels;
+    }
+
     static String nickname(Path home) {
         try {
             Path folder = home.resolve("Saved Games").resolve("ACE");
@@ -27,9 +46,9 @@ final class EvoDriverProfile {
             try (var input = Files.newInputStream(profile, LinkOption.NOFOLLOW_LINKS)) {
                 byte[] bytes = input.readNBytes(MAX_BYTES + 1);
                 if (bytes.length > MAX_BYTES) return "";
-                var value = JSON.readTree(bytes).get("nickname");
-                // The public filename must never be inferred from real names or account identifiers.
-                return value != null && value.isString() ? value.asString() : "";
+                var profile = JSON.readTree(bytes);
+                String driver = displayName(field(profile, "first_name"), field(profile, "last_name"));
+                return driver.isEmpty() ? field(profile, "nickname") : driver;
             }
         } catch (IOException | RuntimeException ignored) {
             // Profile data and parser diagnostics may contain private information.

@@ -19,7 +19,7 @@ final class RecordingFileNames {
     static String csv(LocalDate date, int sequence, SessionMetadata metadata) {
         String key = reservation(date, sequence);
         String prefix = key.substring(0, key.length() - 5);
-        String nickname = label(metadata.nickname(), "", LABEL_UTF8_BYTES);
+        String nickname = driverLabel(metadata.nickname());
         if (!nickname.isEmpty()) prefix += "_" + nickname;
         // Reserve both separators and the longest sidecar suffix. Unnamed runs retain the original 96-byte limits.
         int available = MAX_FILE_UTF8_BYTES - prefix.getBytes(StandardCharsets.UTF_8).length - 2 - DIAGNOSTICS_SUFFIX.length();
@@ -29,6 +29,17 @@ final class RecordingFileNames {
     }
 
     static String diagnostics(String csv) { return csv.substring(0, csv.length() - 4) + DIAGNOSTICS_SUFFIX; }
+
+    private static String driverLabel(String name) {
+        int split = name.lastIndexOf(' ');
+        if (name.length() <= SessionMetadata.MAX_NICKNAME_LENGTH || split < 0)
+            return label(name, "", LABEL_UTF8_BYTES);
+        // A long first name must not take all the filename space from the surname.
+        String last = label(name.substring(split + 1), "", LABEL_UTF8_BYTES / 2);
+        String first = label(name.substring(0, split), "", LABEL_UTF8_BYTES - 1 - last.getBytes(StandardCharsets.UTF_8).length);
+        if (first.isEmpty()) return last;
+        return last.isEmpty() ? first : first + "-" + last;
+    }
 
     private static String label(String value, String fallback, int byteLimit) {
         String normalized = Normalizer.normalize(value == null ? "" : value, Normalizer.Form.NFKC);

@@ -249,6 +249,36 @@ class EvoPagesTest {
     }
 
     @Test
+    void joinsLivePlayerNameWithoutBorrowingSpectatorOrStaleHudLabels() {
+        try (var arena = Arena.ofConfined()) {
+            var page = arena.allocate(EvoPages.GRAPHICS_SIZE, 4);
+            page.set(INT, 4, 2);
+            page.setString(3020, "  Гонщик ");
+            page.setString(3053, " Семь ");
+            page.setString(3086, "Porsche");
+            assertThat(EvoPages.metadata(null, page).nickname()).isEmpty();
+            page.set(ValueLayout.JAVA_BYTE, 3852, (byte) 1);
+            assertThat(EvoPages.metadata(null, page).nickname()).isEqualTo("Гонщик Семь");
+            page.set(ValueLayout.JAVA_BYTE, 3852, (byte) 2);
+            assertThat(EvoPages.metadata(null, page).nickname()).isEmpty();
+            page.set(INT, 8, 41);
+            page.set(INT, 24, 41);
+            page.set(INT, 36, 7);
+            assertThat(EvoPages.metadata(null, page).nickname()).isEmpty();
+            page.set(INT, 20, 7);
+            assertThat(EvoPages.metadata(null, page))
+                    .isEqualTo(SessionMetadata.fromSimulator("", "Porsche").withNickname("Гонщик Семь"));
+            page.setString(3020, "");
+            assertThat(EvoPages.metadata(null, page).nickname()).isEqualTo("Семь");
+            page.setString(3020, "a".repeat(32));
+            page.setString(3053, "b".repeat(32));
+            assertThat(EvoPages.metadata(null, page).nickname()).isEqualTo("a".repeat(32) + " " + "b".repeat(32));
+            page.set(INT, 4, 1);
+            assertThat(EvoPages.metadata(null, page).nickname()).isEmpty();
+        }
+    }
+
+    @Test
     void readsOnlyConsistentAxleLabelsForLivePlayer() {
         try (var arena = Arena.ofConfined()) {
             var page = arena.allocate(EvoPages.GRAPHICS_SIZE, 4);

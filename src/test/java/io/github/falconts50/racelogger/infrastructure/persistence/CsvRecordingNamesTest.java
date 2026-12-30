@@ -79,6 +79,10 @@ class CsvRecordingNamesTest {
         var csv = RecordingFileNames.csv(LocalDate.parse("2026-12-03"), Integer.MAX_VALUE, metadata);
         assertThat(csv).startsWith("2026-12-03_2147483647_" + "名".repeat(32) + "_Т").endsWith("車.csv");
         assertThat(RecordingFileNames.diagnostics(csv).getBytes(StandardCharsets.UTF_8).length).isLessThan(255);
+        var driver = metadata.withNickname("名".repeat(32) + " " + "姓".repeat(32));
+        var namedCsv = RecordingFileNames.csv(LocalDate.parse("2026-12-03"), Integer.MAX_VALUE, driver);
+        assertThat(namedCsv).contains("名-姓").endsWith("車.csv");
+        assertThat(RecordingFileNames.diagnostics(namedCsv).getBytes(StandardCharsets.UTF_8).length).isLessThan(255);
     }
 
     @Test
