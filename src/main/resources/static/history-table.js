@@ -112,7 +112,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics, 
             const time = valid ? timeFormat.format(start) : '—';
             const stage = entry.track || entry.fileName || '—';
             const car = entry.car || '—';
-            const signature = JSON.stringify([day,time,stage,car]);
+            const signature = JSON.stringify([day,time,stage,car,entry.nickname || ""]);
             if (!groups.has(signature)) groups.set(signature, []);
             const item = {entry, day, time, stage, car, path: (entry.directory || '').split(/[\\/]+/).filter(Boolean), signature};
             groups.get(signature).push(item);
@@ -170,6 +170,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics, 
             append(button, 'span', '', time);
             const track = append(row, 'td', 'history-track');
             append(track, 'span', '', stage);
+            if (entry.nickname) append(track, 'span', 'history-secondary', entry.nickname);
             // Identical copies may have the same title and start time. Show just enough of the directory to tell them apart.
             const peers = groups.get(item.signature);
             let suffix = '';
@@ -202,7 +203,7 @@ function createRecordingHistory(open, clock, recordingUrl, downloadDiagnostics, 
             const duration = append(length, 'span');
             const mobileData = append(length, 'span', 'history-mobile-data');
             const data = append(row, 'td', 'history-data');
-            const metadata = [entry.car, tyres, time === '—' ? '' : time, suffix].filter(Boolean).join(' · ');
+            const metadata = [entry.nickname, entry.car, tyres, time === '—' ? '' : time, suffix].filter(Boolean).join(' · ');
             const label = [stage, metadata].filter(Boolean).join(' · ');
             button.setAttribute('aria-label', canOpen ? uiText('Open recording: {name}', {name: label}) : label);
             const files = append(row, 'td', 'history-files');

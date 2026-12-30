@@ -94,6 +94,54 @@ class RallyAnalysisReaderTest {
     }
 
     @Test
+    void longRunsKeepBriefSteeringCorrectionsAndBoundLinearInterpolationError() throws Exception {
+        var path = temp.resolve("rapid.csv");
+        double[] input = {0, 0, .04, .08, .1197, .16, -.12, -.06, 0, .0002, 0, 0};
+        try (var writer = Files.newBufferedWriter(path)) {
+            writer.write(HEADER);
+            for (int i = 0; i < input.length; i++) {
+                writer.write((i * 3_000_000L) + ",1,0,0,10,2,3100," + input[i] + ",40\n");
+            }
+            writer.write("36000000,1,0,0,10,2,3100,,40\n");
+            writer.write("39000000,1,0,0,10,2,3100,.4,40\n");
+            writer.write("3600000000000,1,0,0,10,2,3100,0,40\n");
+        }
+        var points = PrimaryAnalysisRows.index(path, Files.size(path), () -> false).steering();
+        assertThat(points).hasSizeLessThan(input.length + 2).contains(
+                new AnalysisData.SteeringPoint(.015, .16, 0), new AnalysisData.SteeringPoint(.018, -.12, 0),
+                new AnalysisData.SteeringPoint(.033, 0, 0), new AnalysisData.SteeringPoint(.039, .4, 1),
+                new AnalysisData.SteeringPoint(3600, 0, 2));
+        int right = 1;
+        for (int i = 0; i < input.length; i++) {
+            double time = i * 3 / 1000.0;
+            while (points.get(right).seconds() < time) right++;
+            var a = points.get(right - 1);
+            var b = points.get(right);
+            double fraction = (time - a.seconds()) / (b.seconds() - a.seconds());
+            assertThat(a.input() + fraction * (b.input() - a.input())).isCloseTo(input[i], offset(.001));
+        }
+    }
+
+    @Test
+    void noisyInputStaysBoundedAndQuietTimeRestoresDetailForLateReversals() throws Exception {
+        var path = temp.resolve("noise.csv");
+        try (var writer = Files.newBufferedWriter(path)) {
+            writer.write(HEADER);
+            for (int i = 0; i < 250_000; i++) {
+                writer.write((i * 3_000_000L) + ",1,0,0,10,2,3100," + (i % 2) + ",40\n");
+            }
+            writer.write("3599994000000,1,0,0,10,2,3100,0,40\n");
+            writer.write("3599997000000,1,0,0,10,2,3100,-.8,40\n");
+            writer.write("3600000000000,1,0,0,10,2,3100,0,40\n");
+        }
+        var points = PrimaryAnalysisRows.index(path, Files.size(path), () -> false).steering();
+        assertThat(points).hasSizeLessThan(200_000).endsWith(
+                new AnalysisData.SteeringPoint(3599.994, 0, 1),
+                new AnalysisData.SteeringPoint(3599.997, -.8, 1),
+                new AnalysisData.SteeringPoint(3600, 0, 1));
+    }
+
+    @Test
     void historyRecognizesPositionsInABoundedPrefixWithoutReadingTheFullChannelCapture() throws Exception {
         var probe = temp.resolve("probe.csv");
         var main = primary();

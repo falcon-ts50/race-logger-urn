@@ -57,7 +57,7 @@ class RecordingServiceTest {
                     @Override public SessionMetadata metadata() {
                         assertThat(Thread.currentThread()).isSameAs(owner);
                         metadataReads.incrementAndGet();
-                        return SessionMetadata.fromSimulator("Турини", "Test Car");
+                        return SessionMetadata.fromSimulator("Турини", "Test Car").withNickname("Game driver");
                     }
                     @Override public TelemetryFrame read() {
                         assertThat(Thread.currentThread()).isSameAs(owner);
@@ -103,6 +103,7 @@ class RecordingServiceTest {
             assertThat(persisted.settings()).isEqualTo(settings());
             assertThat(persisted.schemaVersion()).isEqualTo(2);
             assertThat(persisted.recordingFile().metadata().track()).isEqualTo("Турини");
+            assertThat(persisted.recordingFile().metadata().nickname()).isEqualTo("Game driver");
             assertThat(persisted.recordingFile().metadata().carOrigin()).isEqualTo(SessionMetadata.Origin.SIMULATOR);
             assertThat(persisted.recordingFile().fileName()).isEqualTo(store.path(id).getFileName().toString());
             assertThat(persisted.recordingFile().fileName()).contains("Турини", "Test-Car").doesNotContain(id.toString());
@@ -117,7 +118,7 @@ class RecordingServiceTest {
     @Test
     void userLabelsAreSnapshottedAtStartBeforeOptionalMetadataIsRead() throws Exception {
         var labels = new RecordingLabelsService();
-        labels.update(new RecordingLabelsService.Labels("First track", ""));
+        labels.update(new RecordingLabelsService.Labels("First track", "", "First driver"));
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var factory = new TelemetrySourceFactory() {
@@ -133,7 +134,8 @@ class RecordingServiceTest {
                             Thread.currentThread().interrupt();
                             throw new IllegalStateException(interrupted);
                         }
-                        return SessionMetadata.fromSimulator("Game track", "Game car").withTyres("", "Front", "Rear");
+                        return SessionMetadata.fromSimulator("Game track", "Game car")
+                                .withTyres("", "Front", "Rear").withNickname("Game driver");
                     }
                     @Override public TelemetryFrame read() {
                         return new TelemetryFrame(++id, .5f, 0, 20, 3, 5000, 0, 50);
@@ -147,7 +149,7 @@ class RecordingServiceTest {
         try {
             var id = UUID.fromString(service.start().recordingId());
             assertThat(entered.await(3, TimeUnit.SECONDS)).isTrue();
-            labels.update(new RecordingLabelsService.Labels("Next track", "Next car"));
+            labels.update(new RecordingLabelsService.Labels("Next track", "Next car", "Next driver"));
             release.countDown();
             await(() -> service.status().samples() >= 5);
             service.stop();
@@ -156,6 +158,7 @@ class RecordingServiceTest {
             var metadata = store.readDiagnostics(id).recordingFile().metadata();
             assertThat(metadata.tyres()).isEqualTo(new SessionMetadata.TyreLabels("", "Front", "Rear"));
             assertThat(metadata.track()).isEqualTo("First track");
+            assertThat(metadata.nickname()).isEqualTo("First driver");
             assertThat(metadata.trackOrigin()).isEqualTo(SessionMetadata.Origin.USER);
             assertThat(metadata.car()).isEqualTo("Game car");
             assertThat(metadata.carOrigin()).isEqualTo(SessionMetadata.Origin.SIMULATOR);

@@ -1,6 +1,14 @@
-# Steering data in 1.0.1
+# Steering data in 1.0.2
 
-Both games retain the primary `steering_raw` channel. The separate `steeringDegrees` analysis series contains tuples of recording seconds, signed degrees from centre and segment number. The viewer uses the nearest retained HUD value within a continuous segment. The drawing of the front wheels remains schematic.
+Both games retain the primary `steering_raw` channel. The separate `steeringDegrees` analysis series contains tuples of recording seconds, signed degrees from centre and segment number. The drawing of the front wheels remains schematic.
+
+## Replay on long recordings
+
+- **EVO degrees.** The server keeps the first reading, each change and the last reading in a continuous span. The dashboard shows the most recent reading at or before the cursor within that span, including on backward seeks. It never advances to the next angle early. Gaps and the end of the span stop the hold.
+- **Normalized input in both games.** The dashboard linearly interpolates between real samples. During reduction, the server tracks which slopes from the last retained point fit the intermediate samples within 0.001 of normalized input (0.1 percentage point). When a new endpoint falls outside that range, it retains the preceding sample and starts a new line. The same input drives percentage, wheel drawing and estimated angles.
+- **Limits.** Both channels check continuity on every CSV row. Each has a separate budget of 147,456 points plus 72,000 released over the duration of the recording. This covers an hour of 60 changes per second. Extremely dense or noisy streams can temporarily revert to periodic sampling until the budget recovers. The interpolation tolerance applies during adaptive sampling. Each series has a hard ceiling of 245,760 points including segment boundaries.
+
+Reduction only affects the analysis response. Recording and ZIP formats are unchanged. Reopening an existing run rebuilds the series from the CSV.
 
 ## EVO
 
@@ -18,4 +26,4 @@ On Windows the optional profile source is `%LOCALAPPDATA%\acr\Saved\SaveGames\Pl
 
 If the HUD angle is unavailable, the viewer can estimate the angle as `steering_raw × rangeDegrees / 2`. A valid local override for this recording takes priority over the saved Rally range. A missing range or missing input leaves the estimate blank. The override stays in the browser.
 
-The Windows package tests use synthetic game pages and a temporary synthetic save. The [in-game check](RELEASE-1.0.1.md) is still needed on the installed builds.
+The Windows package tests use synthetic game pages and a temporary synthetic save. Use the [replay check](RELEASE-1.0.2.md) for this patch and the [in-game check](RELEASE-1.0.1.md) when validating a new simulator build.

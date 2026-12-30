@@ -26,6 +26,7 @@ import static io.github.falconts50.racelogger.infrastructure.analysis.RallyAnaly
 final class PrimaryAnalysisRows {
     private static final int MAX_CHECKPOINTS = 256;
     private static final int NATIVE_LIMIT = 8192;
+    private static final int STEERING_INTERVALS = 72_000;
 
     private PrimaryAnalysisRows() {}
 
@@ -171,10 +172,9 @@ final class PrimaryAnalysisRows {
         double duration = lastTimestamp(path);
         var buckets = new Buckets(0, duration);
         var gears = new ArrayList<double[]>();
-        var engine = new DisplaySeries<EnginePoint>(Math.max(.1, duration / 36_000),
+        var engine = new DisplaySeries<EnginePoint>(Sampling.PERIODIC, Math.max(.1, duration / 36_000),
                 (time, value, segment) -> new EnginePoint(time, (int) value, segment));
-        // Retain every native steering sample on short runs, about 20 Hz on a full hour.
-        var steering = new DisplaySeries<SteeringPoint>(duration / 72_000, SteeringPoint::new);
+        var steering = new DisplaySeries<SteeringPoint>(Sampling.LINEAR, duration / STEERING_INTERVALS, SteeringPoint::new);
         var angles = new EvoSteering(duration);
         var checkpoints = new ArrayList<Checkpoint>();
         long stride = Math.max(64 * 1024L, 1 + size / MAX_CHECKPOINTS);
@@ -246,7 +246,7 @@ final class PrimaryAnalysisRows {
         private boolean moved, nonZero;
 
         EvoSteering(double duration) {
-            series = new DisplaySeries<>(duration / 72_000,
+            series = new DisplaySeries<>(Sampling.STEP, duration / STEERING_INTERVALS,
                     (time, value, segment) -> new SteeringDegreesPoint(time, (int) value, segment));
         }
 
@@ -290,34 +290,76 @@ final class PrimaryAnalysisRows {
         T create(double seconds, double value, int segment);
     }
 
+    private enum Sampling { PERIODIC, STEP, LINEAR }
+
     // Sample channels independently of the pedal envelope, which can retain few rows at full throttle.
-    // Keep the boundaries of each uninterrupted span and limit even pathological imported streams.
+    // Test gaps on every source row, including those omitted from the response.
     private static final class DisplaySeries<T> {
-        private static final int MAX_POINTS = 98_304;
+        // Enough for 60 HUD changes/s for a full hour, with separate room for span endpoints.
+        private static final int CHANGE_BUDGET = 147_456;
+        private static final int PERIODIC_LIMIT = 98_304;
+        private static final double INPUT_TOLERANCE = .001; // 0.1 percentage point
         private final ArrayList<T> points = new ArrayList<>();
+        private final Sampling sampling;
         private final double interval;
+        private final int limit;
         private final PointFactory<T> factory;
-        private double lastTime = -1, emittedTime = -1, lastValue;
+        private double lastTime = -1, emittedTime = -1, lastValue, emittedValue;
+        private double minSlope, maxSlope;
         private int segment;
 
-        DisplaySeries(double interval, PointFactory<T> factory) {
+        DisplaySeries(Sampling sampling, double interval, PointFactory<T> factory) {
+            this.sampling = sampling;
+            limit = sampling == Sampling.PERIODIC ? PERIODIC_LIMIT : CHANGE_BUDGET + PERIODIC_LIMIT;
             this.interval = interval;
             this.factory = factory;
         }
 
         void add(double time, double value) {
-            if (points.size() >= MAX_POINTS) return;
+            if (points.size() >= limit) return;
             if (!Double.isFinite(value) || time - lastTime > GAP_SECONDS) closeSpan();
             if (!Double.isFinite(value)) return;
-            boolean first = lastTime < 0;
+            boolean keep = lastTime < 0 || retain(time, value);
             lastTime = time;
             lastValue = value;
-            if (first || time - emittedTime >= interval) emit();
+            if (keep) emit();
+        }
+
+        private boolean retain(double time, double value) {
+            if (sampling == Sampling.PERIODIC) return time - emittedTime >= interval;
+            // Keep a rolling reserve for the rest of the run. Only sustained noise exhausts
+            // it, and quiet sections restore the budget for later changes.
+            boolean limited = points.size() >= CHANGE_BUDGET
+                    && (interval == 0 || points.size() - CHANGE_BUDGET >= time / interval);
+            if (sampling == Sampling.STEP) {
+                // A HUD value takes effect at its own timestamp, even for a one-frame correction.
+                return value != emittedValue && (!limited || time - emittedTime >= interval);
+            }
+            if (limited) return time - emittedTime >= interval;
+            checkLine(time, value);
+            return time - lastTime >= interval; // retain native samples on short recordings
+        }
+
+        // The browser interpolates normalized inputs. Each skipped sample narrows the allowed
+        // slopes from the last emitted point. When the line no longer fits, keep the previous
+        // real sample (the last valid endpoint) and start a new line there.
+        private void checkLine(double time, double value) {
+            if (time <= emittedTime) return;
+            double slope = (value - emittedValue) / (time - emittedTime);
+            if (slope < minSlope || slope > maxSlope) emit();
+            double dt = time - emittedTime;
+            if (dt <= 0) return;
+            double delta = value - emittedValue;
+            minSlope = Math.max(minSlope, (delta - INPUT_TOLERANCE) / dt);
+            maxSlope = Math.min(maxSlope, (delta + INPUT_TOLERANCE) / dt);
         }
 
         private void emit() {
-            if (points.size() < MAX_POINTS) points.add(factory.create(lastTime, lastValue, segment));
+            if (points.size() < limit) points.add(factory.create(lastTime, lastValue, segment));
             emittedTime = lastTime;
+            emittedValue = lastValue;
+            minSlope = Double.NEGATIVE_INFINITY;
+            maxSlope = Double.POSITIVE_INFINITY;
         }
 
         private void closeSpan() {

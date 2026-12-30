@@ -38,6 +38,61 @@ class StaticMetadataPrefixTest {
     }
 
     @Test
+    void readsOnlyTheNicknameAndNeverFallsBackToPersonalNames() {
+        byte[] data = Arrays.copyOf(prefix("Stage", "Car"), 398);
+        putWide(data, 200, "Private first name");
+        putWide(data, 266, "Private family name");
+        var page = MemorySegment.ofArray(data).asReadOnly();
+        var labels = SessionMetadata.fromSimulator("Stage", "Car");
+        assertThat(StaticMetadataPrefix.read(page)).isEqualTo(labels);
+
+        putWide(data, 332, "Пилот 🏁");
+        var observed = StaticMetadataPrefix.read(page);
+        assertThat(observed).isEqualTo(labels.withNickname("Пилот 🏁"));
+        assertThat(observed.withSimulatorSteering(new SessionMetadata.SteeringSettings(900, true))
+                .withTyres("Gravel", "", "").nickname()).isEqualTo("Пилот 🏁");
+        byte[] changed = data.clone();
+        changed[200] ^= 1;
+        changed[266] ^= 1;
+        assertThat(StaticMetadataPrefix.parse(data, changed)).isEqualTo(observed);
+
+        putWide(data, 332, "");
+        assertThat(StaticMetadataPrefix.read(page)).isEqualTo(labels);
+    }
+
+    @Test
+    void truncatedOrChangingNicknameDoesNotDiscardTheStablePrefix() {
+        byte[] data = Arrays.copyOf(prefix("Stage", "Car"), 398);
+        putWide(data, 332, "r".repeat(32));
+        var page = MemorySegment.ofArray(data);
+        var labels = SessionMetadata.fromSimulator("Stage", "Car");
+        assertThat(StaticMetadataPrefix.read(page).nickname()).isEqualTo("r".repeat(32));
+        for (int length : new int[]{200, 332, 397}) {
+            assertThat(StaticMetadataPrefix.read(page.asSlice(0, length))).isEqualTo(labels);
+            assertThat(StaticMetadataPrefix.parse(data, Arrays.copyOf(data, length))).isEqualTo(labels);
+        }
+        byte[] changed = data.clone();
+        changed[332] ^= 1;
+        assertThat(StaticMetadataPrefix.parse(data, changed)).isEqualTo(labels);
+        changed[68] ^= 1;
+        assertThat(StaticMetadataPrefix.parse(data, changed)).isEqualTo(SessionMetadata.unknown());
+    }
+
+    @Test
+    void ignoresUnterminatedMalformedAndControlFilledNicknames() {
+        byte[] data = Arrays.copyOf(prefix("Stage", "Car"), 398);
+        var page = MemorySegment.ofArray(data);
+        var labels = SessionMetadata.fromSimulator("Stage", "Car");
+        putWide(data, 332, "line\nbreak");
+        assertThat(StaticMetadataPrefix.read(page)).isEqualTo(labels);
+        Arrays.fill(data, 332, 398, (byte) 0);
+        data[333] = (byte) 0xd8;
+        assertThat(StaticMetadataPrefix.read(page)).isEqualTo(labels);
+        Arrays.fill(data, 332, 398, (byte) 65);
+        assertThat(StaticMetadataPrefix.read(page)).isEqualTo(labels);
+    }
+
+    @Test
     void allowsUnpopulatedVersionAndCountFieldsWithoutInventingNames() {
         byte[] data = prefix("", "Lancia 037");
         Arrays.fill(data, 0, 68, (byte) 0);

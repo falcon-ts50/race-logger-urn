@@ -17,8 +17,8 @@
     --load-decel: #316bb2;
     --load-neutral: #33814f;
     --load-accel: #c04b3c;
-    --gas: var(--load-accel);
-    --brake: var(--load-decel);
+    --gas: #08753e;
+    --brake: #bb2831;
     --chart-grid: #c1cdc4;
     --chart-axis: #2c3c36;
     --chart-window: rgba(23, 108, 88, .16);
@@ -55,6 +55,8 @@
     --load-decel: #75aff7;
     --load-neutral: #6abe8b;
     --load-accel: #f07f6a;
+    --gas: #49de84;
+    --brake: #ff7679;
     --chart-grid: #485655;
     --chart-axis: #d8e3dd;
     --chart-window: rgba(128, 216, 190, .17);
@@ -109,6 +111,8 @@ h2, summary { font-size: 17px; font-weight: 650; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 12px; }
 .metric { padding: 14px; background: var(--plot-bg); border-radius: 5px; }
 .metric strong { display: block; font-size: 26px; margin-top: 8px; }
+#gas { color: var(--gas); }
+#brake { color: var(--brake); }
 button {
     font: inherit; padding: 9px 16px; border: 1px solid transparent; border-radius: 5px;
     background: var(--accent); color: var(--on-accent); cursor: pointer; margin-right: 8px;

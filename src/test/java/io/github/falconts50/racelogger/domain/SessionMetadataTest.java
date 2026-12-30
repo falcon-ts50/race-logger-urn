@@ -7,6 +7,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class SessionMetadataTest {
     @Test
+    void nicknameIsOptionalAndSurvivesAllOtherMetadataUpdates() {
+        var settings = new SessionMetadata.SteeringSettings(900, true);
+        var metadata = SessionMetadata.fromSimulator("Imola", "Porsche").withNickname("  Пилот / 7  ")
+                .withOverrides("Test", null).withTyres("Slick", "", "").withSimulatorSteering(settings);
+
+        assertThat(metadata.nickname()).isEqualTo("Пилот / 7");
+        var unnamed = new SessionMetadata("Test", "Porsche", USER, SIMULATOR, metadata.tyres(), settings);
+        assertThat(metadata.withNickname(null)).isEqualTo(unnamed);
+        assertThat(unnamed.nickname()).isEmpty();
+        assertThat(metadata.withNickname("Я".repeat(32)).nickname()).isEqualTo("Я".repeat(32));
+        for (String invalid : new String[]{"  ", "Пилот\n7", "name\u202e", "x".repeat(66)}) {
+            assertThat(metadata.withNickname(invalid)).isEqualTo(unnamed);
+        }
+    }
+
+    @Test
+    void preservesBothFullLengthGameNameFieldsWhenEditingSessionLabels() {
+        String driver = "И".repeat(32) + " " + "Ф".repeat(32);
+        var metadata = SessionMetadata.fromSimulator("Imola", "Porsche").withNickname(driver);
+        assertThat(metadata.withOverrides("Track", "").nickname()).isEqualTo(driver);
+        assertThat(metadata.withNickname(driver + "Я").nickname()).isEmpty();
+    }
+
+    @Test
     void preservesPrintableUnicodeLabelsAndTheirOriginWithoutEscapingFileNames() {
         SessionMetadata metadata = SessionMetadata.fromSimulator("  Col de la Déroute / 2  ", "Škoda: 130 RS 🏁");
 

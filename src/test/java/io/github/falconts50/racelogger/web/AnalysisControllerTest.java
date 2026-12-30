@@ -42,6 +42,7 @@ class AnalysisControllerTest {
         var recent = UUID.randomUUID();
         // Reserve earlier, but actually start later than the legacy recording.
         try (var out = recordings.create(recent, earlier.minusSeconds(60), SessionMetadata.fromSimulator("Hill Climb", "Rally Car")
+                .withNickname("Пилот 7")
                 .withSimulatorSteering(new SessionMetadata.SteeringSettings(1080, true))
                 .withTyres("Gravel", "", "").withOverrides("Hill Climb", ""))) {
             out.write("1000000,1,0.3,0,20,3,4500,0,65\n");
@@ -61,6 +62,7 @@ class AnalysisControllerTest {
         assertThat(all.recordings()).hasSize(4);
         var byId = all.recordings().stream().collect(java.util.stream.Collectors.toMap(row -> row.session().id(), row -> row));
         assertThat(byId.get(recent).analysisAvailable()).isTrue();
+        assertThat(byId.get(recent).session().nickname()).isEqualTo("Пилот 7");
         assertThat(byId.get(recent).diagnosticsFileName()).isEqualTo(recordings.descriptor(recent).diagnosticsFileName());
         assertThat(byId.get(legacy).legacy()).isTrue();
         assertThat(byId.get(interrupted).analysisAvailable()).isFalse();
@@ -71,6 +73,7 @@ class AnalysisControllerTest {
 
         var history = controller.sessions();
         assertThat(history).extracting(AnalysisController.Session::id).containsExactly(recent, legacy);
+        assertThat(history).extracting(AnalysisController.Session::nickname).containsExactly("Пилот 7", "");
         assertThat(history.getFirst().quality().queueDrops()).isEqualTo(2);
         assertThat(history.getLast().quality()).isNull();
         assertThat(history.getFirst().track()).isEqualTo("Hill Climb");
@@ -132,6 +135,23 @@ class AnalysisControllerTest {
         AnalysisController.groupAdjacentEvoSegments(isolated);
         assertThat(isolated).extracting(AnalysisController.HistoryEntry::sessionGroupId)
                 .containsExactly(earlierId.toString(), null, null);
+    }
+
+    @Test
+    void groupsEvoFragmentsOnlyWhenTheRecordedNicknamesMatch() {
+        var time = Instant.parse("2026-12-30T12:15:14Z");
+        var entries = new java.util.ArrayList<AnalysisController.HistoryEntry>();
+        for (String nickname : new String[]{"urn", "urn", "Пилот 7", ""}) {
+            var session = new AnalysisController.Session(UUID.randomUUID(), "evo.csv",
+                    time.plusSeconds(60L * entries.size()), "local", directory.toString(),
+                    "Imola", "Porsche", 50., true, true, null, null, nickname);
+            entries.add(new AnalysisController.HistoryEntry(session, true, true, "", false));
+        }
+        AnalysisController.groupAdjacentEvoSegments(entries);
+        assertThat(entries).extracting(AnalysisController.HistoryEntry::segmentCount)
+                .containsExactly(2, 2, 1, 1);
+        assertThat(entries).extracting(row -> row.session().nickname())
+                .containsExactly("urn", "urn", "Пилот 7", "");
     }
 
     @Test

@@ -70,6 +70,31 @@ class EvoSteeringAnalysisTest {
                 new SteeringDegreesPoint(.33, 150, 2));
     }
 
+    @Test
+    void keepsEveryHudChangeAndSpanEndInsideOneFormerSamplingInterval() throws Exception {
+        var path = temp.resolve("reversal.csv");
+        try (var writer = Files.newBufferedWriter(path)) {
+            writer.write(RecordingCsvFormat.EVO_STEERING.header());
+            writer.newLine();
+            sample(writer, 0, 1, -.02f, -7);
+            sample(writer, 3, 1, -.01f, -7);
+            sample(writer, 12, 2, 0, 0);
+            sample(writer, 28, 3, .08f, 22);
+            sample(writer, 31, 3, .04f, 22);
+            sample(writer, 44, 4, -.02f, -7);
+            sample(writer, 47, 4, -.02f, -7);
+            sample(writer, 50, 5, -.02f, null);
+            sample(writer, 53, 6, -.02f, -7);
+            sample(writer, 3_600_000, 7, .1f, 27);
+        }
+        var index = PrimaryAnalysisRows.index(path, Files.size(path), () -> false);
+        assertThat(index.steeringDegrees()).containsExactly(
+                new SteeringDegreesPoint(0, -7, 0), new SteeringDegreesPoint(.012, 0, 0),
+                new SteeringDegreesPoint(.028, 22, 0), new SteeringDegreesPoint(.044, -7, 0),
+                new SteeringDegreesPoint(.047, -7, 0), new SteeringDegreesPoint(.053, -7, 1),
+                new SteeringDegreesPoint(3600, 27, 2));
+    }
+
     private static void sample(BufferedWriter writer, int ms, int packet, float input, Integer degrees) throws IOException {
         var hud = new TelemetryFrame.EvoDiagnostics(packet, 2, 0, ms, 0, 0, 0, 1,
                 false, false, false, 0, true, 0, 0, 0, 0, 0, 0);

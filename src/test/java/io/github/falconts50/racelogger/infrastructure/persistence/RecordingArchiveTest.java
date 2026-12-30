@@ -12,6 +12,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -38,13 +39,49 @@ class RecordingArchiveTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"", "Пилот 7"})
+    void sharesOptionalDriverNameWithoutRenamingOlderArchives(String nickname) throws Exception {
+        var source = library("sender").resolve(null);
+        var store = source.recordings();
+        var id = UUID.randomUUID();
+        var now = Instant.now();
+        var metadata = SessionMetadata.fromSimulator("Imola", "Porsche").withNickname(nickname);
+        try (var writer = store.create(id, now, metadata)) {
+            writer.write("0,1,0,0,10,2,900,0,0\n");
+        }
+        var status = new RecordingStatus(RecordingStatus.State.COMPLETED, id.toString(), 1, 0, 0, 0,
+                1, "Done", null, null);
+        store.saveDiagnostics(id, new SessionDiagnostics(2, id.toString(), null, now, now, now,
+                null, null, status, store.descriptor(id)));
+        var archive = RecordingArchive.prepare(source, id);
+        var json = new String(archive.metadata(), StandardCharsets.UTF_8);
+        if (nickname.isEmpty()) {
+            assertThat(json).doesNotContain("\"nickname\"");
+            assertThat(archive.name()).endsWith("_001_Imola_Porsche.zip");
+        } else {
+            assertThat(json).contains("\"nickname\"");
+            assertThat(archive.name()).endsWith("_001_Пилот-7_Imola_Porsche.zip");
+        }
+
+        var target = library("recipient");
+        var bytes = share(source, id);
+        target.archives().save(new ByteArrayInputStream(bytes), () -> false);
+        var entry = target.history().recordings().getFirst();
+        assertThat(entry.recording()).isEqualTo(store.descriptor(id));
+        assertThat(target.resolve(entry.source()).recordings().readDiagnostics(id).recordingFile().metadata())
+                .isEqualTo(metadata);
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void roundTripIncludesOnlySelectedRunAndFinalizedProbeAndSurvivesRestart(boolean compact) throws Exception {
         var source = library("sender").resolve(null);
         var store = source.recordings();
         var id = UUID.randomUUID();
         var settings = new SessionMetadata.SteeringSettings(900, true);
-        try (var writer = store.create(id, Instant.now(), SessionMetadata.unknown().withSimulatorSteering(settings))) {
+        String driver = "И".repeat(32) + " " + "Ф".repeat(32);
+        var metadata = SessionMetadata.unknown().withSimulatorSteering(settings).withNickname(driver);
+        try (var writer = store.create(id, Instant.now(), metadata)) {
             writer.write("0,1,0,0,10,2,900,0,0\n");
         }
         try (var other = store.create(UUID.randomUUID())) { other.write("unrelated"); }
@@ -80,6 +117,7 @@ class RecordingArchiveTest {
         assertThat(entry.imported()).isTrue();
         assertThat(entry.recording()).isEqualTo(store.descriptor(id));
         assertThat(entry.recording().metadata().simulatorSteering()).isEqualTo(settings);
+        assertThat(entry.recording().metadata().nickname()).isEqualTo(driver);
         var copy = restarted.resolve(entry.source());
         assertThat(Files.mismatch(copy.recordings().path(id), store.path(id))).isEqualTo(-1L);
         assertThat(Files.mismatch(copy.probes().finalizedCsv(id, now), probe)).isEqualTo(-1L);
@@ -144,6 +182,7 @@ class RecordingArchiveTest {
         var zip = Files.write(downloads.resolve("legacy.zip"), bytes);
         var entry = target.history().recordings().getFirst();
         assertThat(entry.recording().legacy()).isTrue();
+        assertThat(entry.recording().metadata().nickname()).isEmpty();
         assertThat(entry.recording().id()).isEqualTo(id);
         var preview = RecordingDeletion.preview(target, entry.source(), id, () -> false, "legacy.zip");
         assertThat(preview.download().path()).isEqualTo(zip.toString());
