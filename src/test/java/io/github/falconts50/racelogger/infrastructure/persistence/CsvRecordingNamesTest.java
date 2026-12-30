@@ -55,6 +55,33 @@ class CsvRecordingNamesTest {
     }
 
     @Test
+    void nicknameIsEscapedOnlyInFileNamesAndSurvivesRestart() throws Exception {
+        var store = store();
+        UUID id = UUID.randomUUID();
+        var metadata = SessionMetadata.fromSimulator("Imola", "Porsche").withNickname("../Пилот\\7:*?");
+        try (var ignored = store.create(id, START, metadata)) { }
+
+        var restarted = store();
+        var descriptor = restarted.descriptor(id);
+        assertThat(descriptor.metadata()).isEqualTo(metadata);
+        assertThat(descriptor.fileName()).isEqualTo("2026-12-03_001_Пилот-7_Imola_Porsche.csv");
+        assertThat(descriptor.diagnosticsFileName()).isEqualTo("2026-12-03_001_Пилот-7_Imola_Porsche-diagnostics.json");
+        assertThat(restarted.path(id).getParent()).isEqualTo(temp);
+        assertThat(RecordingFileNames.csv(descriptor.recordingDate(), 2, metadata.withNickname("ＣＯＮ")))
+                .isEqualTo("2026-12-03_002_label-CON_Imola_Porsche.csv");
+        assertThat(RecordingFileNames.csv(descriptor.recordingDate(), 3, metadata.withNickname("../")))
+                .isEqualTo("2026-12-03_003_Imola_Porsche.csv");
+    }
+
+    @Test
+    void nicknameLeavesRoomForUnicodeLabelsAndTheLongestSidecarSuffix() {
+        var metadata = SessionMetadata.fromSimulator("Т".repeat(128), "車".repeat(128)).withNickname("名".repeat(32));
+        var csv = RecordingFileNames.csv(LocalDate.parse("2026-12-03"), Integer.MAX_VALUE, metadata);
+        assertThat(csv).startsWith("2026-12-03_2147483647_" + "名".repeat(32) + "_Т").endsWith("車.csv");
+        assertThat(RecordingFileNames.diagnostics(csv).getBytes(StandardCharsets.UTF_8).length).isLessThan(255);
+    }
+
+    @Test
     void choosesDateAtRequestTimeInConfiguredClockZoneAndRestartsCounterAtMidnight() throws Exception {
         var store = store();
         UUID before = UUID.randomUUID();

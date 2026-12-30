@@ -24,15 +24,27 @@ final class StaticMetadataPrefix {
     private static final int NAME_CHARACTERS = 33;
     private static final int CAR_OFFSET = 68;
     private static final int TRACK_OFFSET = 134;
+    // Candidate playerNick[33] follows two private WCHAR[33] fields. Skip both entirely.
+    // AC-compatible Rally field order: https://github.com/nobonobo/ac-telemetry/blob/main/static.go
+    private static final int NICKNAME_OFFSET = 332;
+    static final int SIZE_WITH_NICKNAME = NICKNAME_OFFSET + 2 * NAME_CHARACTERS;
     // Conservative corruption filter, not an asserted simulator limit.
     private static final int MAX_PLAUSIBLE_HEADER_COUNT = 10_000;
 
     static SessionMetadata read(MemorySegment memory) {
         if (memory.byteSize() < SIZE) return SessionMetadata.unknown();
-        byte[] before = memory.asSlice(0, SIZE).toArray(ValueLayout.JAVA_BYTE);
+        byte[] before = snapshot(memory);
         VarHandle.fullFence();
-        byte[] after = memory.asSlice(0, SIZE).toArray(ValueLayout.JAVA_BYTE);
-        return parse(before, after);
+        return parse(before, snapshot(memory));
+    }
+
+    private static byte[] snapshot(MemorySegment memory) {
+        if (memory.byteSize() < SIZE_WITH_NICKNAME) return memory.asSlice(0, SIZE).toArray(ValueLayout.JAVA_BYTE);
+        byte[] bytes = new byte[SIZE_WITH_NICKNAME];
+        var target = MemorySegment.ofArray(bytes);
+        MemorySegment.copy(memory, 0, target, 0, SIZE);
+        MemorySegment.copy(memory, NICKNAME_OFFSET, target, NICKNAME_OFFSET, SIZE_WITH_NICKNAME - NICKNAME_OFFSET);
+        return bytes;
     }
 
     static SessionMetadata parse(byte[] before, byte[] after) {
@@ -48,8 +60,12 @@ final class StaticMetadataPrefix {
                 || sessionCount < 0 || sessionCount > MAX_PLAUSIBLE_HEADER_COUNT
                 || carCount < 0 || carCount > MAX_PLAUSIBLE_HEADER_COUNT) return SessionMetadata.unknown();
 
-        return SessionMetadata.fromSimulator(wideString(before, TRACK_OFFSET, NAME_CHARACTERS),
+        var labels = SessionMetadata.fromSimulator(wideString(before, TRACK_OFFSET, NAME_CHARACTERS),
                 wideString(before, CAR_OFFSET, NAME_CHARACTERS));
+        if (before.length < SIZE_WITH_NICKNAME || after.length < SIZE_WITH_NICKNAME
+                || !Arrays.equals(before, NICKNAME_OFFSET, SIZE_WITH_NICKNAME, after, NICKNAME_OFFSET, SIZE_WITH_NICKNAME))
+            return labels;
+        return labels.withNickname(wideString(before, NICKNAME_OFFSET, NAME_CHARACTERS));
     }
 
     private static boolean plausibleVersion(String version) {
