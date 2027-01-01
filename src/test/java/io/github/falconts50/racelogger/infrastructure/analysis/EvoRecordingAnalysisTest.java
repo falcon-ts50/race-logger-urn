@@ -149,6 +149,31 @@ class EvoRecordingAnalysisTest {
         assertThat(reader.detail(store.path(id), null, .1, () -> false).wheels()).hasSize(3);
     }
 
+    @ParameterizedTest
+    @EnumSource(value = RecordingCsvFormat.class, names = {"EVO_DIAGNOSTIC", "EVO_EXTENDED", "EVO_STEERING"})
+    void leftAndRightTurnsGiveOutwardLoadsOnBothTrajectoryAndInstruments(RecordingCsvFormat format) throws Exception {
+        var path = directory.resolve("lateral.csv");
+        // Left turn, right turn, straight, missing channel and implausible spike.
+        float[] accGx = {1.5f, -1.25f, 0f, Float.NaN, 56.5f};
+        try (var writer = Files.newBufferedWriter(path)) {
+            writer.write(format.header());
+            writer.newLine();
+            for (int i = 0; i < accGx.length; i++) {
+                var graphics = new TelemetryFrame.EvoDiagnostics(i + 1, 2, 1, i * 100, 80000,
+                        1f, .2f + i * .001f, 1, false, false, false, 5, true,
+                        accGx[i], 0, -.5f, 10 + i * 3, 0, 20);
+                format.write(writer, i * 100_000_000L,
+                        new TelemetryFrame(i + 1, 0, .2f, 30, 3, 5000, 0, 108, null, graphics));
+            }
+        }
+        var data = RallyAnalysisReader.read(path, null, () -> false);
+        assertThat(data.trajectory()).extracting(AnalysisData.TrackPoint::lateralFeltRight)
+                .containsExactly(1.5f, -1.25f, 0f, null, null);
+        assertThat(data.instruments()).extracting(AnalysisData.InstrumentPoint::lateralFeltRight)
+                .containsExactly(1.5f, -1.25f, 0f, null, null);
+        assertThat(data.instruments()).extracting(AnalysisData.InstrumentPoint::longitudinal).containsOnly(-.5f);
+    }
+
     @Test
     void reconstructsFullEvoLapsAndNeverDrawsAcrossTeleport() throws Exception {
         var store = new CsvRecordingStore(directory.toString());
@@ -186,7 +211,7 @@ class EvoRecordingAnalysisTest {
         assertThat(result.laps().get(2).endSeconds()).isEqualTo(1.1);
         assertThat(result.laps().get(2).valid()).isFalse();
         assertThat(result.laps().getLast().complete()).isFalse();
-        assertThat(result.instruments().get(2).lateralFeltRight()).isEqualTo(-2f);
+        assertThat(result.instruments().get(2).lateralFeltRight()).isEqualTo(2f);
         assertThat(result.instruments().get(2).longitudinal()).isNull(); // Implausible -56.5g.
         var route = result.trajectory();
         assertThat(route.getLast().segment()).isGreaterThan(route.get(route.size() - 2).segment());
