@@ -57,7 +57,25 @@ test('EVO uses the fixed signed scale and crosses green, including on projected 
     assert.ok(main.labels.includes('1,00 g влево'));
     assert.equal(map.pick(parseFloat(cursor.style.left), parseFloat(cursor.style.top)), 1);
     const tip = main.dots.find(d => d.radius === 3.5);
-    assert.ok(tip.y < parseFloat(cursor.style.top), 'negative lateral acceleration points left relative to travel');
+    assert.ok(tip.y < parseFloat(cursor.style.top), 'negative lateral load points left relative to travel');
+});
+
+test('EVO ribbon, label and G-force dots agree on the side felt by the driver', () => {
+    for (const [side, label] of [[1, 'вправо'], [-1, 'влево']]) {
+        // The close-up runs left to right. At the apex of a left turn, the outside is down.
+        const apex = row(1, 20, -.5, side);
+        apex[2] = 5 * side;
+        const map = mapFor([row(0, 0, 0, 0), apex, row(2, 40, 0, 0)]);
+        const main = plot(), cursor = marker(), rose = plot(200, 200);
+        const pos = map.render(main, null, 1, 50, cursor, words);
+        const tip = main.dots.find(d => d.radius === 3.5);
+        assert.equal(Math.sign(tip.y - parseFloat(cursor.style.top)), side);
+        assert.ok(main.labels.includes('1,00 g ' + label));
+        map.rose(rose, pos.longitudinal, pos.lateral, null, 1, {longitudinal: -.5, lateral: -side});
+        const [reference, current] = rose.dots.slice(-2);
+        assert.equal(Math.sign(current.x - rose.width / 2), side);
+        assert.equal(Math.sign(reference.x - rose.width / 2), -side);
+    }
 });
 
 test('EVO clips to distance on the selected passage and never colours a physics gap', () => {
