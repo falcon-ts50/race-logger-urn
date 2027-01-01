@@ -204,9 +204,8 @@ final class EvoAnalysisReader {
                 boolean send = crossing || jump || aidChange || time - lastEmit >= displayInterval;
                 if (send && route.size() < MAX_DISPLAY_POINTS) {
                     Float longitudinal = validG(fields[28]);
-                    Float lateral = validG(fields[26]);
-                    // EVO accGx is lateral acceleration left; driver feels its opposite.
-                    Float feltRight = lateral == null ? null : -lateral;
+                    // Positive EVO accGx is acceleration to the left, felt by the driver to the right.
+                    Float feltRight = validG(fields[26]);
                     Float forwardX = !jump && move > .1 && speed > 8 ? (float) ((x - previousX) / move) : null;
                     Float forwardZ = !jump && move > .1 && speed > 8 ? (float) ((z - previousZ) / move) : null;
                     // Missing XYZ must not discard a valid lap clock, pedal or tyre sample.
